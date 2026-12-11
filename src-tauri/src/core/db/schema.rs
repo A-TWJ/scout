@@ -1,0 +1,143 @@
+//! Schema migrations, tracked with `PRAGMA user_version`.
+
+use anyhow::Result;
+use rusqlite::Connection;
+
+const MIGRATIONS: &[&str] = &[
+    // 1: initial schema
+    r#"
+    CREATE TABLE topics (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        json        TEXT NOT NULL,
+        created_at  INTEGER NOT NULL,
+        last_scan   INTEGER
+    );
+
+    CREATE TABLE items (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        topic_id      INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+        external_id   TEXT NOT NULL,
+        title_key     TEXT NOT NULL,
+        source_kind   TEXT NOT NULL DEFAULT '',
+        source_label  TEXT NOT NULL DEFAULT '',
+        title         TEXT NOT NULL DEFAULT '',
+        authors       TEXT NOT NULL DEFAULT '',
+        abstract      TEXT NOT NULL DEFAULT '',
+        venue         TEXT NOT NULL DEFAULT '',
+        url           TEXT NOT NULL DEFAULT '',
+        pdf_url       TEXT,
+        published     TEXT,
+        fetched_at    INTEGER NOT NULL,
+        doc_path      TEXT,
+        status        TEXT NOT NULL DEFAULT 'new',
+        starred       INTEGER NOT NULL DEFAULT 0,
+        triage_json   TEXT,
+        analysis_json TEXT,
+        value         INTEGER,
+        risk          INTEGER,
+        relevance     INTEGER,
+        priority      TEXT,
+        analyzed_at   INTEGER,
+        error         TEXT,
+        search_text   TEXT NOT NULL DEFAULT '',
+        UNIQUE(topic_id, external_id),
+        UNIQUE(topic_id, title_key)
+    );
+    CREATE INDEX items_topic_status ON items(topic_id, status);
+    CREATE INDEX items_published ON items(published);
+    CREATE INDEX items_fetched ON items(fetched_at);
+    CREATE INDEX items_value ON items(value);
+
+    CREATE TABLE channels (
+        id        TEXT PRIMARY KEY,
+        json      TEXT NOT NULL,
+        position  INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE providers (
+        id        TEXT PRIMARY KEY,
+        json      TEXT NOT NULL,
+        position  INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE settings (
+        id    INTEGER PRIMARY KEY CHECK (id = 1),
+        json  TEXT NOT NULL
+    );
+
+    CREATE TABLE usage (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts             INTEGER NOT NULL,
+        topic_id       INTEGER,
+        provider       TEXT NOT NULL,
+        model          TEXT NOT NULL,
+        kind           TEXT NOT NULL,
+        input_tokens   INTEGER NOT NULL,
+        output_tokens  INTEGER NOT NULL,
+        cost           REAL NOT NULL
+    );
+    CREATE INDEX usage_ts ON usage(ts);
+
+    CREATE TABLE logs (
+        id        INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts        INTEGER NOT NULL,
+        level     TEXT NOT NULL,
+        topic_id  INTEGER,
+        message   TEXT NOT NULL
+    );
+
+    CREATE TABLE notify_queue (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        topic_id    INTEGER NOT NULL,
+        channel_id  TEXT NOT NULL,
+        item_id     INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        reason      TEXT NOT NULL,
+        queued_at   INTEGER NOT NULL,
+        UNIQUE(channel_id, item_id)
+    );
+
+    CREATE TABLE notify_sent (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts          INTEGER NOT NULL,
+        channel_id  TEXT NOT NULL
+    );
+    CREATE INDEX notify_sent_ts ON notify_sent(ts);
+
+    CREATE TABLE notified_items (
+        channel_id  TEXT NOT NULL,
+        item_id     INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        ts          INTEGER NOT NULL,
+        PRIMARY KEY (channel_id, item_id)
+    );
+
+    CREATE TABLE meta (
+        key    TEXT PRIMARY KEY,
+        value  TEXT NOT NULL
+    );
+
+    CREATE TABLE secret_index (
+        key  TEXT PRIMARY KEY
+    );
+
+    -- Fallback store used only when the OS keychain is unavailable.
+    CREATE TABLE secrets (
+        key    TEXT PRIMARY KEY,
+        value  TEXT NOT NULL
+    );
+    "#,
+];
+
+pub fn migrate(conn: &mut Connection) -> Result<()> {
+    let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    for (i, sql) in MIGRATIONS.iter().enumerate() {
+        let version = i as i64 + 1;
+        if version <= current {
+            continue;
+        }
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", version)?;
+        tx.commit()?;
+    }
+    Ok(())
+}

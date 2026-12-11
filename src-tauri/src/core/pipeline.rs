@@ -1,0 +1,284 @@
+//! One scan of one topic: collect → dedupe/insert → triage → download → analyze → notify.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use futures::stream::{self, StreamExt};
+
+use super::app::{now, Core};
+use super::db::{items, topics};
+use super::jobs::{analyze_one, triage_one, ChangeThrottle};
+use super::{dispatch, docs, providers};
+
+use crate::models::{DownloadPolicy, Item, ItemId, NewItem, Topic, TopicId};
+use crate::sources::{self, FetchCtx};
+
+const FETCH_TIMEOUT: Duration = Duration::from_secs(180);
+const DOWNLOAD_CONCURRENCY: usize = 3;
+
+#[derive(Debug, Default, Clone)]
+pub struct ScanReport {
+    pub fetched: usize,
+    pub new_items: usize,
+    pub triaged: usize,
+    pub downloaded: usize,
+    pub analyzed: usize,
+    pub failed_sources: usize,
+    pub cancelled: bool,
+}
+
+/// Drops items whose title or abstract contains an excluded keyword (case-insensitive).
+pub fn drop_excluded(items: Vec<NewItem>, excluded: &[String]) -> Vec<NewItem> {
+    let words: Vec<String> = excluded.iter().map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()).collect();
+    if words.is_empty() {
+        return items;
+    }
+    items
+        .into_iter()
+        .filter(|it| {
+            let hay = format!("{}\n{}", it.title, it.abstract_text).to_lowercase();
+            !words.iter().any(|w| hay.contains(w.as_str()))
+        })
+        .collect()
+}
+
+pub async fn scan_topic(core: &Arc<Core>, topic_id: TopicId) -> Result<ScanReport> {
+    let topic = core.db.call(move |c| topics::require(c, topic_id)).await?;
+    let started = Instant::now();
+    core.info(Some(topic_id), format!("Scan started: {}", topic.name));
+    let res = run(core, &topic).await;
+    // Even a failed or stopped scan counts, so a broken source does not cause a retry loop.
+    let _ = core.db.call(move |c| topics::set_last_scan(c, topic_id, now())).await;
+    core.status.scan_finished();
+    core.sink.items_changed(Some(topic_id));
+    match &res {
+        Ok(r) => {
+            let secs = started.elapsed().as_secs();
+            let mut msg = format!(
+                "Scan {} in {secs} s: {} fetched, {} new, {} triaged, {} downloaded, {} analyzed",
+                if r.cancelled { "stopped" } else { "finished" },
+                r.fetched,
+                r.new_items,
+                r.triaged,
+                r.downloaded,
+                r.analyzed
+            );
+            if r.failed_sources > 0 {
+                msg.push_str(&format!(", {} source(s) failed", r.failed_sources));
+            }
+            core.info(Some(topic_id), format!("{msg}."));
+        }
+        Err(e) => core.error(Some(topic_id), format!("Scan failed: {e:#}")),
+    }
+    res
+}
+
+fn cancelled(core: &Core, report: &mut ScanReport) -> bool {
+    if core.scheduler.is_cancelled() {
+        report.cancelled = true;
+    }
+    report.cancelled
+}
+
+async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
+    let mut report = ScanReport::default();
+    let tid = topic.id;
+    let settings = core.settings();
+
+    // ---- collect
+    let enabled: Vec<_> = topic.sources.iter().filter(|s| s.enabled).cloned().collect();
+    if enabled.is_empty() {
+        core.warn(Some(tid), "This topic has no enabled sources.");
+        return Ok(report);
+    }
+    core.status.scan_phase(tid, &topic.name, "collecting", enabled.len() as u32);
+    let since = chrono::Local::now().date_naive() - chrono::Duration::days(topic.lookback_days.max(1) as i64);
+    let ctx = FetchCtx {
+        http: core.http.clone(),
+        since,
+        max_results: topic.max_results_per_source.max(1),
+        keywords: topic.keywords.iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect(),
+        contact_email: Some(settings.contact_email.clone()).filter(|e| !e.is_empty()),
+        log: core.log_fn(Some(tid)),
+    };
+    let fetches = enabled.iter().map(|src| {
+        let ctx = &ctx;
+        async move {
+            let r = match tokio::time::timeout(FETCH_TIMEOUT, sources::fetch(&src.kind, ctx, &src.params)).await {
+                Ok(r) => r,
+                Err(_) => Err(anyhow::anyhow!("timed out after {} s", FETCH_TIMEOUT.as_secs())),
+            };
+            core.status.scan_tick();
+            (src, r)
+        }
+    });
+    let mut collected: Vec<NewItem> = vec![];
+    for (src, r) in futures::future::join_all(fetches).await {
+        let label = if src.label.is_empty() { &src.kind } else { &src.label };
+        match r {
+            Ok(list) => {
+                core.info(Some(tid), format!("{label}: {} item(s)", list.len()));
+                collected.extend(list);
+            }
+            Err(e) => {
+                report.failed_sources += 1;
+                core.error(Some(tid), format!("{label}: {e:#}"));
+            }
+        }
+    }
+    report.fetched = collected.len();
+    if cancelled(core, &mut report) {
+        return Ok(report);
+    }
+
+    let kept = drop_excluded(collected, &topic.excluded_keywords);
+    if kept.len() < report.fetched {
+        core.info(Some(tid), format!("{} item(s) dropped by excluded keywords.", report.fetched - kept.len()));
+    }
+    let new_ids: Vec<ItemId> = core.db.call(move |c| items::insert_new(c, tid, &kept, now())).await?;
+    report.new_items = new_ids.len();
+    core.sink.items_changed(Some(tid));
+    if new_ids.is_empty() {
+        return Ok(report);
+    }
+
+    // ---- AI client (only if needed)
+    let auto = &topic.automation;
+    let client = if auto.auto_triage || auto.auto_analyze {
+        match providers::active_client(core).await {
+            Ok(c) => Some(c),
+            Err(e) => {
+                core.warn(Some(tid), format!("AI scoring skipped: {e:#}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    // ---- triage
+    if let (true, Some(client)) = (auto.auto_triage, &client) {
+        if cancelled(core, &mut report) {
+            return Ok(report);
+        }
+        report.triaged = ai_phase(core, topic, &new_ids, "triaging", |id| async move {
+            triage_one(core, client, topic, id).await.is_ok()
+        })
+        .await;
+    }
+
+    // ---- download
+    let mut fresh = load(core, &new_ids).await?;
+    let to_download: Vec<Item> = fresh
+        .iter()
+        .filter(|it| it.pdf_url.is_some() && it.doc_path.is_none())
+        .filter(|it| match auto.download_policy {
+            DownloadPolicy::All => true,
+            DownloadPolicy::Relevant => {
+                it.triage.as_ref().map(|t| t.relevance >= auto.download_min_relevance).unwrap_or(false)
+            }
+            DownloadPolicy::Manual => false,
+        })
+        .cloned()
+        .collect();
+    if !to_download.is_empty() && !cancelled(core, &mut report) {
+        core.status.scan_phase(tid, &topic.name, "downloading", to_download.len() as u32);
+        report.downloaded = stream::iter(to_download)
+            .map(|it| async move {
+                if core.scheduler.is_cancelled() {
+                    return false;
+                }
+                let ok = match docs::ensure(core, topic, &it).await {
+                    Ok(p) => p.is_some(),
+                    Err(e) => {
+                        core.warn(Some(tid), format!("Download failed for \"{}\": {e:#}", it.title));
+                        false
+                    }
+                };
+                core.status.scan_tick();
+                ok
+            })
+            .buffer_unordered(DOWNLOAD_CONCURRENCY)
+            .filter(|ok| futures::future::ready(*ok))
+            .count()
+            .await;
+        core.sink.items_changed(Some(tid));
+        fresh = load(core, &new_ids).await?;
+    }
+
+    // ---- deep analysis
+    if let (true, Some(client)) = (auto.auto_analyze, &client) {
+        let candidates: Vec<ItemId> = fresh
+            .iter()
+            .filter(|it| it.triage.as_ref().map(|t| t.value >= auto.analyze_min_value).unwrap_or(false))
+            .map(|it| it.id)
+            .collect();
+        if !candidates.is_empty() && !cancelled(core, &mut report) {
+            let fetch_doc = auto.download_policy != DownloadPolicy::Manual;
+            report.analyzed = ai_phase(core, topic, &candidates, "analyzing", |id| async move {
+                analyze_one(core, client, topic, id, fetch_doc).await.is_ok()
+            })
+            .await;
+        }
+    }
+
+    // ---- notify
+    if cancelled(core, &mut report) {
+        return Ok(report);
+    }
+    core.status.scan_phase(tid, &topic.name, "notifying", 0);
+    dispatch::after_scan(core, topic, &new_ids).await;
+    Ok(report)
+}
+
+async fn load(core: &Arc<Core>, ids: &[ItemId]) -> Result<Vec<Item>> {
+    let ids = ids.to_vec();
+    core.db.call(move |c| items::get_many(c, &ids)).await
+}
+
+/// Runs `work` for each id with the AI concurrency limit, tracking busy ids and progress.
+/// Returns how many succeeded.
+async fn ai_phase<'a, F, Fut>(core: &'a Arc<Core>, topic: &'a Topic, ids: &[ItemId], phase: &str, work: F) -> usize
+where
+    F: Fn(ItemId) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let tid = topic.id;
+    let ids = core.status.busy_add(ids);
+    core.status.scan_phase(tid, &topic.name, phase, ids.len() as u32);
+    let throttle = std::sync::Mutex::new(ChangeThrottle::new(Duration::from_millis(1500)));
+    let concurrency = core.settings().ai_concurrency.max(1) as usize;
+    let work = &work;
+    let throttle_ref = &throttle;
+    let ok = stream::iter(ids)
+        .map(|id| async move {
+            let ok = if core.scheduler.is_cancelled() { false } else { work(id).await };
+            core.status.busy_remove(id);
+            core.status.scan_tick();
+            throttle_ref.lock().unwrap_or_else(|e| e.into_inner()).touch(core, Some(tid));
+            ok
+        })
+        .buffer_unordered(concurrency)
+        .filter(|ok| futures::future::ready(*ok))
+        .count()
+        .await;
+    throttle.lock().unwrap_or_else(|e| e.into_inner()).flush(core, Some(tid));
+    ok
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excluded_keywords_are_dropped() {
+        let mk = |t: &str, a: &str| NewItem { title: t.into(), abstract_text: a.into(), ..Default::default() };
+        let kept = drop_excluded(
+            vec![mk("A crypto token launch", ""), mk("New CPU", "uses Blockchain"), mk("Plain", "nothing")],
+            &["Crypto".into(), " blockchain ".into(), "".into()],
+        );
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].title, "Plain");
+    }
+}

@@ -1,0 +1,370 @@
+//! Tauri commands. Names and argument names match `src/lib/api.ts`.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use serde_json::Value;
+use tauri::{AppHandle, State};
+use tauri_plugin_autostart::ManagerExt as _;
+use tauri_plugin_opener::OpenerExt;
+
+use crate::core::db::{config, items, logs, topics};
+use crate::core::item_ops::DocTarget;
+use crate::core::jobs::{self, JobKind};
+use crate::core::{channel_ops, item_ops, providers, scheduler, topic_ops, updates, Core};
+use crate::models::*;
+use crate::{ai, notify, sources};
+
+type Res<T> = Result<T, String>;
+type St<'a> = State<'a, Arc<Core>>;
+
+fn err(e: anyhow::Error) -> String {
+    format!("{e:#}")
+}
+
+// ------------------------------------------------------------------ topics
+
+#[tauri::command]
+pub async fn list_topics(core: St<'_>) -> Res<Vec<Topic>> {
+    core.db.call(|c| topics::list(c)).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn get_topic(core: St<'_>, id: TopicId) -> Res<Topic> {
+    core.db.call(move |c| topics::require(c, id)).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn save_topic(core: St<'_>, topic: Topic) -> Res<Topic> {
+    topic_ops::save(&core, topic).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn delete_topic(core: St<'_>, id: TopicId) -> Res<()> {
+    topic_ops::delete(&core, id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn new_topic_template(core: St<'_>) -> Res<Topic> {
+    topic_ops::template(&core).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn generate_topic(core: St<'_>, description: String) -> Res<Topic> {
+    topic_ops::generate(&core, &description).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn topic_stats(core: St<'_>) -> Res<Vec<TopicStats>> {
+    core.db.call(|c| topics::stats(c)).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn export_topic(core: St<'_>, id: TopicId) -> Res<String> {
+    topic_ops::export(&core, id).await.map_err(err)
+}
+
+/// Writes the topic export JSON to `path` and returns the final path.
+#[tauri::command]
+pub async fn export_topic_file(core: St<'_>, id: TopicId, path: String) -> Res<String> {
+    let json = topic_ops::export(&core, id).await.map_err(err)?;
+    let mut path = std::path::PathBuf::from(path);
+    if path.extension().is_none() {
+        path.set_extension("json");
+    }
+    tokio::fs::write(&path, json).await.map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    Ok(path.display().to_string())
+}
+
+/// Reads a topic JSON file and imports it as a new topic.
+#[tauri::command]
+pub async fn import_topic_file(core: St<'_>, path: String) -> Res<Topic> {
+    let meta = tokio::fs::metadata(&path).await.map_err(|e| format!("Could not open {path}: {e}"))?;
+    if meta.len() > 2 * 1024 * 1024 {
+        return Err("That file is too large to be a Scout topic.".into());
+    }
+    let json = tokio::fs::read_to_string(&path).await.map_err(|e| format!("Could not read {path}: {e}"))?;
+    topic_ops::import(&core, &json).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn import_topic(core: St<'_>, json: String) -> Res<Topic> {
+    topic_ops::import(&core, &json).await.map_err(err)
+}
+
+// ------------------------------------------------------------------ sources
+
+#[tauri::command]
+pub async fn list_source_kinds() -> Res<Vec<SourceInfo>> {
+    Ok(sources::registry())
+}
+
+#[tauri::command]
+pub async fn preview_source(core: St<'_>, kind: String, params: Value, keywords: Vec<String>) -> Res<Vec<NewItem>> {
+    item_ops::preview(&core, &kind, params, keywords).await.map_err(err)
+}
+
+// ------------------------------------------------------------------ items
+
+#[tauri::command]
+pub async fn list_items(core: St<'_>, filter: ItemFilter) -> Res<Vec<ItemRow>> {
+    core.db.call(move |c| items::list(c, &filter)).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn get_item(core: St<'_>, id: ItemId) -> Res<Item> {
+    core.db.call(move |c| items::require(c, id)).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn set_items_status(core: St<'_>, ids: Vec<ItemId>, status: ItemStatus) -> Res<()> {
+    let topics = core
+        .db
+        .call(move |c| {
+            items::set_status(c, &ids, status)?;
+            items::topics_of(c, &ids)
+        })
+        .await
+        .map_err(err)?;
+    notify_changed(&core, &topics);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_starred(core: St<'_>, id: ItemId, starred: bool) -> Res<()> {
+    let topics = core
+        .db
+        .call(move |c| {
+            items::set_starred(c, id, starred)?;
+            items::topics_of(c, &[id])
+        })
+        .await
+        .map_err(err)?;
+    notify_changed(&core, &topics);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_items(core: St<'_>, ids: Vec<ItemId>) -> Res<()> {
+    let (topics, docs) = core
+        .db
+        .call(move |c| {
+            let t = items::topics_of(c, &ids)?;
+            Ok((t, items::delete(c, &ids)?))
+        })
+        .await
+        .map_err(err)?;
+    // Only remove files inside Scout's documents folder.
+    let root = core.documents_dir();
+    for d in docs {
+        let p = std::path::Path::new(&d);
+        if p.starts_with(&root) {
+            let _ = tokio::fs::remove_file(p).await;
+        }
+    }
+    notify_changed(&core, &topics);
+    Ok(())
+}
+
+fn notify_changed(core: &Core, topics: &[TopicId]) {
+    match topics {
+        [one] => core.sink.items_changed(Some(*one)),
+        _ => core.sink.items_changed(None),
+    }
+}
+
+#[tauri::command]
+pub async fn triage_items(core: St<'_>, ids: Vec<ItemId>) -> Res<()> {
+    jobs::enqueue(&core, JobKind::Triage, ids).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn analyze_items(core: St<'_>, ids: Vec<ItemId>) -> Res<()> {
+    jobs::enqueue(&core, JobKind::Analyze, ids).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn open_document(app: AppHandle, core: St<'_>, id: ItemId) -> Res<String> {
+    match item_ops::document(&core, id).await.map_err(err)? {
+        DocTarget::File(p) => {
+            let s = p.to_string_lossy().to_string();
+            app.opener().open_path(s.clone(), None::<&str>).map_err(|e| format!("Cannot open the document: {e}"))?;
+            Ok(s)
+        }
+        DocTarget::Url(u) => {
+            app.opener().open_url(u.clone(), None::<&str>).map_err(|e| format!("Cannot open the link: {e}"))?;
+            Ok(u)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn mark_all_read(core: St<'_>, topic_id: Option<TopicId>) -> Res<()> {
+    core.db.call(move |c| items::mark_all_read(c, topic_id)).await.map_err(err)?;
+    core.sink.items_changed(topic_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn export_items(core: St<'_>, ids: Vec<ItemId>, format: String, path: String) -> Res<String> {
+    item_ops::export_items(&core, ids, &format, &path).await.map_err(err)
+}
+
+// ------------------------------------------------------------------ scanning
+
+#[tauri::command]
+pub async fn scan_now(core: St<'_>, topic_id: Option<TopicId>) -> Res<()> {
+    scheduler::scan_now(&core, topic_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn stop_scan(core: St<'_>) -> Res<()> {
+    scheduler::stop(&core);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn scan_status(core: St<'_>) -> Res<ScanStatus> {
+    Ok(core.status.snapshot())
+}
+
+#[tauri::command]
+pub async fn get_logs(core: St<'_>, limit: u32) -> Res<Vec<LogEntry>> {
+    core.db.call(move |c| logs::recent(c, limit)).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn clear_logs(core: St<'_>) -> Res<()> {
+    core.db.call(|c| logs::clear(c)).await.map_err(err)
+}
+
+// ------------------------------------------------------------------ AI providers
+
+#[tauri::command]
+pub async fn list_providers(core: St<'_>) -> Res<Vec<ProviderConfig>> {
+    providers::list(&core).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn provider_presets() -> Res<Vec<ProviderConfig>> {
+    Ok(ai::default_providers())
+}
+
+#[tauri::command]
+pub async fn set_active_provider(core: St<'_>, id: String) -> Res<()> {
+    providers::set_active(&core, &id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn save_provider(core: St<'_>, provider: ProviderConfig, api_key: Option<String>) -> Res<ProviderConfig> {
+    providers::save(&core, provider, api_key).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn delete_provider(core: St<'_>, id: String) -> Res<()> {
+    providers::delete(&core, &id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn test_provider(core: St<'_>, id: String) -> Res<String> {
+    let client = providers::client_for(&core, &id).await.map_err(err)?;
+    let fut = ai::test(&client);
+    match tokio::time::timeout(std::time::Duration::from_secs(90), fut).await {
+        Ok(r) => r.map_err(err),
+        Err(_) => Err("The provider did not answer within 90 s.".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn list_models(core: St<'_>, id: String) -> Res<Vec<String>> {
+    let id2 = id.clone();
+    let config = core
+        .db
+        .call(move |c| config::get_provider(c, &id2))
+        .await
+        .map_err(err)?
+        .ok_or_else(|| "AI provider not found.".to_string())?;
+    // Listing models may work without a key (e.g. Ollama); try anyway.
+    let client = match providers::client_for(&core, &id).await {
+        Ok(c) => c,
+        Err(_) => ai::AiClient { config, api_key: None, http: core.http.clone() },
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(30), ai::list_models(&client)).await {
+        Ok(r) => r.map_err(err),
+        Err(_) => Err("The provider did not answer within 30 s.".into()),
+    }
+}
+
+// ------------------------------------------------------------------ notification channels
+
+#[tauri::command]
+pub async fn list_channel_kinds() -> Res<Vec<ChannelInfo>> {
+    Ok(notify::registry())
+}
+
+#[tauri::command]
+pub async fn list_channels(core: St<'_>) -> Res<Vec<Channel>> {
+    channel_ops::list(&core).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn save_channel(core: St<'_>, channel: Channel, secrets: HashMap<String, String>) -> Res<Channel> {
+    channel_ops::save(&core, channel, secrets).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn delete_channel(core: St<'_>, id: String) -> Res<()> {
+    channel_ops::delete(&core, &id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn test_channel(core: St<'_>, id: String) -> Res<()> {
+    crate::core::dispatch::test_channel(&core, &id).await.map_err(err)
+}
+
+// ------------------------------------------------------------------ settings & misc
+
+#[tauri::command]
+pub async fn get_settings(core: St<'_>) -> Res<Settings> {
+    Ok(core.settings())
+}
+
+#[tauri::command]
+pub async fn save_settings(app: AppHandle, core: St<'_>, settings: Settings) -> Res<Settings> {
+    let saved = core.save_settings(settings).map_err(err)?;
+    sync_autostart(&app, &core, saved.start_with_os);
+    Ok(saved)
+}
+
+/// Makes the OS login item match the setting. Failures are logged, not fatal.
+pub fn sync_autostart(app: &AppHandle, core: &Core, want: bool) {
+    let al = app.autolaunch();
+    let is = al.is_enabled().unwrap_or(!want);
+    if is == want {
+        return;
+    }
+    let res = if want { al.enable() } else { al.disable() };
+    if let Err(e) = res {
+        core.warn(None, format!("Cannot change \"start with the system\": {e}"));
+    }
+}
+
+#[tauri::command]
+pub async fn usage_summary(core: St<'_>, days: u32) -> Res<UsageSummary> {
+    item_ops::usage_summary(&core, days).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn check_updates(core: St<'_>) -> Res<UpdateInfo> {
+    updates::check(&core.http).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn data_dir(core: St<'_>) -> Res<String> {
+    Ok(core.paths.data.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub async fn app_version() -> Res<String> {
+    Ok(env!("CARGO_PKG_VERSION").to_string())
+}

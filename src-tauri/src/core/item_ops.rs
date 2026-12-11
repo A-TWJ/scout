@@ -1,0 +1,94 @@
+//! Item-level operations used by commands: export, open document, source preview, usage.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{anyhow, Context, Result};
+use serde_json::Value;
+
+use super::app::{now, Core};
+use super::db::{items, topics, usage};
+use super::{docs, export};
+use crate::models::{ItemId, NewItem, TopicId, UsageSummary};
+use crate::sources::{self, FetchCtx};
+
+const PREVIEW_DAYS: i64 = 30;
+const PREVIEW_MAX: u32 = 10;
+const PREVIEW_TIMEOUT: Duration = Duration::from_secs(60);
+
+async fn topic_names(core: &Arc<Core>) -> Result<HashMap<TopicId, String>> {
+    let list = core.db.call(|c| topics::list(c)).await?;
+    Ok(list.into_iter().map(|t| (t.id, t.name)).collect())
+}
+
+/// Writes the export and returns the final path (the extension is added when missing).
+pub async fn export_items(core: &Arc<Core>, ids: Vec<ItemId>, format: &str, path: &str) -> Result<String> {
+    if ids.is_empty() {
+        return Err(anyhow!("Select at least one item to export."));
+    }
+    if path.trim().is_empty() {
+        return Err(anyhow!("Choose where to save the export."));
+    }
+    let list = core.db.call(move |c| items::get_many(c, &ids)).await?;
+    let names = topic_names(core).await?;
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let text = export::render(format, &list, &names, &today)?;
+    let mut path = PathBuf::from(path.trim());
+    if path.extension().is_none() {
+        path.set_extension(export::extension(format));
+    }
+    tokio::fs::write(&path, text).await.with_context(|| format!("cannot write {}", path.display()))?;
+    core.info(None, format!("Exported {} item(s) to {}", list.len(), path.display()));
+    Ok(path.to_string_lossy().to_string())
+}
+
+pub enum DocTarget {
+    File(PathBuf),
+    Url(String),
+}
+
+/// The local document (downloaded if needed), else the item's web page.
+pub async fn document(core: &Arc<Core>, id: ItemId) -> Result<DocTarget> {
+    let item = core.db.call(move |c| items::require(c, id)).await?;
+    let tid = item.topic_id;
+    let topic = core.db.call(move |c| topics::require(c, tid)).await?;
+    match docs::ensure(core, &topic, &item).await {
+        Ok(Some(p)) => {
+            core.sink.items_changed(Some(tid));
+            return Ok(DocTarget::File(p));
+        }
+        Ok(None) => {}
+        Err(e) => core.warn(Some(tid), format!("Download failed, opening the web page instead: {e:#}")),
+    }
+    let url = [item.pdf_url.as_deref(), Some(item.url.as_str())]
+        .into_iter()
+        .flatten()
+        .find(|u| u.starts_with("http://") || u.starts_with("https://"))
+        .ok_or_else(|| anyhow!("This item has no document or link to open."))?;
+    Ok(DocTarget::Url(url.to_string()))
+}
+
+pub async fn preview(core: &Arc<Core>, kind: &str, params: Value, keywords: Vec<String>) -> Result<Vec<NewItem>> {
+    let settings = core.settings();
+    let ctx = FetchCtx {
+        http: core.http.clone(),
+        since: chrono::Local::now().date_naive() - chrono::Duration::days(PREVIEW_DAYS),
+        max_results: PREVIEW_MAX,
+        keywords: keywords.into_iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect(),
+        contact_email: Some(settings.contact_email).filter(|e| !e.is_empty()),
+        log: core.log_fn(None),
+    };
+    let params = if params.is_null() { serde_json::json!({}) } else { params };
+    let mut list = tokio::time::timeout(PREVIEW_TIMEOUT, sources::fetch(kind, &ctx, &params))
+        .await
+        .map_err(|_| anyhow!("The source did not answer within {} s.", PREVIEW_TIMEOUT.as_secs()))??;
+    list.truncate(PREVIEW_MAX as usize);
+    Ok(list)
+}
+
+pub async fn usage_summary(core: &Arc<Core>, days: u32) -> Result<UsageSummary> {
+    let names = topic_names(core).await?;
+    core.db.call(move |c| usage::summary(c, days, now(), &names)).await
+}

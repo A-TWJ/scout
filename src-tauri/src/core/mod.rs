@@ -1,0 +1,25 @@
+//! App core: storage, secrets, scan pipeline, scheduler, AI jobs, notification dispatch, export.
+
+mod app;
+pub mod channel_ops;
+pub mod console;
+pub mod db;
+pub mod dispatch;
+pub mod docs;
+pub mod export;
+pub mod item_ops;
+pub mod jobs;
+mod limiter;
+pub mod paths;
+pub mod pipeline;
+pub mod providers;
+pub mod scheduler;
+pub mod secrets;
+pub mod status;
+pub mod topic_ops;
+pub mod updates;
+
+pub use app::{new_http, now, user_agent, Core, REPO_URL};
+
+#[cfg(test)]
+mod tests;

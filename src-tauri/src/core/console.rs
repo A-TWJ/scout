@@ -1,0 +1,106 @@
+//! Headless mode: an `EventSink` that prints to stdout, and the CLI subcommands.
+
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+
+use anyhow::{anyhow, Result};
+
+use super::app::Core;
+use super::db::topics;
+use super::paths::Paths;
+use super::pipeline;
+use crate::events::EventSink;
+use crate::models::{ItemId, LogEntry, ScanStatus, TopicId};
+
+#[derive(Default)]
+pub struct StdoutSink {
+    last_phase: Mutex<String>,
+}
+
+impl EventSink for StdoutSink {
+    fn log(&self, e: LogEntry) {
+        let ts = chrono::DateTime::from_timestamp_millis(e.ts)
+            .map(|t| t.with_timezone(&chrono::Local).format("%H:%M:%S").to_string())
+            .unwrap_or_default();
+        let level = match e.level.as_str() {
+            "error" => "ERROR ",
+            "warn" => "WARN  ",
+            _ => "",
+        };
+        let line = format!("{ts} {level}{}", e.message);
+        if e.level == "error" {
+            eprintln!("{line}");
+        } else {
+            println!("{line}");
+        }
+        let _ = std::io::stdout().flush();
+    }
+
+    fn items_changed(&self, _topic_id: Option<TopicId>) {}
+
+    fn scan_status(&self, s: &ScanStatus) {
+        if !s.running {
+            return;
+        }
+        let key = format!("{}:{}", s.topic_name, s.phase);
+        let mut last = self.last_phase.lock().unwrap_or_else(|e| e.into_inner());
+        if *last != key {
+            println!("  [{}] {}…", s.topic_name, s.phase);
+            *last = key;
+        }
+    }
+
+    fn busy_items(&self, _ids: &[ItemId]) {}
+
+    fn desktop_notify(&self, _title: &str, _body: &str) {}
+}
+
+fn open_core() -> Result<Arc<Core>> {
+    Core::open(Paths::resolve()?, Arc::new(StdoutSink::default()))
+}
+
+/// `scout scan [--topic <id>]`. Returns the process exit code.
+pub async fn scan(topic: Option<TopicId>) -> Result<i32> {
+    let core = open_core()?;
+    let ids: Vec<TopicId> = match topic {
+        Some(id) => {
+            core.db.call(move |c| topics::require(c, id)).await.map_err(|_| anyhow!("No topic with id {id}."))?;
+            vec![id]
+        }
+        None => {
+            let list = core.db.call(|c| topics::list(c)).await?;
+            list.into_iter().filter(|t| t.enabled).map(|t| t.id).collect()
+        }
+    };
+    if ids.is_empty() {
+        println!("No enabled topics. Create one in the Scout app first.");
+        return Ok(0);
+    }
+    let mut failed = 0;
+    for id in ids {
+        if pipeline::scan_topic(&core, id).await.is_err() {
+            failed += 1;
+        }
+    }
+    Ok(if failed > 0 { 1 } else { 0 })
+}
+
+/// `scout topics`.
+pub fn list_topics() -> Result<()> {
+    let core = open_core()?;
+    let list = core.db.with(|c| topics::list(c))?;
+    if list.is_empty() {
+        println!("No topics yet.");
+        return Ok(());
+    }
+    println!("{:>4}  {:<8} {:<20} NAME", "ID", "ENABLED", "LAST SCAN");
+    for t in list {
+        let last = t
+            .last_scan
+            .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
+            .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_else(|| "never".into());
+        println!("{:>4}  {:<8} {:<20} {}", t.id, if t.enabled { "yes" } else { "no" }, last, t.name);
+    }
+    Ok(())
+}
