@@ -17,7 +17,7 @@ use super::status::StatusHub;
 use crate::events::{log_entry, LogFn, Sink};
 use crate::models::{LogEntry, Settings, Topic, TopicId};
 
-pub const REPO_URL: &str = "https://github.com/scout-app/scout";
+pub const REPO_URL: &str = "https://github.com/A-TWJ/scout";
 
 pub struct Core {
     pub db: Db,

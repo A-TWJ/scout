@@ -24,7 +24,7 @@ const MAX_ABSTRACT_CHARS: usize = 6000;
 
 pub fn user_agent(contact: Option<&str>) -> String {
     let contact = contact.map(|c| format!("; mailto:{c}")).unwrap_or_default();
-    format!("Scout/{} (+https://github.com/scout-app/scout{contact})", env!("CARGO_PKG_VERSION"))
+    format!("Scout/{} (+https://github.com/A-TWJ/scout{contact})", env!("CARGO_PKG_VERSION"))
 }
 
 /// The configured contact email, if it looks like one.

@@ -10,7 +10,7 @@ pub(crate) const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_ERROR_CHARS: usize = 300;
 
 pub(crate) fn user_agent() -> String {
-    format!("Scout/{} (+https://github.com/scout-app/scout)", env!("CARGO_PKG_VERSION"))
+    format!("Scout/{} (+https://github.com/A-TWJ/scout)", env!("CARGO_PKG_VERSION"))
 }
 
 /// Sends the request with a timeout and returns the response body. Non-2xx responses become

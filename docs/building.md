@@ -119,7 +119,7 @@ Once signing is in place, remove the "unsigned builds" notes from the README.
 
 ## Forking
 
-The repository slug `scout-app/scout` appears in these places. Change them all when you fork or move the repository:
+The repository slug `A-TWJ/scout` appears in these places. Change them all when you fork or move the repository:
 
 | File | What |
 | ---- | ---- |
@@ -129,12 +129,12 @@ The repository slug `scout-app/scout` appears in these places. Change them all w
 | `.github/ISSUE_TEMPLATE/config.yml` | security advisory and Discussions links |
 | `src-tauri/Cargo.toml` | `repository` |
 | `src-tauri/src/core/app.rs` | `REPO_URL`, used by the update check and in links |
-| `src-tauri/src/sources/util.rs`, `src-tauri/src/notify/http.rs`, `src-tauri/src/ai/http.rs` | the HTTP User-Agent `Scout/<version> (+https://github.com/scout-app/scout)` |
+| `src-tauri/src/sources/util.rs`, `src-tauri/src/notify/http.rs`, `src-tauri/src/ai/http.rs` | the HTTP User-Agent `Scout/<version> (+https://github.com/A-TWJ/scout)` |
 | `src-tauri/src/ai/openai.rs` | the `HTTP-Referer` header sent to OpenRouter |
 | `src-tauri/src/notify/render.rs` | the link in test notifications |
 | `src/views/settings/AboutTab.tsx` | `REPO_URL` for the About tab |
 
-Search for any others with `git grep -n "scout-app/scout"`.
+Search for any others with `git grep -n "A-TWJ/scout"`.
 
 The workflows use `${{ github.repository }}` and need no changes. Also consider:
 

@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::error::AiError;
 
-pub const USER_AGENT: &str = concat!("Scout/", env!("CARGO_PKG_VERSION"), " (+https://github.com/scout-app/scout)");
+pub const USER_AGENT: &str = concat!("Scout/", env!("CARGO_PKG_VERSION"), " (+https://github.com/A-TWJ/scout)");
 
 const MAX_ATTEMPTS: u32 = 4;
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(60);

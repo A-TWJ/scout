@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Scout: an AI-assisted research and news monitor for any topic"
 authors = ["A-TwJ <a.o.altowaijri@gmail.com>"]
 license = "Apache-2.0"
-repository = "https://github.com/scout-app/scout"
+repository = "https://github.com/A-TWJ/scout"
 edition = "2021"
 rust-version = "1.80"
 

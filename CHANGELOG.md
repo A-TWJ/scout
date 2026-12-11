@@ -27,5 +27,5 @@ First public release.
 - Headless command line: `scout scan [--topic ID]` and `scout topics`.
 - Installers for Windows (.msi, .exe), macOS (.dmg for Apple Silicon and Intel) and Linux (.AppImage, .deb, .rpm).
 
-[Unreleased]: https://github.com/scout-app/scout/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/scout-app/scout/releases/tag/v0.1.0
+[Unreleased]: https://github.com/A-TWJ/scout/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/A-TWJ/scout/releases/tag/v0.1.0

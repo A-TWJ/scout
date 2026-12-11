@@ -347,7 +347,7 @@ fn build_from_items(template: &MessageTemplate, topic: &str, items: Vec<MessageI
 pub(crate) fn test_message() -> Message {
     let item = MessageItem {
         title: "Scout test notification".into(),
-        url: "https://github.com/scout-app/scout".into(),
+        url: "https://github.com/A-TWJ/scout".into(),
         source: "Scout".into(),
         value: Some(82),
         risk: Some(15),

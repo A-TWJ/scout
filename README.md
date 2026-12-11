@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/scout-app/scout/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/scout-app/scout?sort=semver&display_name=tag"></a>
-  <a href="https://github.com/scout-app/scout/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/scout-app/scout/ci.yml?branch=main&label=CI"></a>
+  <a href="https://github.com/A-TWJ/scout/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/A-TWJ/scout?sort=semver&display_name=tag"></a>
+  <a href="https://github.com/A-TWJ/scout/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/A-TWJ/scout/ci.yml?branch=main&label=CI"></a>
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
   <img alt="Platforms: Windows, macOS, Linux" src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-informational">
 </p>
@@ -39,7 +39,7 @@ Scout is a desktop app that keeps up with a field so you don't have to. Describe
 
 ## Download & install
 
-Get the latest version from the [Releases page](https://github.com/scout-app/scout/releases/latest).
+Get the latest version from the [Releases page](https://github.com/A-TWJ/scout/releases/latest).
 
 | System | File |
 | ------ | ---- |

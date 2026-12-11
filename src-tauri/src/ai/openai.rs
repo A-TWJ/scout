@@ -48,7 +48,7 @@ fn headers(c: &AiClient) -> Result<Vec<(&'static str, String)>, AiError> {
         h.push(("authorization", format!("Bearer {key}")));
     }
     if base(c).contains("openrouter.ai") {
-        h.push(("http-referer", "https://github.com/scout-app/scout".to_string()));
+        h.push(("http-referer", "https://github.com/A-TWJ/scout".to_string()));
         h.push(("x-title", "Scout".to_string()));
     }
     Ok(h)

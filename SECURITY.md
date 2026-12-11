@@ -14,7 +14,7 @@ Scout is young. Security fixes go into the latest release only, so please update
 **Please do not open a public issue for security problems.**
 
 Report privately through GitHub's
-[private vulnerability reporting](https://github.com/scout-app/scout/security/advisories/new)
+[private vulnerability reporting](https://github.com/A-TWJ/scout/security/advisories/new)
 ("Security" tab → "Report a vulnerability"). Include:
 
 - what an attacker can do, and under which conditions,

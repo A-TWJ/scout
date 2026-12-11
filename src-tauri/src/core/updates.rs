@@ -8,7 +8,7 @@ use serde::Deserialize;
 use crate::models::UpdateInfo;
 
 /// The one place the GitHub repository is named for update checks.
-pub const REPO_SLUG: &str = "scout-app/scout";
+pub const REPO_SLUG: &str = "A-TWJ/scout";
 
 #[derive(Deserialize)]
 struct Release {

@@ -8,7 +8,7 @@ import { Badge, Button } from "../../components/ui";
 import { api, errMsg } from "../../lib/api";
 import type { UpdateInfo } from "../../lib/types";
 
-export const REPO_URL = "https://github.com/scout-app/scout";
+export const REPO_URL = "https://github.com/A-TWJ/scout";
 
 const open = (url: string) => openUrl(url).catch((e) => toast.error(errMsg(e)));
 
