@@ -1,0 +1,163 @@
+//! Document (PDF) downloads.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Context, Result};
+use reqwest::header::{ACCEPT, CONTENT_TYPE};
+use tokio::io::AsyncWriteExt;
+
+use super::util;
+use crate::events::LogFn;
+
+const MAX_DOC_BYTES: usize = 60 * 1024 * 1024;
+/// Files at least this large are considered complete and reused.
+const REUSE_MIN_BYTES: u64 = 1024;
+const SNIFF_BYTES: usize = 1024;
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// A safe file name stem: ASCII letters, digits, '.', '-' and '_', at most 150 chars.
+pub fn sanitize_stem(stem: &str) -> String {
+    let mut out = String::with_capacity(stem.len());
+    for c in stem.chars() {
+        let keep = c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+        let c = if keep { c } else { '_' };
+        if !(c == '_' && out.ends_with('_')) {
+            out.push(c);
+        }
+    }
+    let out: String = out.trim_matches(['.', '_', ' ']).chars().take(150).collect();
+    let out = out.trim_end_matches('.').to_string();
+    if out.is_empty() {
+        "document".into()
+    } else {
+        out
+    }
+}
+
+/// True when the first bytes of a body are a PDF header (allowing a little leading junk).
+pub fn looks_like_pdf(head: &[u8]) -> bool {
+    let window = &head[..head.len().min(SNIFF_BYTES)];
+    match window.windows(4).position(|w| w == b"%PDF") {
+        Some(pos) => !window[..pos].contains(&b'<'),
+        None => false,
+    }
+}
+
+pub async fn download_document(
+    http: &reqwest::Client,
+    url: &str,
+    dest_dir: &Path,
+    file_stem: &str,
+    log: &LogFn,
+) -> Result<Option<PathBuf>> {
+    let url = url.trim();
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        bail!("Not a downloadable URL: {url}");
+    }
+    let stem = sanitize_stem(file_stem);
+    tokio::fs::create_dir_all(dest_dir)
+        .await
+        .with_context(|| format!("Could not create the download folder {}", dest_dir.display()))?;
+    let path = dest_dir.join(format!("{stem}.pdf"));
+    if let Ok(meta) = tokio::fs::metadata(&path).await {
+        if meta.is_file() && meta.len() > REUSE_MIN_BYTES {
+            return Ok(Some(path));
+        }
+    }
+
+    let mut resp = util::get_with(http, url, None)
+        .timeout(DOWNLOAD_TIMEOUT)
+        .header(ACCEPT, "application/pdf,*/*;q=0.8")
+        .send()
+        .await
+        .map_err(|e| {
+            anyhow!("Download failed for {url}: {}", if e.is_timeout() { "timed out".into() } else { e.to_string() })
+        })?;
+    let status = resp.status();
+    if !status.is_success() {
+        bail!("Download failed for {url}: HTTP {}", status.as_u16());
+    }
+    if resp.content_length().is_some_and(|len| len as usize > MAX_DOC_BYTES) {
+        log(format!("Document larger than {} MB, skipped: {url}", MAX_DOC_BYTES / (1024 * 1024)));
+        return Ok(None);
+    }
+    let content_type =
+        resp.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default().to_ascii_lowercase();
+    if content_type.contains("text/html") {
+        log(format!("Not a PDF (probably a landing page): {url}"));
+        return Ok(None);
+    }
+
+    let mut head = Vec::new();
+    while head.len() < SNIFF_BYTES {
+        match resp.chunk().await.map_err(|e| anyhow!("Download failed for {url}: {e}"))? {
+            Some(chunk) => head.extend_from_slice(&chunk),
+            None => break,
+        }
+    }
+    if !looks_like_pdf(&head) {
+        log(format!("Not a PDF (probably a landing page): {url}"));
+        return Ok(None);
+    }
+
+    let tmp = dest_dir.join(format!("{stem}.{}.part", uuid::Uuid::new_v4().simple()));
+    match write_body(resp, head, &tmp).await {
+        Ok(Some(size)) => {
+            if let Err(e) = tokio::fs::rename(&tmp, &path).await {
+                let _ = tokio::fs::remove_file(&tmp).await;
+                return Err(anyhow!("Could not save {}: {e}", path.display()));
+            }
+            log(format!("Downloaded {} ({} KB)", path.file_name().unwrap_or_default().to_string_lossy(), size / 1024));
+            Ok(Some(path))
+        }
+        Ok(None) => {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            log(format!("Document larger than {} MB, skipped: {url}", MAX_DOC_BYTES / (1024 * 1024)));
+            Ok(None)
+        }
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            Err(e.context(format!("Download failed for {url}")))
+        }
+    }
+}
+
+/// Streams the body to `tmp`. Returns the size, or None when the size cap was exceeded.
+async fn write_body(mut resp: reqwest::Response, head: Vec<u8>, tmp: &Path) -> Result<Option<usize>> {
+    let mut file = tokio::fs::File::create(tmp).await.with_context(|| format!("could not create {}", tmp.display()))?;
+    let mut size = head.len();
+    file.write_all(&head).await?;
+    while let Some(chunk) = resp.chunk().await? {
+        size += chunk.len();
+        if size > MAX_DOC_BYTES {
+            return Ok(None);
+        }
+        file.write_all(&chunk).await?;
+    }
+    file.flush().await?;
+    file.sync_all().await?;
+    Ok(Some(size))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitizes_stems() {
+        assert_eq!(sanitize_stem("arxiv:2401.01234"), "arxiv_2401.01234");
+        assert_eq!(sanitize_stem("doi:10.1145/3600/x y"), "doi_10.1145_3600_x_y");
+        assert_eq!(sanitize_stem("../../etc/passwd"), "etc_passwd");
+        assert_eq!(sanitize_stem("***"), "document");
+        assert_eq!(sanitize_stem(&"a".repeat(300)).len(), 150);
+    }
+
+    #[test]
+    fn sniffs_pdf() {
+        assert!(looks_like_pdf(b"%PDF-1.7\n..."));
+        assert!(looks_like_pdf(b"\xEF\xBB\xBF\n%PDF-1.4"));
+        assert!(!looks_like_pdf(b"<!DOCTYPE html><html>%PDF</html>"));
+        assert!(!looks_like_pdf(b""));
+    }
+}

@@ -1,0 +1,615 @@
+//! Shared data types. These are serialized to the UI as camelCase JSON and mirrored in
+//! `src/lib/types.ts`. Change both files together.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub type TopicId = i64;
+pub type ItemId = i64;
+
+// ------------------------------------------------------------------ topics
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Topic {
+    /// 0 for a topic that has not been saved yet.
+    pub id: TopicId,
+    pub name: String,
+    /// The "main topic" statement the user wrote, e.g. "RISC-V CPU microarchitecture".
+    pub description: String,
+    /// Who the reader is and what is valuable to them. Scores are measured against this.
+    pub profile: String,
+    pub keywords: Vec<String>,
+    /// Items whose title or abstract contains one of these are dropped before triage.
+    pub excluded_keywords: Vec<String>,
+    /// Accent color, hex like "#6366f1".
+    pub color: String,
+    /// A single emoji used as the topic icon.
+    pub icon: String,
+    pub enabled: bool,
+    pub scan_interval_minutes: u32,
+    pub lookback_days: u32,
+    pub max_results_per_source: u32,
+    pub sources: Vec<SourceConfig>,
+    pub scoring: Scoring,
+    pub automation: Automation,
+    pub notify: NotifyRules,
+    /// Unix seconds.
+    pub created_at: i64,
+    /// Unix seconds of the last finished scan.
+    pub last_scan: Option<i64>,
+}
+
+impl Default for Topic {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            name: String::new(),
+            description: String::new(),
+            profile: String::new(),
+            keywords: vec![],
+            excluded_keywords: vec![],
+            color: "#71717a".into(),
+            icon: "🔭".into(),
+            enabled: true,
+            scan_interval_minutes: 360,
+            lookback_days: 14,
+            max_results_per_source: 50,
+            sources: vec![],
+            scoring: Scoring::default(),
+            automation: Automation::default(),
+            notify: NotifyRules::default(),
+            created_at: 0,
+            last_scan: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SourceConfig {
+    /// Stable uuid within the topic.
+    pub id: String,
+    /// Registry kind, e.g. "arxiv", "rss", "reddit".
+    pub kind: String,
+    pub enabled: bool,
+    /// User-facing label, e.g. "arXiv cs.AR".
+    pub label: String,
+    /// Kind-specific parameters, shaped by the kind's `FieldSpec`s.
+    pub params: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Scoring {
+    /// "research" | "news" | "general". Picks the base rubric wording.
+    pub kind: String,
+    /// What makes an item valuable to this reader (extra guidance on top of the profile).
+    pub value_criteria: String,
+    /// What counts as credibility risk ("bullshit") for this topic.
+    pub risk_criteria: String,
+}
+
+impl Default for Scoring {
+    fn default() -> Self {
+        Self { kind: "general".into(), value_criteria: String::new(), risk_criteria: String::new() }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DownloadPolicy {
+    All,
+    #[default]
+    Relevant,
+    Manual,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Automation {
+    pub auto_triage: bool,
+    pub auto_analyze: bool,
+    /// Auto deep analysis only when triage value >= this.
+    pub analyze_min_value: u8,
+    pub download_policy: DownloadPolicy,
+    /// Download documents when triage relevance >= this (policy "relevant").
+    pub download_min_relevance: u8,
+}
+
+impl Default for Automation {
+    fn default() -> Self {
+        Self {
+            auto_triage: true,
+            auto_analyze: false,
+            analyze_min_value: 75,
+            download_policy: DownloadPolicy::Relevant,
+            download_min_relevance: 50,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotifyMode {
+    /// One message per qualifying item, as soon as it is scored.
+    Instant,
+    /// One message per scan listing all qualifying items.
+    #[default]
+    PerScan,
+    Daily,
+    Weekly,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NotifyRules {
+    pub enabled: bool,
+    /// Ids of `Channel`s to send to.
+    pub channel_ids: Vec<String>,
+    pub min_value: u8,
+    pub max_risk: u8,
+    pub must_read_only: bool,
+    pub mode: NotifyMode,
+    /// Local hour (0-23) for daily/weekly digests.
+    pub digest_hour: u8,
+    /// 0 = Monday ... 6 = Sunday, for weekly digests.
+    pub digest_weekday: u8,
+}
+
+impl Default for NotifyRules {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            channel_ids: vec![],
+            min_value: 60,
+            max_risk: 60,
+            must_read_only: false,
+            mode: NotifyMode::PerScan,
+            digest_hour: 8,
+            digest_weekday: 0,
+        }
+    }
+}
+
+// ------------------------------------------------------------------ items
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ItemStatus {
+    #[default]
+    New,
+    Read,
+    Archived,
+}
+
+impl ItemStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ItemStatus::New => "new",
+            ItemStatus::Read => "read",
+            ItemStatus::Archived => "archived",
+        }
+    }
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "read" => ItemStatus::Read,
+            "archived" => ItemStatus::Archived,
+            _ => ItemStatus::New,
+        }
+    }
+}
+
+/// What a source returns. Core dedupes by (topic, external_id) and by normalized title.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NewItem {
+    /// Globally stable id, prefixed by kind, e.g. "arxiv:2401.01234", "doi:10.1/x", "hn:123".
+    pub external_id: String,
+    pub source_kind: String,
+    /// Human label, e.g. "arXiv", "r/hardware", "Chips and Cheese".
+    pub source_label: String,
+    pub title: String,
+    pub authors: String,
+    #[serde(rename = "abstract")]
+    pub abstract_text: String,
+    pub venue: String,
+    pub url: String,
+    pub pdf_url: Option<String>,
+    /// "YYYY-MM-DD" when known.
+    pub published: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Item {
+    pub id: ItemId,
+    pub topic_id: TopicId,
+    pub external_id: String,
+    pub source_kind: String,
+    pub source_label: String,
+    pub title: String,
+    pub authors: String,
+    #[serde(rename = "abstract")]
+    pub abstract_text: String,
+    pub venue: String,
+    pub url: String,
+    pub pdf_url: Option<String>,
+    pub published: Option<String>,
+    /// Unix seconds.
+    pub fetched_at: i64,
+    /// Local path of the downloaded document, if any.
+    pub doc_path: Option<String>,
+    pub status: ItemStatus,
+    pub starred: bool,
+    pub triage: Option<Triage>,
+    pub analysis: Option<Analysis>,
+    /// Best available value score (analysis if present, else triage).
+    pub value: Option<u8>,
+    pub risk: Option<u8>,
+    pub relevance: Option<u8>,
+    /// "must-read" | "skim" | "skip" from the deep analysis.
+    pub priority: Option<String>,
+    pub analyzed_at: Option<i64>,
+    pub error: Option<String>,
+}
+
+/// Lightweight row for the item list.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ItemRow {
+    pub id: ItemId,
+    pub topic_id: TopicId,
+    pub title: String,
+    pub authors: String,
+    pub source_kind: String,
+    pub source_label: String,
+    pub venue: String,
+    pub url: String,
+    pub published: Option<String>,
+    pub fetched_at: i64,
+    pub status: ItemStatus,
+    pub starred: bool,
+    pub value: Option<u8>,
+    pub risk: Option<u8>,
+    pub relevance: Option<u8>,
+    /// True when value/risk come from triage only (show as approximate).
+    pub scores_from_triage: bool,
+    pub priority: Option<String>,
+    pub one_liner: Option<String>,
+    pub tags: Vec<String>,
+    pub has_doc: bool,
+    pub analyzed: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ItemFilter {
+    pub topic_id: Option<TopicId>,
+    /// "all" | "unread" | "starred" | "must-read" | "analyzed" | "not-analyzed" | "archived"
+    pub view: String,
+    pub min_value: Option<u8>,
+    pub max_risk: Option<u8>,
+    /// Space-separated words; all must match title/authors/venue/source/tags/summaries.
+    pub search: Option<String>,
+    /// "published" | "fetched" | "value" | "risk"
+    pub sort: String,
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TopicStats {
+    pub topic_id: TopicId,
+    pub total: u32,
+    pub unread: u32,
+    pub starred: u32,
+    pub must_read: u32,
+}
+
+// ------------------------------------------------------------------ AI results
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Usage {
+    pub provider: String,
+    pub model: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Triage {
+    pub relevance: u8,
+    pub value: u8,
+    pub risk: u8,
+    pub one_liner: String,
+    pub reason: String,
+    pub tags: Vec<String>,
+    pub usage: Usage,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RiskFactor {
+    pub name: String,
+    pub score: u8,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Analysis {
+    pub value: u8,
+    pub risk: u8,
+    pub relevance: u8,
+    pub novelty: Option<u8>,
+    pub evidence_quality: Option<u8>,
+    /// e.g. "idea", "simulation", "prototype", "production", "survey", "news", "opinion".
+    pub maturity: Option<String>,
+    /// "must-read" | "skim" | "skip"
+    pub read_priority: String,
+    pub tags: Vec<String>,
+    pub tldr: String,
+    pub why_it_matters: String,
+    pub summary_markdown: String,
+    pub key_points: Vec<String>,
+    pub claims: Vec<String>,
+    pub red_flags: Vec<String>,
+    pub risk_breakdown: Vec<RiskFactor>,
+    pub actionable_ideas: Vec<String>,
+    pub questions_to_verify: Vec<String>,
+    /// "full-document" | "extracted-text" | "abstract"
+    pub based_on: String,
+    pub usage: Usage,
+}
+
+// ------------------------------------------------------------------ AI providers
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProviderKind {
+    #[default]
+    Anthropic,
+    /// Any OpenAI-compatible Chat Completions endpoint: OpenAI, OpenRouter, Ollama, LM Studio, Groq...
+    OpenaiCompatible,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProviderConfig {
+    pub id: String,
+    pub kind: ProviderKind,
+    pub name: String,
+    /// Empty = provider default.
+    pub base_url: String,
+    pub triage_model: String,
+    pub deep_model: String,
+    /// Send PDFs natively (Anthropic). Otherwise extracted text is sent.
+    pub native_pdf: bool,
+    /// USD per million tokens, used for the cost meter. 0 = unknown/free.
+    pub triage_price_in: f64,
+    pub triage_price_out: f64,
+    pub deep_price_in: f64,
+    pub deep_price_out: f64,
+    /// Computed by the backend: an API key is stored for this provider.
+    pub has_key: bool,
+    /// Local providers like Ollama need no key.
+    pub key_optional: bool,
+}
+
+// ------------------------------------------------------------------ dynamic forms
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum FieldKind {
+    #[default]
+    Text,
+    Textarea,
+    Password,
+    Number,
+    Bool,
+    Select,
+    /// List of strings, edited as one entry per line or as chips.
+    List,
+    Url,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SelectOption {
+    pub value: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FieldSpec {
+    pub key: String,
+    pub label: String,
+    pub kind: FieldKind,
+    pub required: bool,
+    pub default: Value,
+    pub placeholder: String,
+    pub help: String,
+    pub options: Vec<SelectOption>,
+    /// Stored in the OS keychain, never in the database or exports.
+    pub secret: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SourceInfo {
+    pub kind: String,
+    pub name: String,
+    pub description: String,
+    /// "research" | "news" | "community" | "code" | "general"
+    pub category: String,
+    /// The source searches with the topic's keywords.
+    pub uses_keywords: bool,
+    pub fields: Vec<FieldSpec>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChannelInfo {
+    pub kind: String,
+    pub name: String,
+    pub description: String,
+    pub fields: Vec<FieldSpec>,
+    /// Markdown shown in the UI explaining how to set the channel up.
+    pub setup_help: String,
+}
+
+// ------------------------------------------------------------------ notification channels
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Channel {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub enabled: bool,
+    /// Non-secret params only.
+    pub params: Value,
+    /// Computed by the backend: keys of secret fields that have a stored value.
+    pub stored_secrets: Vec<String>,
+}
+
+// ------------------------------------------------------------------ settings
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QuietHours {
+    pub enabled: bool,
+    /// "HH:MM" local time.
+    pub start: String,
+    pub end: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MessageTemplate {
+    /// Placeholders: {topic} {count} {title} {value} {risk} {priority} {tldr} {url} {source}
+    pub title: String,
+    pub item_line: String,
+}
+
+impl Default for MessageTemplate {
+    fn default() -> Self {
+        Self {
+            title: "Scout · {topic}: {count} new".into(),
+            item_line: "{title}\nValue {value} · Risk {risk} · {source}\n{tldr}\n{url}".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    /// "system" | "light" | "dark"
+    pub theme: String,
+    pub start_with_os: bool,
+    pub minimize_to_tray: bool,
+    pub start_minimized: bool,
+    /// Sent to arXiv/OpenAlex/Crossref as a polite contact. Optional.
+    pub contact_email: String,
+    /// Empty = <data dir>/documents.
+    pub download_dir: String,
+    pub active_provider: Option<String>,
+    /// Parallel AI requests.
+    pub ai_concurrency: u8,
+    pub quiet_hours: QuietHours,
+    /// 0 = unlimited.
+    pub max_notifications_per_hour: u32,
+    pub template: MessageTemplate,
+    pub check_updates: bool,
+    /// Monthly AI spend warning in USD. 0 = off.
+    pub monthly_budget_usd: f64,
+    pub onboarding_done: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: "system".into(),
+            start_with_os: false,
+            minimize_to_tray: true,
+            start_minimized: false,
+            contact_email: String::new(),
+            download_dir: String::new(),
+            active_provider: None,
+            ai_concurrency: 3,
+            quiet_hours: QuietHours { enabled: false, start: "22:00".into(), end: "07:00".into() },
+            max_notifications_per_hour: 20,
+            template: MessageTemplate::default(),
+            check_updates: true,
+            monthly_budget_usd: 0.0,
+            onboarding_done: false,
+        }
+    }
+}
+
+// ------------------------------------------------------------------ status, logs, usage
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ScanStatus {
+    pub running: bool,
+    pub topic_id: Option<TopicId>,
+    pub topic_name: String,
+    /// "collecting" | "triaging" | "downloading" | "analyzing" | "notifying" | "idle"
+    pub phase: String,
+    pub done: u32,
+    pub total: u32,
+    /// Item ids with an AI request in flight.
+    pub busy_items: Vec<ItemId>,
+    /// Unix seconds of the next scheduled scan of any topic.
+    pub next_scan_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LogEntry {
+    /// Unix milliseconds.
+    pub ts: i64,
+    /// "info" | "warn" | "error"
+    pub level: String,
+    pub topic_id: Option<TopicId>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageRow {
+    pub label: String,
+    pub calls: u32,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_usd: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageSummary {
+    /// Days covered.
+    pub days: u32,
+    pub total: UsageRow,
+    pub by_topic: Vec<UsageRow>,
+    pub by_model: Vec<UsageRow>,
+    /// label = "YYYY-MM-DD"
+    pub by_day: Vec<UsageRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UpdateInfo {
+    pub current: String,
+    pub latest: String,
+    pub available: bool,
+    pub url: String,
+    pub notes: String,
+}
