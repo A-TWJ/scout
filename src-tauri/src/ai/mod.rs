@@ -1,0 +1,236 @@
+//! AI providers and prompts.
+//!
+//! Public API used by the rest of the app:
+//!   default_providers() -> Vec<ProviderConfig>
+//!   triage(&AiClient, &Topic, &Item) -> Result<Triage>
+//!   analyze(&AiClient, &Topic, &Item, Option<&Path>) -> Result<Analysis>
+//!   generate_topic(&AiClient, description, &[SourceInfo]) -> Result<(Topic, Usage)>
+//!   test(&AiClient) -> Result<String>
+//!   list_models(&AiClient) -> Result<Vec<String>>
+//!
+//! Errors are `AiError`s wrapped in `anyhow`, with user-facing messages
+//! ("Invalid API key", "Model not found: x", "Rate limited: ...").
+
+mod anthropic;
+mod call;
+mod error;
+mod http;
+mod openai;
+mod parse;
+mod pdf;
+mod prompts;
+mod providers;
+mod schema;
+mod topic_gen;
+
+use std::path::Path;
+use std::time::Duration;
+
+use anyhow::Result;
+
+pub use error::AiError;
+
+use crate::models::{Analysis, Item, ProviderConfig, ProviderKind, SourceInfo, Topic, Triage, Usage};
+use call::{call_tool, is_local, provider_name, Effort, ToolCall};
+use pdf::Document;
+use prompts::DocBody;
+
+/// A configured provider ready to make calls.
+#[derive(Clone)]
+pub struct AiClient {
+    pub config: ProviderConfig,
+    pub api_key: Option<String>,
+    pub http: reqwest::Client,
+}
+
+impl AiClient {
+    fn triage_model(&self) -> Result<&str, AiError> {
+        pick_model(&self.config.triage_model, &self.config.deep_model)
+            .ok_or_else(|| AiError::NoModel(provider_name(self)))
+    }
+
+    fn deep_model(&self) -> Result<&str, AiError> {
+        pick_model(&self.config.deep_model, &self.config.triage_model)
+            .ok_or_else(|| AiError::NoModel(provider_name(self)))
+    }
+
+    fn timeout(&self, cloud_secs: u64) -> Duration {
+        // Local models are slower; give them more time.
+        Duration::from_secs(if is_local(self) { cloud_secs * 3 / 2 } else { cloud_secs })
+    }
+}
+
+fn pick_model<'a>(first: &'a str, second: &'a str) -> Option<&'a str> {
+    [first.trim(), second.trim()].into_iter().find(|m| !m.is_empty())
+}
+
+pub fn default_providers() -> Vec<ProviderConfig> {
+    providers::presets()
+}
+
+pub async fn triage(c: &AiClient, topic: &Topic, item: &Item) -> Result<Triage> {
+    let tool = schema::triage_tool();
+    let system = prompts::system_prompt(topic);
+    let call = ToolCall {
+        model: c.triage_model()?,
+        system: &system,
+        user: prompts::triage_user(item),
+        pdf: None,
+        tool: &tool,
+        max_tokens: 3000,
+        effort: Effort::Low,
+        timeout: c.timeout(120),
+    };
+    let out = call_tool(c, &call).await?;
+    let mut triage = parse::triage(&out.input)?;
+    triage.usage = out.usage(c);
+    Ok(triage)
+}
+
+pub async fn analyze(c: &AiClient, topic: &Topic, item: &Item, doc: Option<&Path>) -> Result<Analysis> {
+    let kind = schema::scoring_kind(&topic.scoring.kind);
+    let tool = schema::analysis_tool(kind);
+    let system = prompts::system_prompt(topic);
+    let model = c.deep_model()?;
+    let local = is_local(c);
+    let base_call = |user: String| ToolCall {
+        model,
+        system: &system,
+        user,
+        pdf: None,
+        tool: &tool,
+        max_tokens: if local { 8000 } else { 16000 },
+        effort: Effort::Medium,
+        timeout: c.timeout(600),
+    };
+
+    let document = match doc {
+        Some(p) => pdf::load(p).await,
+        None => None,
+    };
+
+    // 1. Native PDF, when the provider reads PDFs itself.
+    if let Some(Document::Pdf(bytes)) = &document {
+        let native = c.config.native_pdf && c.config.kind == ProviderKind::Anthropic;
+        if native && (bytes.len() as u64) < pdf::MAX_NATIVE_PDF_BYTES {
+            let call = ToolCall {
+                pdf: Some(bytes.as_slice()),
+                ..base_call(prompts::analysis_user(item, &DocBody::NativePdf))
+            };
+            match call_tool(c, &call).await {
+                Ok(out) => return finish(c, &out, kind, "full-document"),
+                // The API rejected the PDF (encrypted, too many pages, too large...): use extracted text.
+                Err(AiError::BadRequest(_) | AiError::TooLarge(_)) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
+    // 2. Extracted text, else 3. the abstract alone.
+    let text = match document {
+        Some(Document::Pdf(bytes)) => pdf::extract_text(bytes).await,
+        Some(Document::Text(t)) => Some(t),
+        None => None,
+    };
+    let limit = if local { pdf::TEXT_LIMIT_LOCAL } else { pdf::TEXT_LIMIT_CLOUD };
+    let (user, based_on) = match text.map(|t| pdf::truncate(&t, limit)) {
+        Some(t) => (prompts::analysis_user(item, &DocBody::Text(&t)), "extracted-text"),
+        None => (prompts::analysis_user(item, &DocBody::AbstractOnly), "abstract"),
+    };
+    let out = call_tool(c, &base_call(user)).await?;
+    finish(c, &out, kind, based_on)
+}
+
+fn finish(c: &AiClient, out: &call::ToolOutput, kind: &str, based_on: &str) -> Result<Analysis> {
+    let mut a = parse::analysis(&out.input, kind)?;
+    a.based_on = based_on.to_string();
+    a.usage = out.usage(c);
+    Ok(a)
+}
+
+pub async fn generate_topic(c: &AiClient, description: &str, sources: &[SourceInfo]) -> Result<(Topic, Usage)> {
+    if description.trim().is_empty() {
+        anyhow::bail!("Describe the topic in a sentence first.");
+    }
+    let tool = schema::topic_tool();
+    let system = prompts::topic_system();
+    let call = ToolCall {
+        model: c.deep_model()?,
+        system: &system,
+        user: prompts::topic_user(description, &topic_gen::registry_json(sources)),
+        pdf: None,
+        tool: &tool,
+        max_tokens: 8000,
+        effort: Effort::Medium,
+        timeout: c.timeout(300),
+    };
+    let out = call_tool(c, &call).await?;
+    let topic = topic_gen::build_topic(&out.input, description, sources);
+    if topic.profile.is_empty() && topic.keywords.is_empty() {
+        return Err(AiError::NoStructuredOutput.into());
+    }
+    Ok((topic, out.usage(c)))
+}
+
+pub async fn test(c: &AiClient) -> Result<String> {
+    let name = provider_name(c);
+    match pick_model(&c.config.triage_model, &c.config.deep_model) {
+        Some(model) => {
+            let answered = match c.config.kind {
+                ProviderKind::Anthropic => anthropic::ping(c, model).await?,
+                ProviderKind::OpenaiCompatible => openai::ping(c, model).await?,
+            };
+            Ok(format!("Connected to {name} ({answered})"))
+        }
+        None => {
+            let n = list_models(c).await?.len();
+            Ok(format!("Connected to {name} ({n} models available). Pick a triage and a deep model."))
+        }
+    }
+}
+
+pub async fn list_models(c: &AiClient) -> Result<Vec<String>> {
+    let models = match c.config.kind {
+        ProviderKind::Anthropic => anthropic::list_models(c).await?,
+        ProviderKind::OpenaiCompatible => openai::list_models(c).await?,
+    };
+    Ok(models)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn client(cfg: ProviderConfig) -> AiClient {
+        AiClient { config: cfg, api_key: None, http: reqwest::Client::new() }
+    }
+
+    #[test]
+    fn model_selection_falls_back() {
+        let mut cfg = default_providers().remove(0);
+        cfg.deep_model.clear();
+        let c = client(cfg);
+        assert_eq!(c.deep_model().unwrap(), "claude-haiku-5-5");
+        let c = client(ProviderConfig { name: "X".into(), ..ProviderConfig::default() });
+        assert_eq!(
+            c.triage_model().unwrap_err().to_string(),
+            "No model configured for X. Pick one in Settings → AI providers."
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_key_is_reported_without_network() {
+        let c = client(default_providers().remove(0));
+        let err = triage(&c, &Topic::default(), &Item::default()).await.unwrap_err();
+        assert!(err.to_string().starts_with("Missing API key for Anthropic"));
+    }
+
+    #[test]
+    fn local_detection() {
+        let ollama = default_providers().into_iter().find(|p| p.id == "ollama").unwrap();
+        assert!(is_local(&client(ollama)));
+        let lan = ProviderConfig { base_url: "http://192.168.1.20:8080/v1".into(), ..ProviderConfig::default() };
+        assert!(is_local(&client(lan)));
+        assert!(!is_local(&client(default_providers().remove(0))));
+    }
+}
