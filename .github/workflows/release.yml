@@ -158,7 +158,9 @@ jobs:
       - name: Collect installers
         run: |
           mkdir -p out
-          find src-tauri/target -path '*/release/bundle/*' -type f \
+          # Only Scout's own installers: the Linux build also leaves packaging tools
+          # (linuxdeploy AppImages) under bundle/.
+          find src-tauri/target -path '*/release/bundle/*' -type f -name 'Scout*' \
             \( -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \
                -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) \
             -exec cp {} out/ \;
