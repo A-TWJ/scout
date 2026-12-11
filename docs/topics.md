@@ -1,0 +1,109 @@
+# Topics
+
+A **topic** is one thing you want to follow: a research field, a technology, a market, a company, an open-source project. Each topic has its own sources, scoring rules, automation and notification rules, and its own section in the inbox.
+
+## Creating a topic
+
+The fastest way is to describe it in one sentence and let your AI provider draft it. The draft is not saved until you press **Save**, so edit freely. You can also start from an empty topic, or import one (see [Sharing topics](#sharing-topics)).
+
+Good descriptions say **what** to follow and **who you are**:
+
+- "Practical advances in retrieval-augmented generation that a small team could deploy, not leaderboard chasing."
+- "Regulatory news about the EU AI Act that affects a mid-size SaaS company."
+- "New releases and notable discussions around the Bevy game engine."
+
+## Topic settings
+
+### Basics
+
+| Setting | Meaning |
+| ------- | ------- |
+| Name, icon, color | How the topic appears in the sidebar and in notifications. |
+| Description | Your main statement of the topic. |
+| Reader profile | Who you are and what is valuable to you. **Value scores are measured against this**, so be concrete: your role, what you already know, what you would act on. |
+| Keywords | Search terms used by every source that searches by keyword (most of them). A few precise terms work better than many vague ones. |
+| Excluded keywords | Items whose title or abstract contains one of these are dropped before triage, so they cost nothing. |
+| Enabled | Disabled topics are not scanned on schedule. |
+
+### Scanning
+
+| Setting | Default | Meaning |
+| ------- | ------- | ------- |
+| Scan interval | 360 min | How often the topic is scanned while Scout runs. |
+| Look-back window | 14 days | Only items published within this many days are collected. |
+| Max results per source | 50 | Upper limit of items each source returns per scan. |
+
+### Sources
+
+A topic has any number of sources, each with a label, an on/off switch and its own parameters. Sources that search by keyword use the topic's keywords unless you give them their own query. Use **Preview** to run a source once without saving anything. All sources and their parameters: [sources.md](sources.md).
+
+### Scoring
+
+| Setting | Meaning |
+| ------- | ------- |
+| Kind | `research`, `news` or `general`. Picks the base wording of the scoring rubric: research leans on methods and evidence, news on sourcing and substance. |
+| Value criteria | Extra guidance on what makes an item valuable to you, on top of the reader profile. |
+| Risk criteria | What counts as a credibility problem in this field, for example "results only in simulation", "vendor benchmark without methodology", "no code or data". |
+
+### Automation
+
+| Setting | Default | Meaning |
+| ------- | ------- | ------- |
+| Auto triage | on | Triage every new item right after collection. |
+| Auto analyze | off | Run the deep analysis automatically for items whose triage Value is at least the threshold. |
+| Analyze when Value ≥ | 75 | Threshold for auto analyze. |
+| Download documents | relevant | `all`: download every document; `relevant`: only when triage relevance is at least the threshold; `manual`: only when you open or analyze an item. |
+| Download when relevance ≥ | 50 | Threshold for the `relevant` policy. |
+
+Deep analysis costs much more than triage, so start with auto analyze off, look at what triage gives you, then turn it on with a high threshold.
+
+### Notifications
+
+| Setting | Default | Meaning |
+| ------- | ------- | ------- |
+| Enabled | on | Send notifications for this topic. |
+| Channels | none | Which of your channels to use. |
+| Min Value | 60 | Only items with at least this Value. |
+| Max Risk | 60 | Only items with at most this Risk. |
+| Must-read only | off | Only items the deep analysis marked as must-read. |
+| Mode | per scan | `instant`: one message per item as soon as it is scored; `per scan`: one message per scan listing all qualifying items; `daily` or `weekly`: a digest. |
+| Digest hour / weekday | 8:00 / Monday | When daily and weekly digests are sent (local time). |
+
+Global options (quiet hours, rate limit, message template) are in Settings. See [notifications.md](notifications.md).
+
+## How scoring works
+
+Scout scores in two stages, to keep costs low.
+
+**1. Triage** (every new item, cheap model). The model reads the title, abstract and metadata and returns:
+
+- **Relevance** 0-100: is this on topic at all?
+- **Value** 0-100: how useful is it to *this reader*, given the reader profile and value criteria?
+- **Risk** 0-100: how much should you doubt it? High for hype, weak or missing evidence, unrealistic assumptions, marketing dressed as research, unverifiable claims.
+- a one-line summary, a short reason and tags.
+
+Triage scores are shown as approximate (they come from the abstract only).
+
+**2. Deep analysis** (on demand or automatic, stronger model). The model reads the full document when one is available, otherwise the extracted text or the abstract, and returns:
+
+- Value, Risk and relevance, plus **novelty** and **evidence quality** when they apply,
+- **maturity**: idea, simulation, prototype, production, survey, news, opinion...
+- **read priority**: must-read, skim or skip,
+- a TL;DR, why it matters to you, a Markdown summary and key points,
+- the main **claims**, **red flags** and a **risk breakdown** by factor,
+- **actionable ideas** and **questions to verify**,
+- what it was based on: full document, extracted text or abstract.
+
+Once an item is analyzed, its analysis scores replace the triage scores everywhere.
+
+Value and Risk are independent: a high-Value, high-Risk item is interesting but needs checking; a low-Value, low-Risk item is solid but not for you. A good default inbox view is "Value high, Risk low".
+
+The scores are an AI's judgement, not a fact. Use them to decide what to read first, not what to believe.
+
+## The inbox
+
+Views: all, unread, starred, must-read, analyzed, not analyzed, archived. You can filter by minimum Value and maximum Risk, search (every word must match the title, authors, venue, source, tags or summaries) and sort by publication date, fetch date, Value or Risk. Items can be starred, marked read, archived or deleted, and exported as Markdown, BibTeX, CSV or JSON.
+
+## Sharing topics
+
+**Export** writes a topic as JSON: description, profile, keywords, sources, scoring, automation and notification rules. It contains no API keys or channel secrets. **Import** reads such a file into a new topic, so you can share good setups with colleagues or across machines.

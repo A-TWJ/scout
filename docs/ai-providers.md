@@ -1,0 +1,113 @@
+# AI providers
+
+Scout has no AI of its own and no server in between: it calls the provider **you** configure, with **your** key, directly from your computer. You pay the provider for what you use (or nothing, with a local model).
+
+Two kinds of provider are supported:
+
+| Kind | Covers |
+| ---- | ------ |
+| **Anthropic** | Claude models through the Anthropic Messages API. Can read PDFs natively. |
+| **OpenAI-compatible** | Anything that speaks the OpenAI Chat Completions API: OpenAI, OpenRouter, Ollama, LM Studio, Groq, Together, vLLM, llama.cpp server and many more. |
+
+Add providers in **Settings → AI providers**. Presets fill in the details for Anthropic, OpenAI, OpenRouter, Ollama and LM Studio; "Custom" lets you enter any OpenAI-compatible endpoint. You can configure several and switch the active one at any time; all AI calls use the active provider.
+
+## Provider settings
+
+| Setting | Meaning |
+| ------- | ------- |
+| Name | Your label for it. |
+| Base URL | API endpoint. Empty means the provider's default. |
+| API key | Stored in the OS keychain, never in Scout's database. Optional for local servers. |
+| Triage model | Reads **every** new item (title + abstract). Pick something cheap and fast. |
+| Deep model | Reads full documents for deep analysis and drafts new topics. Pick something strong. |
+| Native PDF | Anthropic only: send PDFs as documents so the model also sees figures and tables. Otherwise Scout extracts the text locally and sends that. |
+| Prices | USD per million input and output tokens, for triage and deep models. Used only by the cost meter. Leave 0 if free or unknown. |
+
+**Test** sends a tiny request and confirms the key and model work. **List models** asks the server which models it offers (where supported).
+
+## Anthropic Claude
+
+1. Create an account at [console.anthropic.com](https://console.anthropic.com), add billing, and create a key under **API keys**.
+2. In Scout add the **Anthropic** preset and paste the key.
+3. Suggested models: a **Haiku** model for triage and a **Sonnet** model for deep analysis. Use **List models** to see the current ids.
+4. Leave **Native PDF** on for the best analysis of papers with figures and tables. It uses more input tokens than plain text.
+
+## OpenAI
+
+1. Create a key at [platform.openai.com/api-keys](https://platform.openai.com/api-keys) and add billing.
+2. Add the **OpenAI** preset (base URL `https://api.openai.com/v1`) and paste the key.
+3. Use a small "mini" class model for triage and a larger one for deep analysis.
+
+## OpenRouter
+
+[OpenRouter](https://openrouter.ai) gives one key for hundreds of models from many vendors, including free ones.
+
+1. Create a key at [openrouter.ai/keys](https://openrouter.ai/keys).
+2. Add the **OpenRouter** preset (base URL `https://openrouter.ai/api/v1`) and paste the key.
+3. Model ids look like `vendor/model`, for example `anthropic/...` or `meta-llama/...`. **List models** shows them all.
+4. Enter the model prices shown on OpenRouter if you want accurate cost tracking.
+
+## Ollama (local, free, private)
+
+[Ollama](https://ollama.com) runs open models on your own machine. Nothing leaves your computer except the source fetches themselves.
+
+1. Install Ollama from [ollama.com/download](https://ollama.com/download) and start it (on Windows and macOS it runs in the tray; on Linux the installer sets up a service).
+2. Download a model. For triage a small model is enough; for deep analysis use the largest model your hardware runs comfortably:
+
+   ```sh
+   ollama pull llama3.1:8b      # good general-purpose triage model
+   ollama pull qwen2.5:14b      # stronger, needs ~10 GB of RAM or VRAM
+   ```
+
+3. In Scout add the **Ollama** preset. The base URL is `http://localhost:11434/v1`; no key is needed.
+4. Press **List models**, pick your triage and deep models and press **Test**.
+
+Tips:
+
+- **Context length.** Ollama uses a short context window by default, which truncates long documents. Raise it for the server with the `OLLAMA_CONTEXT_LENGTH` environment variable (for example `OLLAMA_CONTEXT_LENGTH=16384`) and restart Ollama, or create a model variant with a larger `num_ctx`. Scout also sends shorter document excerpts to local servers.
+- **Another machine.** To use Ollama on a different computer in your network, start it there with `OLLAMA_HOST=0.0.0.0` and use `http://<that-ip>:11434/v1` as the base URL.
+- **Speed.** Triage runs once per new item. If scans feel slow, use a smaller triage model or lower **AI concurrency** in Settings (local servers often handle one or two requests at a time best).
+
+## LM Studio (local)
+
+1. Install [LM Studio](https://lmstudio.ai), download a model in the **Discover** tab and load it.
+2. Start the server: **Developer** tab → **Start Server** (or `lms server start`).
+3. In Scout add the **LM Studio** preset. The base URL is `http://localhost:1234/v1`; no key is needed.
+4. Pick the loaded model with **List models** and press **Test**.
+
+## Other OpenAI-compatible endpoints
+
+Choose **Custom**, enter the base URL up to and including `/v1` (for example `https://api.groq.com/openai/v1`), the key and the model names. If the server needs no key, tick the option that makes the key optional.
+
+### Structured output
+
+Scout needs JSON results with specific fields. It first asks for them with tool calling, falls back to JSON mode if the server does not support tools, and finally to plain JSON in the reply. Most current models work. If you see "The model did not return a structured result" often, switch to a larger or more instruction-following model.
+
+## Costs
+
+Every AI call is recorded with its token counts. **Settings → Usage** shows calls, tokens and estimated cost per topic, per model and per day, using the prices in the provider settings. Set a **monthly budget** in Settings to get a warning when spending passes it.
+
+Rough sizes, to estimate your own costs:
+
+| Call | Input | Output | How often |
+| ---- | ----- | ------ | --------- |
+| Triage | about 1,000-2,500 tokens (prompt, profile, title, abstract) | a few hundred tokens | once per new item |
+| Deep analysis | about 10,000-60,000 tokens for a typical paper (more with native PDF) | about 1,500-3,000 tokens | only for items you analyze |
+| Draft topic | a few thousand tokens | a few thousand tokens | when you create a topic |
+
+Cost per call = input tokens × input price / 1,000,000 + output tokens × output price / 1,000,000.
+
+Example: a topic with 6 sources that brings in 60 new items a day costs 60 triage calls a day. With a small model that is typically a few cents a day. If 5 of those items are deep-analyzed with a large model, that adds roughly as much again, or more for long PDFs.
+
+Ways to keep costs down:
+
+- Use precise keywords and **excluded keywords**: excluded items are dropped before any AI call.
+- Lower **max results per source** and lengthen the scan interval for noisy topics.
+- Keep **auto analyze** off, or set a high Value threshold.
+- Use a local model for triage. Note that one provider is active at a time, so triage and deep analysis run on the same provider; pick its two models accordingly.
+
+Prices shown in Scout are estimates. Your provider's billing page is authoritative.
+
+## What is sent
+
+For triage: the topic description, reader profile, scoring criteria, and the item's title, authors, venue, date, source and abstract. For deep analysis: the same plus the document (PDF or extracted text). For drafting a topic: your one-sentence description and the list of available sources. Nothing else, and never your other keys. See [privacy.md](privacy.md).

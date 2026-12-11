@@ -1,0 +1,160 @@
+name: Release
+
+# Push a tag like `v0.1.0` to build installers for every platform and attach them
+# to a draft GitHub release. Review the draft, then publish it by hand.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check-version:
+    name: Check version numbers
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag, package.json, Cargo.toml and tauri.conf.json must agree
+        run: |
+          pkg=$(jq -r .version package.json)
+          conf=$(jq -r .version src-tauri/tauri.conf.json)
+          cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -n1)
+          echo "package.json=$pkg tauri.conf.json=$conf Cargo.toml=$cargo"
+          if [ "$pkg" != "$conf" ] || [ "$pkg" != "$cargo" ]; then
+            echo "::error::Version numbers differ between package.json, Cargo.toml and tauri.conf.json"
+            exit 1
+          fi
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v$pkg" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match version v$pkg"
+            exit 1
+          fi
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: check-version
+    runs-on: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple Silicon
+            platform: macos-latest
+            args: --target aarch64-apple-darwin
+            rust-targets: aarch64-apple-darwin
+          - name: macOS Intel
+            platform: macos-latest
+            args: --target x86_64-apple-darwin
+            rust-targets: x86_64-apple-darwin
+          - name: Linux
+            platform: ubuntu-22.04
+            args: ""
+            rust-targets: ""
+          - name: Windows
+            platform: windows-latest
+            args: ""
+            rust-targets: ""
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libdbus-1-dev \
+            pkg-config
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.platform }}-${{ matrix.rust-targets }}
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      # Optional: import a Windows code-signing certificate (.pfx) so Tauri can
+      # sign with `bundle.windows.certificateThumbprint`. See docs/building.md.
+      # - name: Import Windows certificate
+      #   if: runner.os == 'Windows'
+      #   shell: pwsh
+      #   env:
+      #     WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      #     WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      #   run: |
+      #     $bytes = [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE)
+      #     [IO.File]::WriteAllBytes("certificate.pfx", $bytes)
+      #     $pw = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
+      #     Import-PfxCertificate -FilePath certificate.pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pw
+      #     Remove-Item certificate.pfx
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+          # ---------------------------------------------------------------
+          # Optional code signing. Builds are unsigned by default, which is
+          # why users see SmartScreen / Gatekeeper warnings. To sign, add the
+          # secrets below in Settings -> Secrets and variables -> Actions and
+          # uncomment the matching lines.
+          #
+          # macOS (Developer ID certificate + notarization):
+          #   APPLE_CERTIFICATE           base64 of the exported .p12 certificate
+          #   APPLE_CERTIFICATE_PASSWORD  password of the .p12 file
+          #   APPLE_SIGNING_IDENTITY      e.g. "Developer ID Application: Name (TEAMID)"
+          #   APPLE_ID, APPLE_PASSWORD    Apple ID and an app-specific password
+          #   APPLE_TEAM_ID               your 10-character team id
+          #
+          # APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          # APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          # APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          # APPLE_ID: ${{ secrets.APPLE_ID }}
+          # APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          #
+          # Windows: Tauri signs the .msi and .exe when `bundle.windows` in
+          # src-tauri/tauri.conf.json sets either `certificateThumbprint` (for
+          # a certificate imported by the commented step above) or a
+          # `signCommand` (e.g. Azure Trusted Signing, which reads these):
+          #
+          # AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          # AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          # AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          # ---------------------------------------------------------------
+        with:
+          tagName: v__VERSION__
+          releaseName: Scout v__VERSION__
+          releaseBody: |
+            See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/v__VERSION__/CHANGELOG.md) for what changed in this release.
+
+            ### Downloads
+            - **Windows**: `.msi` or `-setup.exe`
+            - **macOS**: `aarch64.dmg` for Apple Silicon, `x64.dmg` for Intel Macs
+            - **Linux**: `.AppImage` (any distribution), `.deb` (Debian, Ubuntu), `.rpm` (Fedora, openSUSE)
+
+            These builds are not code-signed yet. See the [install notes](https://github.com/${{ github.repository }}#download--install) for how to open them on each platform.
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}

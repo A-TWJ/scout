@@ -1,0 +1,88 @@
+name: Bug report
+description: Something in Scout does not work as expected.
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a problem. Please search the
+        [existing issues](../issues?q=is%3Aissue) first.
+
+        **Never paste API keys, bot tokens, webhook URLs or passwords.** Scout's logs do not contain them, but double-check anything you copy.
+        Security problems belong in a [private advisory](../security/advisories/new), not here.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Create a topic with the arXiv source and keywords "..."
+        2. Click "Scan now"
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Scout version
+      description: Shown in the app's Settings, or the version of the installer you downloaded.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux (AppImage)
+        - Linux (.deb)
+        - Linux (.rpm)
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version / distribution
+      placeholder: "e.g. macOS 15.2, Ubuntu 24.04, Fedora 41"
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - Topics / AI setup
+        - Sources / fetching
+        - Scoring / analysis
+        - Notifications
+        - Inbox / UI
+        - Tray / background / autostart
+        - CLI
+        - Installation / updates
+        - Other
+  - type: input
+    id: provider
+    attributes:
+      label: AI provider and model (if relevant)
+      placeholder: "e.g. Anthropic claude-..., OpenRouter ..., Ollama llama3.1"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      description: Copy from the log view in the app (remove anything private). This is rendered as code.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots, topic export (remove private details), source URLs, etc.

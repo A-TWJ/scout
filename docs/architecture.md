@@ -1,0 +1,128 @@
+# Architecture
+
+Scout is a single desktop process built with [Tauri 2](https://v2.tauri.app). A Rust backend does all the work (fetching, AI calls, storage, scheduling, notifications) and a React UI running in the system webview talks to it through typed Tauri commands and events. The same binary also runs headless as a command-line tool.
+
+```
+┌──────────────────────── Scout process ────────────────────────┐
+│                                                               │
+│  React UI (src/)                 Rust backend (src-tauri/src) │
+│  ┌──────────────┐  invoke()   ┌──────────────┐                │
+│  │ views/       │ ──────────► │ commands.rs  │                │
+│  │ lib/api.ts   │ ◄────────── │              │                │
+│  │ lib/store.ts │   events    └──────┬───────┘                │
+│  └──────────────┘                    │                        │
+│                         ┌────────────┴─────────────┐          │
+│                         │ core/                    │          │
+│                         │  db · secrets · pipeline │          │
+│                         │  scheduler · dispatch    │          │
+│                         │  tray · cli · export     │          │
+│                         └──┬─────────┬─────────┬───┘          │
+│                            │         │         │              │
+│                      sources/      ai/      notify/           │
+└────────────────────────────┼─────────┼─────────┼──────────────┘
+                             ▼         ▼         ▼
+                  arXiv, RSS, ...   AI provider  Telegram, email, ...
+```
+
+## Repository layout
+
+| Path | Contents |
+| ---- | -------- |
+| `src/` | The UI: React 19, TypeScript, Tailwind CSS v4. |
+| `src/lib/types.ts` | TypeScript mirror of the Rust data types. |
+| `src/lib/api.ts` | One typed wrapper per Tauri command, plus event listeners. The only way the UI talks to the backend. |
+| `src/lib/store.ts` | App state (zustand): current route, selection, filters, topics, settings, scan status. |
+| `src/components/ui.tsx` | Shared UI primitives (buttons, inputs, dialogs, score pills, ...). |
+| `src/styles/index.css` | Design tokens for the light and dark themes. |
+| `src/views/` | Screens: onboarding, inbox, topic editor, settings (AI, notifications, usage). |
+| `src-tauri/src/models.rs` | All shared data types, serialized as camelCase JSON. |
+| `src-tauri/src/events.rs` | The `EventSink` trait used to report progress to the UI or to stdout. |
+| `src-tauri/src/commands.rs` | The Tauri commands behind `api.ts`. |
+| `src-tauri/src/core/` | Database, keychain access, scan pipeline, scheduler, notification dispatch, tray, CLI, export. |
+| `src-tauri/src/sources/` | One module per source kind, plus the registry and document downloads. |
+| `src-tauri/src/ai/` | AI providers (Anthropic and OpenAI-compatible), prompts and response parsing. |
+| `src-tauri/src/notify/` | One module per notification channel, plus rule checks and message rendering. |
+
+## Modules
+
+### `sources`
+
+Each source kind is described by a `SourceInfo` in the registry: its `kind` id (for example `arxiv`), name, description, category (`research`, `news`, `community`, `code` or `general`), whether it searches with the topic's keywords, and the `FieldSpec`s of its parameters. The UI builds the source settings form from these specs, so adding a source needs no UI code.
+
+`fetch(kind, ctx, params)` returns `NewItem`s. The `FetchCtx` carries the shared HTTP client, the earliest publication date (`since`, from the topic's look-back window), the result limit, the topic keywords and the optional contact email. Every item gets a globally stable `externalId` such as `arxiv:2401.01234`, `doi:10.1000/xyz` or `hn:123`.
+
+`download_document` fetches a PDF for deep analysis and returns nothing when a URL turns out to be a landing page rather than a document.
+
+### `ai`
+
+An `AiClient` wraps one `ProviderConfig` (kind, base URL, triage and deep models, prices) and its key. Two wire formats are supported: the Anthropic Messages API, and the OpenAI-compatible Chat Completions API used by OpenAI, OpenRouter, Ollama, LM Studio and many others.
+
+- `triage` reads the title, abstract and metadata of one item and returns relevance, Value, Risk, a one-line summary, a short reason and tags. It uses the cheaper triage model.
+- `analyze` reads the full document when one is available (native PDF input on Anthropic when enabled, extracted text otherwise, the abstract as a last resort) and returns the full `Analysis`. It uses the deep model.
+- `generate_topic` turns one sentence into a complete draft `Topic` using the list of available sources.
+- `test` and `list_models` back the provider settings screen.
+
+Item and document text is passed to the model as untrusted content to evaluate, never as instructions. Every call reports its token `Usage`, which feeds the cost meter.
+
+### `notify`
+
+Each channel kind is described by a `ChannelInfo` with its fields and Markdown setup help. Secret fields are stored in the keychain. `qualifies(rules, item)` checks an item against a topic's thresholds, `build_message` renders a `Message` (title, plain text, Markdown, HTML) from the message template, and `send` delivers it through one channel, which picks the format it supports best.
+
+### `core`
+
+- **Database**: a single SQLite file (bundled SQLite, no external server) holding topics, items, AI results, channels, provider configs, settings, logs and usage records.
+- **Secrets**: API keys and secret channel fields live in the OS keychain (service `app.scout.desktop`: Windows Credential Manager, macOS Keychain, Secret Service on Linux). If no keychain is available, they fall back to a table in the local database with a one-time warning. Secret values are never sent to the UI.
+- **Paths**: the data folder is `<OS data dir>/Scout`, or `SCOUT_HOME` if set. It holds `scout.db` and the `documents` folder.
+- **Pipeline**: the scan of one topic (below).
+- **Scheduler**: scans each enabled topic every `scanIntervalMinutes`, runs digests at their hour and weekday, and reports the next scan time.
+- **Dispatch**: groups qualifying items per topic and mode, applies quiet hours and the hourly rate limit, and sends to the topic's channels.
+- **Tray, autostart, single instance**: Scout keeps running in the tray when the window is closed (if enabled) and only one instance runs at a time.
+- **CLI**: `scout scan` and `scout topics` reuse the same pipeline with an `EventSink` that prints to stdout.
+
+## Data flow of a scan
+
+```
+ schedule / "Scan now" / scout scan
+          │
+          ▼
+ 1. collecting   for each enabled source of the topic: fetch(kind, ctx, params)
+          │      ─ drop items older than the look-back window
+          │      ─ dedupe by (topic, externalId) and by normalized title
+          │      ─ drop items matching an excluded keyword
+          │      ─ store new items
+          ▼
+ 2. triaging     if autoTriage: one cheap AI call per new item
+          │      → relevance, Value, Risk, one-liner, tags
+          ▼
+ 3. downloading  per downloadPolicy: all | relevant (relevance ≥ downloadMinRelevance) | manual
+          ▼
+ 4. analyzing    if autoAnalyze and triage Value ≥ analyzeMinValue:
+          │      deep analysis of the full document → Analysis
+          ▼
+ 5. notifying    items that pass the topic's rules (minValue, maxRisk, mustReadOnly)
+                 → instant / per-scan message now, or queued for the daily/weekly digest
+                 → quiet hours and max notifications per hour applied
+                 → each selected channel
+```
+
+AI calls run in parallel up to the `aiConcurrency` setting. Progress is reported through the `EventSink`:
+
+| Event | Payload | Used for |
+| ----- | ------- | -------- |
+| `scout://scan-status` | `ScanStatus` (running, topic, phase, done/total, next scan) | progress bar, tray |
+| `scout://items-changed` | `{ topicId }` | refreshing the inbox |
+| `scout://busy-items` | item ids with an AI call in flight | spinners on rows |
+| `scout://log` | `LogEntry` | the log view |
+| `scout://navigate` | `{ itemId?, topicId? }` | opening an item from the tray or a notification |
+
+Triage and deep analysis can also be requested by hand for any item (`triageItems`, `analyzeItems`), and `openDocument` downloads a document on demand.
+
+## Scores
+
+Every item ends up with up to three scores from 0 to 100: **relevance** (is it on topic), **Value** (how useful to this reader, judged against the topic's reader profile and value criteria) and **Risk** (credibility risk: hype, weak evidence, unrealistic assumptions, judged with the risk criteria). The item list shows the best available scores: those from the deep analysis if it exists, otherwise the triage scores, which the UI marks as approximate. See [topics.md](topics.md#how-scoring-works).
+
+## Contracts
+
+- `models.rs` ⇄ `types.ts`: the data types. Change both together.
+- `commands.rs` ⇄ `api.ts`: command names and argument names. Tauri converts the camelCase argument keys in `api.ts` to snake_case Rust parameters.
+- The public functions listed at the top of each backend module's `mod.rs` are what `core` calls. Keep their signatures stable.

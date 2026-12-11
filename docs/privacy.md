@@ -1,0 +1,42 @@
+# Privacy
+
+Scout is local-first. There is no Scout account, no Scout server, no analytics and no telemetry. The only network traffic is what is needed to do the job you configured.
+
+## What stays on your computer
+
+- **Everything Scout stores**: topics, items, scores, analyses, downloaded documents, notification channels, provider settings, logs and usage records. They live in a SQLite database (`scout.db`) and a `documents` folder inside Scout's data folder:
+
+  | OS | Data folder |
+  | -- | ----------- |
+  | Windows | `%APPDATA%\Scout` |
+  | macOS | `~/Library/Application Support/Scout` |
+  | Linux | `~/.local/share/Scout` (or `$XDG_DATA_HOME/Scout`) |
+
+  Settings shows the exact path. Set the `SCOUT_HOME` environment variable to use a different folder, and change the download folder for documents in Settings.
+- **Secrets**: AI API keys and secret channel fields (bot tokens, passwords, webhook URLs marked secret) are stored in your operating system's keychain: Windows Credential Manager, macOS Keychain, or the Secret Service (GNOME Keyring, KWallet) on Linux. They are never written to the logs or any export.
+
+  If no keychain is available (for example on a headless Linux machine without a Secret Service), Scout falls back to storing secrets in its local database and logs a warning once. They then sit unencrypted in `scout.db`, protected only by your file permissions, so prefer a system with a working keychain.
+
+## What leaves your computer, and to whom
+
+| Destination | What is sent | When |
+| ----------- | ------------ | ---- |
+| **Sources** you enabled (arXiv, OpenAlex, Reddit, ...) | Search requests with the topic's keywords or the queries and feeds you configured, and Scout's User-Agent. If you set a **contact email** in Settings, it is added to Scout's User-Agent on these requests and passed to OpenAlex, Crossref and PubMed, which ask for one, so they can contact you about heavy use instead of blocking you. | Every scan, and when you preview a source. |
+| **Document hosts** | A request for the PDF or page of an item. | When a document is downloaded (per the topic's download policy, or when you open or analyze an item). |
+| **Your AI provider** | Topic description, reader profile, scoring criteria and item metadata and abstracts; for deep analysis, the document itself; for drafting a topic, your description. | Triage, deep analysis, topic drafts, Test and List models. |
+| **Your notification channels** | The rendered message: topic name, item titles, scores, summaries and links. | When items qualify for notification, and when you press Test. |
+| **GitHub** | A request for the latest Scout release. | Update check, if enabled in Settings. |
+
+With a **local model** (Ollama, LM Studio) the AI step never leaves your machine.
+
+Each third-party service handles what it receives under its own privacy policy. In particular, read your AI provider's data-use terms; most API offerings do not train on API traffic by default, but check.
+
+## Removing your data
+
+- Delete items or whole topics in the app; this removes their rows from the database.
+- Delete a provider or channel to remove its stored key or secrets from the keychain.
+- To remove everything, uninstall Scout, delete its data folder (shown in Settings) and, if you like, remove the keychain entries of the service `app.scout.desktop`.
+
+## Exports
+
+Topic exports (JSON) and item exports (Markdown, BibTeX, CSV, JSON) contain no secrets. Item exports do contain summaries and scores, so treat them like any document you share.

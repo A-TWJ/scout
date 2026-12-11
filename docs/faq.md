@@ -1,0 +1,69 @@
+# FAQ
+
+### Is Scout free?
+
+Yes. Scout is open source under the Apache License 2.0. You pay your AI provider for the tokens you use, or nothing if you run a local model with Ollama or LM Studio. All built-in sources are free public APIs and feeds.
+
+### Do I need an AI key?
+
+You need an AI provider for drafting topics, triage and analysis. That can be a paid API (Anthropic, OpenAI, OpenRouter, ...) or a free local server (Ollama, LM Studio) that needs no key. See [ai-providers.md](ai-providers.md).
+
+### How much does it cost to run?
+
+It depends on how many new items your topics bring in and which models you use. Triage with a small model is typically a few cents a day for an active topic; deep analysis of long papers with a large model costs more per item. **Settings → Usage** shows exactly what you spend, and you can set a monthly budget warning. See [Costs](ai-providers.md#costs).
+
+### Where are my keys stored?
+
+In your operating system's keychain (Windows Credential Manager, macOS Keychain, Secret Service on Linux), never in exports. Only when no keychain is available does Scout fall back to its local database, with a warning. See [privacy.md](privacy.md).
+
+### Does Scout send my data anywhere?
+
+Only where you point it: to the sources you enabled, to your AI provider, to your notification channels, and to GitHub for the update check if enabled. There is no Scout server and no telemetry.
+
+### Windows says "Windows protected your PC" / macOS says the app "is damaged" or "can't be opened".
+
+The installers are not code-signed yet, so the operating system warns about them. See [Download & install](../README.md#download--install) for the one-time steps on each platform.
+
+### On Linux, Scout cannot save my key.
+
+Scout stores keys through the Secret Service API. Make sure a provider such as GNOME Keyring or KWallet is installed and unlocked. Minimal window managers often need `gnome-keyring` started with your session. Without any keychain, Scout falls back to storing secrets in its local database and logs a warning (see [privacy.md](privacy.md)).
+
+### What do Value and Risk mean?
+
+**Value** (0-100) is how useful an item is to you, judged against the topic's reader profile. **Risk** (0-100) is how much you should doubt it: hype, weak evidence, unrealistic assumptions, unverifiable claims. They are independent. See [How scoring works](topics.md#how-scoring-works).
+
+### Why are some scores shown as approximate?
+
+They come from triage, which only reads the title and abstract. Run a deep analysis on the item to get scores based on the full document.
+
+### Can I trust the scores?
+
+Treat them as a well-informed first opinion that helps you decide what to read first. They are produced by a language model, which can be wrong. The red flags, claims and questions to verify in a deep analysis are there to help you check.
+
+### Why did Scout miss an item I expected?
+
+Common reasons: it was published before the topic's look-back window, it matched an excluded keyword, the source's result limit was reached, or the keywords did not match its title or abstract. Use **Preview** on the source to see what it returns, and check the log for errors from that source.
+
+### Scans are slow.
+
+Most time goes into AI calls. Increase **AI concurrency** in Settings (for cloud providers), use a faster triage model, reduce **max results per source**, or turn off auto analyze. Some sources (arXiv, Reddit) also ask clients to pace their requests.
+
+### I get too many notifications.
+
+Raise the topic's **min Value**, lower its **max Risk**, enable **must-read only**, switch to per-scan, daily or weekly mode, set a lower **max notifications per hour** or enable **quiet hours** in Settings.
+
+### Does Scout keep scanning when I close the window?
+
+Yes, if **minimize to tray** is enabled (the default). Quit from the tray menu to stop it. You can also let Scout start with your computer and start minimized.
+
+### Can I run Scout on a server without a display?
+
+Use the [command-line interface](cli.md) (`scout scan`) from cron or a task scheduler. It still needs the desktop libraries installed and access to a keychain for your keys.
+
+### Can I move my setup to another computer?
+
+Export each topic as JSON and import it on the other machine, then re-enter your AI key and channel secrets there (they are never exported on purpose).
+
+### How do I add a new source or notification channel?
+
+Open a [feature request](../../../issues/new?template=feature_request.yml), or add it yourself: [CONTRIBUTING.md](../CONTRIBUTING.md#adding-a-source) explains how.
