@@ -1,0 +1,4 @@
+# Formatting rules for the Rust backend. Run `cargo fmt` before committing.
+edition = "2021"
+max_width = 120
+use_small_heuristics = "Max"

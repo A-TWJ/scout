@@ -1,0 +1,40 @@
+# Dependencies and build output
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+*.log
+
+# Local environment
+.env
+.env.*
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# AI assistant, agent and planning files
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+AGENTS.md
+.agents/
+.cursor/
+.cursorrules
+.aider*
+.copilot/
+plans/
+*.plan.md
+PLAN.md
+
+# TypeScript build info, coverage, local overrides
+*.tsbuildinfo
+coverage/
+*.local
+
+# Signing material
+*.pfx
+*.p12
+*.pem
+*.key
