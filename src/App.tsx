@@ -1,0 +1,87 @@
+// Routes between the inbox and the views owned by the settings UI.
+import * as RTooltip from "@radix-ui/react-tooltip";
+import { useEffect, useRef } from "react";
+import { Toaster, toast } from "sonner";
+import { AppShell } from "./components/layout/AppShell";
+import { useBackendEvents } from "./hooks/useBackendEvents";
+import { useGlobalHotkeys } from "./hooks/useHotkeys";
+import { useTheme } from "./hooks/useTheme";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { api, errMsg } from "./lib/api";
+import { useApp } from "./lib/store";
+import InboxView from "./views/inbox/InboxView";
+import Onboarding from "./views/onboarding/Onboarding";
+import SettingsView from "./views/settings/SettingsView";
+import TopicEditor from "./views/topic/TopicEditor";
+
+export default function App() {
+  const route = useApp((s) => s.route);
+  const theme = useTheme();
+  useInitialLoad();
+  useBackendEvents();
+  useGlobalHotkeys();
+
+  return (
+    <RTooltip.Provider delayDuration={350}>
+      {route.name === "onboarding" ? (
+        <Onboarding />
+      ) : (
+        <AppShell>
+          {route.name === "settings" && <SettingsView initialTab={route.tab} />}
+          {route.name === "topic-editor" && <TopicEditor topicId={route.topicId} />}
+          {route.name === "inbox" && <InboxView />}
+        </AppShell>
+      )}
+      <Toaster
+        theme={theme}
+        position="bottom-right"
+        offset={40}
+        gap={8}
+        visibleToasts={4}
+        toastOptions={{
+          classNames: {
+            toast: "!rounded-lg !border !border-border !bg-elevated !text-fg !shadow-pop !font-sans !text-[13px] !gap-2.5 !py-3",
+            title: "!font-medium !text-fg",
+            description: "!text-muted !text-[12px] !break-all",
+            actionButton: "!bg-fg !text-bg !rounded-md !text-[12px] !font-medium",
+            cancelButton: "!bg-subtle !text-muted !rounded-md",
+            error: "[&_[data-icon]]:!text-bad",
+            success: "[&_[data-icon]]:!text-good",
+            warning: "[&_[data-icon]]:!text-warn",
+          },
+        }}
+      />
+    </RTooltip.Provider>
+  );
+}
+
+/** Loads settings, topics and stats once, then routes to onboarding if needed. */
+function useInitialLoad() {
+  const done = useRef(false);
+  useEffect(() => {
+    if (done.current) return;
+    done.current = true;
+    const s = useApp.getState();
+    s.loadSettings()
+      .then(() => {
+        const settings = useApp.getState().settings;
+        if (settings && !settings.onboardingDone) useApp.getState().navigate({ name: "onboarding" });
+        if (settings?.checkUpdates) {
+          api
+            .checkUpdates()
+            .then((u) => {
+              if (u.available)
+                toast(`Scout ${u.latest} is available`, {
+                  description: `You have ${u.current}.`,
+                  duration: 15000,
+                  action: { label: "Download", onClick: () => void openUrl(u.url).catch(() => {}) },
+                });
+            })
+            .catch(() => {});
+        }
+      })
+      .catch((e) => toast.error(`Couldn't load settings: ${errMsg(e)}`));
+    s.loadTopics().catch((e) => toast.error(`Couldn't load topics: ${errMsg(e)}`));
+    s.loadStats().catch(() => {});
+  }, []);
+}

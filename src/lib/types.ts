@@ -1,0 +1,327 @@
+// Mirrors src-tauri/src/models.rs. Change both files together.
+
+export type TopicId = number;
+export type ItemId = number;
+
+export type DownloadPolicy = "all" | "relevant" | "manual";
+export type NotifyMode = "instant" | "per-scan" | "daily" | "weekly";
+export type ItemStatus = "new" | "read" | "archived";
+export type ProviderKind = "anthropic" | "openai-compatible";
+export type FieldKind = "text" | "textarea" | "password" | "number" | "bool" | "select" | "list" | "url";
+export type ItemView = "all" | "unread" | "starred" | "must-read" | "analyzed" | "not-analyzed" | "archived";
+export type ItemSort = "published" | "fetched" | "value" | "risk";
+
+export interface SourceConfig {
+  id: string;
+  kind: string;
+  enabled: boolean;
+  label: string;
+  params: Record<string, unknown>;
+}
+
+export interface Scoring {
+  kind: "research" | "news" | "general" | string;
+  valueCriteria: string;
+  riskCriteria: string;
+}
+
+export interface Automation {
+  autoTriage: boolean;
+  autoAnalyze: boolean;
+  analyzeMinValue: number;
+  downloadPolicy: DownloadPolicy;
+  downloadMinRelevance: number;
+}
+
+export interface NotifyRules {
+  enabled: boolean;
+  channelIds: string[];
+  minValue: number;
+  maxRisk: number;
+  mustReadOnly: boolean;
+  mode: NotifyMode;
+  digestHour: number;
+  digestWeekday: number;
+}
+
+export interface Topic {
+  id: TopicId;
+  name: string;
+  description: string;
+  profile: string;
+  keywords: string[];
+  excludedKeywords: string[];
+  color: string;
+  icon: string;
+  enabled: boolean;
+  scanIntervalMinutes: number;
+  lookbackDays: number;
+  maxResultsPerSource: number;
+  sources: SourceConfig[];
+  scoring: Scoring;
+  automation: Automation;
+  notify: NotifyRules;
+  createdAt: number;
+  lastScan: number | null;
+}
+
+export interface Usage {
+  provider: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface Triage {
+  relevance: number;
+  value: number;
+  risk: number;
+  oneLiner: string;
+  reason: string;
+  tags: string[];
+  usage: Usage;
+}
+
+export interface RiskFactor {
+  name: string;
+  score: number;
+  note: string;
+}
+
+export interface Analysis {
+  value: number;
+  risk: number;
+  relevance: number;
+  novelty: number | null;
+  evidenceQuality: number | null;
+  maturity: string | null;
+  readPriority: "must-read" | "skim" | "skip" | string;
+  tags: string[];
+  tldr: string;
+  whyItMatters: string;
+  summaryMarkdown: string;
+  keyPoints: string[];
+  claims: string[];
+  redFlags: string[];
+  riskBreakdown: RiskFactor[];
+  actionableIdeas: string[];
+  questionsToVerify: string[];
+  basedOn: "full-document" | "extracted-text" | "abstract" | string;
+  usage: Usage;
+}
+
+export interface Item {
+  id: ItemId;
+  topicId: TopicId;
+  externalId: string;
+  sourceKind: string;
+  sourceLabel: string;
+  title: string;
+  authors: string;
+  abstract: string;
+  venue: string;
+  url: string;
+  pdfUrl: string | null;
+  published: string | null;
+  fetchedAt: number;
+  docPath: string | null;
+  status: ItemStatus;
+  starred: boolean;
+  triage: Triage | null;
+  analysis: Analysis | null;
+  value: number | null;
+  risk: number | null;
+  relevance: number | null;
+  priority: string | null;
+  analyzedAt: number | null;
+  error: string | null;
+}
+
+export interface ItemRow {
+  id: ItemId;
+  topicId: TopicId;
+  title: string;
+  authors: string;
+  sourceKind: string;
+  sourceLabel: string;
+  venue: string;
+  url: string;
+  published: string | null;
+  fetchedAt: number;
+  status: ItemStatus;
+  starred: boolean;
+  value: number | null;
+  risk: number | null;
+  relevance: number | null;
+  scoresFromTriage: boolean;
+  priority: string | null;
+  oneLiner: string | null;
+  tags: string[];
+  hasDoc: boolean;
+  analyzed: boolean;
+  error: string | null;
+}
+
+export interface ItemFilter {
+  topicId?: TopicId | null;
+  view: ItemView;
+  minValue?: number | null;
+  maxRisk?: number | null;
+  search?: string | null;
+  sort: ItemSort;
+  limit?: number | null;
+  offset?: number | null;
+}
+
+export interface TopicStats {
+  topicId: TopicId;
+  total: number;
+  unread: number;
+  starred: number;
+  mustRead: number;
+}
+
+export interface ProviderConfig {
+  id: string;
+  kind: ProviderKind;
+  name: string;
+  baseUrl: string;
+  triageModel: string;
+  deepModel: string;
+  nativePdf: boolean;
+  triagePriceIn: number;
+  triagePriceOut: number;
+  deepPriceIn: number;
+  deepPriceOut: number;
+  hasKey: boolean;
+  keyOptional: boolean;
+}
+
+export interface SelectOption {
+  value: string;
+  label: string;
+}
+
+export interface FieldSpec {
+  key: string;
+  label: string;
+  kind: FieldKind;
+  required: boolean;
+  default: unknown;
+  placeholder: string;
+  help: string;
+  options: SelectOption[];
+  secret: boolean;
+}
+
+export interface SourceInfo {
+  kind: string;
+  name: string;
+  description: string;
+  category: "research" | "news" | "community" | "code" | "general" | string;
+  usesKeywords: boolean;
+  fields: FieldSpec[];
+}
+
+export interface ChannelInfo {
+  kind: string;
+  name: string;
+  description: string;
+  fields: FieldSpec[];
+  setupHelp: string;
+}
+
+export interface Channel {
+  id: string;
+  kind: string;
+  name: string;
+  enabled: boolean;
+  params: Record<string, unknown>;
+  storedSecrets: string[];
+}
+
+export interface QuietHours {
+  enabled: boolean;
+  start: string;
+  end: string;
+}
+
+export interface MessageTemplate {
+  title: string;
+  itemLine: string;
+}
+
+export interface Settings {
+  theme: "system" | "light" | "dark";
+  startWithOs: boolean;
+  minimizeToTray: boolean;
+  startMinimized: boolean;
+  contactEmail: string;
+  downloadDir: string;
+  activeProvider: string | null;
+  aiConcurrency: number;
+  quietHours: QuietHours;
+  maxNotificationsPerHour: number;
+  template: MessageTemplate;
+  checkUpdates: boolean;
+  monthlyBudgetUsd: number;
+  onboardingDone: boolean;
+}
+
+export interface ScanStatus {
+  running: boolean;
+  topicId: TopicId | null;
+  topicName: string;
+  phase: "collecting" | "triaging" | "downloading" | "analyzing" | "notifying" | "idle" | string;
+  done: number;
+  total: number;
+  busyItems: ItemId[];
+  nextScanAt: number | null;
+}
+
+export interface LogEntry {
+  ts: number;
+  level: "info" | "warn" | "error";
+  topicId: TopicId | null;
+  message: string;
+}
+
+export interface UsageRow {
+  label: string;
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
+
+export interface UsageSummary {
+  days: number;
+  total: UsageRow;
+  byTopic: UsageRow[];
+  byModel: UsageRow[];
+  byDay: UsageRow[];
+}
+
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  available: boolean;
+  url: string;
+  notes: string;
+}
+
+export type ExportFormat = "markdown" | "bibtex" | "csv" | "json";
+
+/** What a source returns (models.rs NewItem). Used for source previews. */
+export interface NewItemPreview {
+  externalId: string;
+  sourceKind: string;
+  sourceLabel: string;
+  title: string;
+  authors: string;
+  abstract: string;
+  venue: string;
+  url: string;
+  pdfUrl: string | null;
+  published: string | null;
+}

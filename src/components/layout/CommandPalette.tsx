@@ -1,0 +1,227 @@
+import * as RDialog from "@radix-ui/react-dialog";
+import { Contrast, Inbox, Plus, RefreshCw, Search, Settings, SquareTerminal } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { MOD } from "../../hooks/useHotkeys";
+import { focusSearch, useUi } from "../../hooks/useUi";
+import { useApp } from "../../lib/store";
+import { scanNow, toggleTheme } from "../inbox/actions";
+import { cx } from "../ui";
+
+interface Command {
+  id: string;
+  group: string;
+  label: string;
+  hint?: string;
+  icon: ReactNode;
+  keywords?: string;
+  run: () => void;
+}
+
+function matches(cmd: Command, q: string): boolean {
+  if (!q) return true;
+  const hay = `${cmd.label} ${cmd.keywords ?? ""} ${cmd.group}`.toLowerCase();
+  return q
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((w) => hay.includes(w));
+}
+
+export function CommandPalette() {
+  const open = useUi((s) => s.paletteOpen);
+  const setOpen = useUi((s) => s.setPaletteOpen);
+  const [q, setQ] = useState("");
+  const [active, setActive] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (open) {
+      setQ("");
+      setActive(0);
+    }
+  }, [open]);
+
+  const commands = useCommands(q);
+  const shown = useMemo(() => commands.filter((c) => c.group === "Search" || matches(c, q)), [commands, q]);
+
+  useEffect(() => setActive(0), [q]);
+  useEffect(() => {
+    listRef.current?.querySelector(`[data-idx="${active}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+
+  const run = (c: Command | undefined) => {
+    if (!c) return;
+    setOpen(false);
+    c.run();
+  };
+
+  let lastGroup = "";
+  return (
+    <RDialog.Root open={open} onOpenChange={setOpen}>
+      <RDialog.Portal>
+        <RDialog.Overlay className="fixed inset-0 z-40 bg-black/30 animate-fade-in" />
+        <RDialog.Content
+          aria-describedby={undefined}
+          className="fixed left-1/2 top-[14vh] z-50 w-[560px] max-w-[calc(100vw-48px)] -translate-x-1/2 overflow-hidden rounded-xl border border-border bg-elevated shadow-pop animate-scale-in focus:outline-none"
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setActive((a) => Math.min(shown.length - 1, a + 1));
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setActive((a) => Math.max(0, a - 1));
+            } else if (e.key === "Enter") {
+              e.preventDefault();
+              run(shown[active]);
+            }
+          }}
+        >
+          <RDialog.Title className="sr-only">Command palette</RDialog.Title>
+          <div className="flex h-12 items-center gap-2.5 border-b border-border px-4">
+            <Search size={16} className="text-faint" />
+            <input
+              autoFocus
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Type a command, a topic, or words to search items…"
+              className="h-full flex-1 bg-transparent text-[14px] text-fg placeholder:text-faint focus:outline-none"
+            />
+          </div>
+          <div ref={listRef} className="max-h-[360px] overflow-y-auto p-1.5">
+            {shown.length === 0 && <div className="px-3 py-8 text-center text-[13px] text-faint">No matching commands</div>}
+            {shown.map((c, i) => {
+              const header = c.group !== lastGroup ? c.group : null;
+              lastGroup = c.group;
+              return (
+                <div key={c.id}>
+                  {header && <div className="px-2.5 pb-1 pt-2 text-[11px] font-medium text-faint">{header}</div>}
+                  <button
+                    data-idx={i}
+                    onMouseMove={() => setActive(i)}
+                    onClick={() => run(c)}
+                    className={cx(
+                      "flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px]",
+                      i === active ? "bg-hover text-fg" : "text-muted",
+                    )}
+                  >
+                    <span className={cx("flex w-4 justify-center", i === active ? "text-fg" : "text-faint")}>{c.icon}</span>
+                    <span className="min-w-0 flex-1 truncate">{c.label}</span>
+                    {c.hint && <span className="font-mono text-[11px] text-faint">{c.hint}</span>}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-4 border-t border-border px-4 py-2 text-[11px] text-faint">
+            <span>↑↓ to move</span>
+            <span>↵ to run</span>
+            <span>Esc to close</span>
+          </div>
+        </RDialog.Content>
+      </RDialog.Portal>
+    </RDialog.Root>
+  );
+}
+
+function useCommands(q: string): Command[] {
+  const topics = useApp((s) => s.topics);
+  const selectedTopicId = useApp((s) => s.selectedTopicId);
+
+  return useMemo(() => {
+    const app = () => useApp.getState();
+    const list: Command[] = [];
+    const query = q.trim();
+    if (query) {
+      list.push({
+        id: "search",
+        group: "Search",
+        label: `Search items for “${query}”`,
+        icon: <Search size={14} />,
+        run: () => {
+          app().navigate({ name: "inbox" });
+          app().setFilter({ search: query });
+          requestAnimationFrame(focusSearch);
+        },
+      });
+    }
+    const current = topics.find((t) => t.id === selectedTopicId);
+    list.push(
+      {
+        id: "scan",
+        group: "Actions",
+        label: current ? `Scan ${current.name} now` : "Scan all topics now",
+        hint: `${MOD} R`,
+        icon: <RefreshCw size={14} />,
+        keywords: "refresh fetch update",
+        run: () => void scanNow(current?.id ?? null),
+      },
+      ...(current
+        ? [
+            {
+              id: "scan-all",
+              group: "Actions",
+              label: "Scan all topics now",
+              icon: <RefreshCw size={14} />,
+              keywords: "refresh fetch update",
+              run: () => void scanNow(null),
+            },
+          ]
+        : []),
+      {
+        id: "new-topic",
+        group: "Actions",
+        label: "New topic",
+        icon: <Plus size={14} />,
+        keywords: "create add",
+        run: () => app().navigate({ name: "topic-editor", topicId: null }),
+      },
+      {
+        id: "inbox",
+        group: "Actions",
+        label: "Go to all items",
+        icon: <Inbox size={14} />,
+        keywords: "inbox home",
+        run: () => app().selectTopic(null),
+      },
+      {
+        id: "settings",
+        group: "Actions",
+        label: "Open settings",
+        hint: `${MOD} ,`,
+        icon: <Settings size={14} />,
+        keywords: "preferences options",
+        run: () => app().navigate({ name: "settings" }),
+      },
+      {
+        id: "theme",
+        group: "Actions",
+        label: "Toggle light / dark theme",
+        icon: <Contrast size={14} />,
+        keywords: "appearance mode",
+        run: () => void toggleTheme(),
+      },
+      {
+        id: "activity",
+        group: "Actions",
+        label: "Toggle activity log",
+        icon: <SquareTerminal size={14} />,
+        keywords: "logs console",
+        run: () => {
+          const ui = useUi.getState();
+          ui.setLogOpen(!ui.logOpen);
+        },
+      },
+    );
+    for (const t of topics) {
+      list.push({
+        id: `topic-${t.id}`,
+        group: "Topics",
+        label: t.name,
+        keywords: t.keywords.join(" "),
+        icon: <span className="text-[13px] leading-none">{t.icon || "•"}</span>,
+        run: () => app().selectTopic(t.id),
+      });
+    }
+    return list;
+  }, [q, topics, selectedTopicId]);
+}

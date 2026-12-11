@@ -1,0 +1,67 @@
+// UI-only state that is not part of the shared app store: overlays, the log buffer
+// and the inbox multi-selection.
+
+import { create } from "zustand";
+import type { ItemId, LogEntry } from "../lib/types";
+
+const MAX_LOGS = 1000;
+
+interface UiState {
+  paletteOpen: boolean;
+  logOpen: boolean;
+  logs: LogEntry[];
+  /** Multi-selection in the item list (always contains the focused item when non-empty). */
+  selection: ItemId[];
+  /** Anchor for shift-click ranges. */
+  anchor: ItemId | null;
+
+  setPaletteOpen: (open: boolean) => void;
+  setLogOpen: (open: boolean) => void;
+  setLogs: (logs: LogEntry[]) => void;
+  pushLog: (e: LogEntry) => void;
+  clearLogs: () => void;
+  setSelection: (ids: ItemId[], anchor?: ItemId | null) => void;
+}
+
+export const useUi = create<UiState>((set, get) => ({
+  paletteOpen: false,
+  logOpen: false,
+  logs: [],
+  selection: [],
+  anchor: null,
+
+  setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
+  setLogOpen: (logOpen) => set({ logOpen }),
+  setLogs: (logs) => set({ logs: logs.slice(-MAX_LOGS) }),
+  pushLog: (e) => {
+    const logs = get().logs;
+    const next = logs.length >= MAX_LOGS ? logs.slice(logs.length - MAX_LOGS + 1) : logs.slice();
+    next.push(e);
+    set({ logs: next });
+  },
+  clearLogs: () => set({ logs: [] }),
+  setSelection: (selection, anchor) => set(anchor === undefined ? { selection } : { selection, anchor }),
+}));
+
+/** Focus the item search box (used by "/" and the command palette). */
+export const SEARCH_INPUT_ID = "scout-item-search";
+export const READER_SCROLL_ID = "scout-reader-scroll";
+
+export function focusSearch() {
+  const el = document.getElementById(SEARCH_INPUT_ID) as HTMLInputElement | null;
+  el?.focus();
+  el?.select();
+}
+
+/** True when a key event originates from a text field, where shortcuts must not fire. */
+export function isTypingTarget(t: EventTarget | null): boolean {
+  if (!(t instanceof HTMLElement)) return false;
+  if (t.isContentEditable) return true;
+  const tag = t.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+}
+
+/** True when a modal (dialog, menu) is open and should own the keyboard. */
+export function overlayOpen(): boolean {
+  return !!document.querySelector('[role="dialog"], [role="menu"], [role="alertdialog"]');
+}

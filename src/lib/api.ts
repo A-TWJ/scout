@@ -1,0 +1,145 @@
+// Typed wrappers for every Tauri command. This is the contract with
+// src-tauri/src/commands.rs: the command name and argument names must match.
+// Tauri converts camelCase argument keys here to snake_case Rust parameters.
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  Channel,
+  ChannelInfo,
+  ExportFormat,
+  Item,
+  ItemFilter,
+  ItemId,
+  ItemRow,
+  ItemStatus,
+  LogEntry,
+  ProviderConfig,
+  ScanStatus,
+  Settings,
+  SourceInfo,
+  Topic,
+  TopicId,
+  TopicStats,
+  NewItemPreview,
+  UpdateInfo,
+  UsageSummary,
+} from "./types";
+
+export const api = {
+  // ---- topics
+  listTopics: () => invoke<Topic[]>("list_topics"),
+  getTopic: (id: TopicId) => invoke<Topic>("get_topic", { id }),
+  /** Insert (id 0) or update. Returns the saved topic. */
+  saveTopic: (topic: Topic) => invoke<Topic>("save_topic", { topic }),
+  deleteTopic: (id: TopicId) => invoke<void>("delete_topic", { id }),
+  /** A Topic with sensible defaults (id 0) that the editor starts from. */
+  newTopicTemplate: () => invoke<Topic>("new_topic_template"),
+  /** AI drafts a full topic (keywords, sources, profile, scoring) from one sentence. Not saved. */
+  generateTopic: (description: string) => invoke<Topic>("generate_topic", { description }),
+  topicStats: () => invoke<TopicStats[]>("topic_stats"),
+  exportTopic: (id: TopicId) => invoke<string>("export_topic", { id }),
+  importTopic: (json: string) => invoke<Topic>("import_topic", { json }),
+  /** Writes the topic JSON to a file; returns the final path. */
+  exportTopicFile: (id: TopicId, path: string) => invoke<string>("export_topic_file", { id, path }),
+  /** Imports a topic from a JSON file as a new topic. */
+  importTopicFile: (path: string) => invoke<Topic>("import_topic_file", { path }),
+
+  // ---- sources
+  listSourceKinds: () => invoke<SourceInfo[]>("list_source_kinds"),
+  /** Runs one source once and returns what it would fetch, without saving. */
+  previewSource: (kind: string, params: Record<string, unknown>, keywords: string[]) =>
+    invoke<NewItemPreview[]>("preview_source", { kind, params, keywords }),
+
+  // ---- items
+  listItems: (filter: ItemFilter) => invoke<ItemRow[]>("list_items", { filter }),
+  getItem: (id: ItemId) => invoke<Item>("get_item", { id }),
+  setItemsStatus: (ids: ItemId[], status: ItemStatus) => invoke<void>("set_items_status", { ids, status }),
+  setStarred: (id: ItemId, starred: boolean) => invoke<void>("set_starred", { id, starred }),
+  deleteItems: (ids: ItemId[]) => invoke<void>("delete_items", { ids }),
+  /** Queue cheap triage for these items. Progress arrives through events. */
+  triageItems: (ids: ItemId[]) => invoke<void>("triage_items", { ids }),
+  /** Queue deep analysis for these items. */
+  analyzeItems: (ids: ItemId[]) => invoke<void>("analyze_items", { ids }),
+  /** Download the document if needed, then open it with the OS viewer. Returns the path. */
+  openDocument: (id: ItemId) => invoke<string>("open_document", { id }),
+  /** Mark every item of a topic (or all topics) read. */
+  markAllRead: (topicId: TopicId | null) => invoke<void>("mark_all_read", { topicId }),
+  /** Writes the export file and returns its path. */
+  exportItems: (ids: ItemId[], format: ExportFormat, path: string) =>
+    invoke<string>("export_items", { ids, format, path }),
+
+  // ---- scanning
+  scanNow: (topicId: TopicId | null) => invoke<void>("scan_now", { topicId }),
+  stopScan: () => invoke<void>("stop_scan"),
+  scanStatus: () => invoke<ScanStatus>("scan_status"),
+  getLogs: (limit: number) => invoke<LogEntry[]>("get_logs", { limit }),
+  clearLogs: () => invoke<void>("clear_logs"),
+
+  // ---- AI providers
+  listProviders: () => invoke<ProviderConfig[]>("list_providers"),
+  /** Ready-made templates (Anthropic, OpenAI, OpenRouter, Ollama, LM Studio, custom) for "Add provider". */
+  providerPresets: () => invoke<ProviderConfig[]>("provider_presets"),
+  /** Make this provider the one used for all AI calls. */
+  setActiveProvider: (id: string) => invoke<void>("set_active_provider", { id }),
+  /** apiKey: undefined/null keeps the stored key, "" deletes it. */
+  saveProvider: (provider: ProviderConfig, apiKey?: string | null) =>
+    invoke<ProviderConfig>("save_provider", { provider, apiKey: apiKey ?? null }),
+  deleteProvider: (id: string) => invoke<void>("delete_provider", { id }),
+  /** Sends a tiny request; resolves with a short success message. */
+  testProvider: (id: string) => invoke<string>("test_provider", { id }),
+  listModels: (id: string) => invoke<string[]>("list_models", { id }),
+
+  // ---- notification channels
+  listChannelKinds: () => invoke<ChannelInfo[]>("list_channel_kinds"),
+  listChannels: () => invoke<Channel[]>("list_channels"),
+  /** secrets: only the keys present are updated; "" deletes a stored secret. */
+  saveChannel: (channel: Channel, secrets: Record<string, string>) =>
+    invoke<Channel>("save_channel", { channel, secrets }),
+  deleteChannel: (id: string) => invoke<void>("delete_channel", { id }),
+  testChannel: (id: string) => invoke<void>("test_channel", { id }),
+
+  // ---- settings & misc
+  getSettings: () => invoke<Settings>("get_settings"),
+  saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
+  usageSummary: (days: number) => invoke<UsageSummary>("usage_summary", { days }),
+  checkUpdates: () => invoke<UpdateInfo>("check_updates"),
+  dataDir: () => invoke<string>("data_dir"),
+  appVersion: () => invoke<string>("app_version"),
+};
+
+// ---- events emitted by the backend
+export const EVENTS = {
+  log: "scout://log", // payload: LogEntry
+  itemsChanged: "scout://items-changed", // payload: { topicId: number | null }
+  scanStatus: "scout://scan-status", // payload: ScanStatus
+  busyItems: "scout://busy-items", // payload: number[]
+  navigate: "scout://navigate", // payload: { itemId?: number, topicId?: number } (from tray/notification click)
+} as const;
+
+export function onLog(cb: (e: LogEntry) => void): Promise<UnlistenFn> {
+  return listen<LogEntry>(EVENTS.log, (e) => cb(e.payload));
+}
+export function onItemsChanged(cb: (topicId: TopicId | null) => void): Promise<UnlistenFn> {
+  return listen<{ topicId: TopicId | null }>(EVENTS.itemsChanged, (e) => cb(e.payload.topicId));
+}
+export function onScanStatus(cb: (s: ScanStatus) => void): Promise<UnlistenFn> {
+  return listen<ScanStatus>(EVENTS.scanStatus, (e) => cb(e.payload));
+}
+export function onBusyItems(cb: (ids: ItemId[]) => void): Promise<UnlistenFn> {
+  return listen<ItemId[]>(EVENTS.busyItems, (e) => cb(e.payload));
+}
+export function onNavigate(cb: (t: { itemId?: ItemId; topicId?: TopicId }) => void): Promise<UnlistenFn> {
+  return listen<{ itemId?: ItemId; topicId?: TopicId }>(EVENTS.navigate, (e) => cb(e.payload));
+}
+
+/** Tauri rejects with a string; normalize to a readable message. */
+export function errMsg(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  try {
+    return JSON.stringify(e);
+  } catch {
+    return String(e);
+  }
+}

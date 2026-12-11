@@ -1,0 +1,223 @@
+import * as DM from "@radix-ui/react-dropdown-menu";
+import * as Popover from "@radix-ui/react-popover";
+import { ArrowDownWideNarrow, Check, CheckCheck, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { SEARCH_INPUT_ID } from "../../hooks/useUi";
+import { useApp } from "../../lib/store";
+import type { ItemSort, ItemView } from "../../lib/types";
+import { menuContent, menuItem, menuLabel, popoverContent } from "../layout/menu";
+import { Spinner, Tip, cx } from "../ui";
+import { markAllRead, scanNow } from "./actions";
+
+export const VIEW_TABS: { view: ItemView; label: string }[] = [
+  { view: "all", label: "All" },
+  { view: "unread", label: "Unread" },
+  { view: "starred", label: "Starred" },
+  { view: "must-read", label: "Must-read" },
+  { view: "analyzed", label: "Analyzed" },
+  { view: "not-analyzed", label: "Pending" },
+  { view: "archived", label: "Archived" },
+];
+
+const SORTS: { sort: ItemSort; label: string }[] = [
+  { sort: "published", label: "Newest published" },
+  { sort: "fetched", label: "Recently found" },
+  { sort: "value", label: "Highest value" },
+  { sort: "risk", label: "Lowest risk" },
+];
+
+const iconBtn =
+  "relative flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg data-[state=open]:bg-hover data-[state=open]:text-fg";
+
+export function FilterBar({ count }: { count: number }) {
+  const topics = useApp((s) => s.topics);
+  const topicId = useApp((s) => s.selectedTopicId);
+  const filter = useApp((s) => s.filter);
+  const setFilter = useApp((s) => s.setFilter);
+  const scan = useApp((s) => s.scan);
+  const topic = topics.find((t) => t.id === topicId);
+  const title = topic ? topic.name : VIEW_TABS.find((v) => v.view === filter.view && v.view !== "all")?.label ?? "All items";
+  const scanningThis = !!scan?.running && (topicId == null || scan.topicId === topicId);
+
+  return (
+    <div className="shrink-0 border-b border-border">
+      <div className="flex h-11 items-center gap-1 pl-4 pr-2" data-tauri-drag-region>
+        {topic?.icon && <span className="mr-1 text-[15px] leading-none">{topic.icon}</span>}
+        <h1 className="min-w-0 truncate text-[14px] font-semibold tracking-[-0.01em] text-fg">{title}</h1>
+        <span className="ml-1.5 font-mono text-[11.5px] tabular-nums text-faint">{count}</span>
+        <div className="flex-1" />
+        <Tip label={topic ? `Scan ${topic.name}` : "Scan all topics"}>
+          <button aria-label="Scan now" className={iconBtn} onClick={() => void scanNow(topicId)}>
+            {scanningThis ? <Spinner className="h-3.5 w-3.5" /> : <RefreshCw size={14} />}
+          </button>
+        </Tip>
+        <Tip label="Mark all read">
+          <button aria-label="Mark all read" className={iconBtn} onClick={() => void markAllRead(topicId)}>
+            <CheckCheck size={15} />
+          </button>
+        </Tip>
+        <SortMenu sort={filter.sort} onChange={(sort) => setFilter({ sort })} />
+        <ScoreFilter />
+      </div>
+      <div className="px-3 pb-2">
+        <SearchBox />
+      </div>
+      <div className="flex gap-0.5 overflow-x-auto px-3 pr-6 [scrollbar-width:none] [mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)]" role="tablist">
+        {VIEW_TABS.map((t) => {
+          const active = filter.view === t.view;
+          return (
+            <button
+              key={t.view}
+              role="tab"
+              aria-selected={active}
+              onClick={() => setFilter({ view: t.view })}
+              className={cx(
+                "relative h-8 shrink-0 px-2 text-[12.5px] transition-colors",
+                active ? "font-medium text-fg" : "text-muted hover:text-fg",
+              )}
+            >
+              {t.label}
+              {active && <span className="absolute inset-x-2 -bottom-px h-[1.5px] rounded-full bg-fg" />}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function SearchBox() {
+  const search = useApp((s) => s.filter.search ?? "");
+  const setFilter = useApp((s) => s.setFilter);
+  const [text, setText] = useState(search);
+  const timer = useRef<number | undefined>(undefined);
+
+  // Follow changes made elsewhere (command palette, topic switch).
+  useEffect(() => setText(search), [search]);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const update = (v: string) => {
+    setText(v);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setFilter({ search: v.trim() || null }), 220);
+  };
+
+  return (
+    <div className="relative">
+      <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
+      <input
+        id={SEARCH_INPUT_ID}
+        value={text}
+        onChange={(e) => update(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            if (text) update("");
+            else e.currentTarget.blur();
+          }
+        }}
+        placeholder="Search titles, authors, abstracts"
+        className="h-7 w-full rounded-md border border-border bg-surface pl-7 pr-12 text-[12.5px] text-fg placeholder:text-faint transition-colors hover:border-border-strong focus:border-border-strong focus:outline-none focus:ring-2 focus:ring-fg/5"
+      />
+      {text ? (
+        <button
+          aria-label="Clear search"
+          onClick={() => update("")}
+          className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-faint hover:bg-hover hover:text-fg"
+        >
+          <X size={12} />
+        </button>
+      ) : (
+        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-border px-1 font-mono text-[10.5px] text-faint">/</span>
+      )}
+    </div>
+  );
+}
+
+function SortMenu({ sort, onChange }: { sort: ItemSort; onChange: (s: ItemSort) => void }) {
+  return (
+    <DM.Root>
+      <Tip label="Sort">
+        <DM.Trigger aria-label="Sort" className={iconBtn}>
+          <ArrowDownWideNarrow size={15} />
+        </DM.Trigger>
+      </Tip>
+      <DM.Portal>
+        <DM.Content align="end" sideOffset={4} className={menuContent}>
+          <DM.Label className={menuLabel}>Sort by</DM.Label>
+          {SORTS.map((s) => (
+            <DM.Item key={s.sort} className={menuItem} onSelect={() => onChange(s.sort)}>
+              <span className="flex w-3.5 justify-center">{sort === s.sort && <Check size={13} />}</span>
+              {s.label}
+            </DM.Item>
+          ))}
+        </DM.Content>
+      </DM.Portal>
+    </DM.Root>
+  );
+}
+
+function ScoreFilter() {
+  const minValue = useApp((s) => s.filter.minValue ?? null);
+  const maxRisk = useApp((s) => s.filter.maxRisk ?? null);
+  const setFilter = useApp((s) => s.setFilter);
+  const active = minValue != null || maxRisk != null;
+
+  return (
+    <Popover.Root>
+      <Tip label="Filter by score">
+        <Popover.Trigger aria-label="Filter by score" className={iconBtn}>
+          <SlidersHorizontal size={14} />
+          {active && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-fg" />}
+        </Popover.Trigger>
+      </Tip>
+      <Popover.Portal>
+        <Popover.Content align="end" sideOffset={4} className={cx(popoverContent, "w-64")}>
+          <RangeRow
+            label="Minimum value"
+            value={minValue ?? 0}
+            display={minValue == null ? "Any" : `≥ ${minValue}`}
+            onChange={(v) => setFilter({ minValue: v <= 0 ? null : v })}
+          />
+          <RangeRow
+            label="Maximum risk"
+            value={maxRisk ?? 100}
+            display={maxRisk == null ? "Any" : `≤ ${maxRisk}`}
+            onChange={(v) => setFilter({ maxRisk: v >= 100 ? null : v })}
+          />
+          {active && (
+            <button
+              onClick={() => setFilter({ minValue: null, maxRisk: null })}
+              className="mt-2 h-6 w-full rounded-md text-[12px] text-muted transition-colors hover:bg-hover hover:text-fg"
+            >
+              Reset
+            </button>
+          )}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+function RangeRow({ label, value, display, onChange }: { label: string; value: number; display: string; onChange: (v: number) => void }) {
+  const [local, setLocal] = useState(value);
+  useEffect(() => setLocal(value), [value]);
+  return (
+    <label className="block py-1.5">
+      <div className="mb-1.5 flex items-center justify-between text-[12.5px]">
+        <span className="text-fg">{label}</span>
+        <span className="font-mono text-[11.5px] tabular-nums text-muted">{local === value ? display : local}</span>
+      </div>
+      <input
+        type="range"
+        min={0}
+        max={100}
+        step={5}
+        value={local}
+        onChange={(e) => setLocal(Number(e.target.value))}
+        onPointerUp={() => onChange(local)}
+        onKeyUp={() => onChange(local)}
+        className="w-full accent-[var(--color-fg)]"
+      />
+    </label>
+  );
+}

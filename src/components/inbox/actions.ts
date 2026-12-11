@@ -1,0 +1,163 @@
+// Item and topic actions shared by the list, the reader, menus and the palette.
+// Every backend call reports failures with a toast and refreshes what it changed.
+
+import { save } from "@tauri-apps/plugin-dialog";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { toast } from "sonner";
+import { api, errMsg } from "../../lib/api";
+import { useApp } from "../../lib/store";
+import type { ExportFormat, ItemId, ItemStatus, TopicId } from "../../lib/types";
+
+async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await fn();
+  } catch (e) {
+    toast.error(errMsg(e));
+    return undefined;
+  }
+}
+
+/** Reload item lists and counts after a change. */
+export function refreshItems() {
+  const s = useApp.getState();
+  s.bumpItems();
+  s.loadStats().catch(() => {});
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+export async function analyzeItems(ids: ItemId[]) {
+  if (!ids.length) return;
+  const ok = await attempt(() => api.analyzeItems(ids));
+  if (ok !== undefined) toast(`Analyzing ${plural(ids.length, "item")}`, { description: "Results appear as each one finishes." });
+}
+
+export async function triageItems(ids: ItemId[]) {
+  if (!ids.length) return;
+  const ok = await attempt(() => api.triageItems(ids));
+  if (ok !== undefined) toast(`Triaging ${plural(ids.length, "item")}`);
+}
+
+export async function setStatus(ids: ItemId[], status: ItemStatus, quiet = false) {
+  if (!ids.length) return;
+  const ok = await attempt(() => api.setItemsStatus(ids, status));
+  if (ok === undefined) return;
+  refreshItems();
+  if (!quiet && status === "archived") {
+    toast(`Archived ${plural(ids.length, "item")}`, {
+      action: { label: "Undo", onClick: () => void setStatus(ids, "read", true) },
+    });
+  }
+}
+
+export async function setStarred(ids: ItemId[], starred: boolean) {
+  if (!ids.length) return;
+  const ok = await attempt(() => Promise.all(ids.map((id) => api.setStarred(id, starred))));
+  if (ok !== undefined) refreshItems();
+}
+
+export async function deleteItems(ids: ItemId[]) {
+  if (!ids.length) return;
+  const ok = await attempt(() => api.deleteItems(ids));
+  if (ok === undefined) return;
+  const s = useApp.getState();
+  if (s.selectedItemId != null && ids.includes(s.selectedItemId)) s.selectItem(null);
+  refreshItems();
+  toast(`Deleted ${plural(ids.length, "item")}`);
+}
+
+export async function openDocument(id: ItemId) {
+  const t = toast.loading("Opening document…");
+  try {
+    await api.openDocument(id);
+    toast.dismiss(t);
+    refreshItems();
+  } catch (e) {
+    toast.error(errMsg(e), { id: t });
+  }
+}
+
+export async function openLink(url: string | null | undefined) {
+  if (!url) return;
+  await attempt(() => openUrl(url));
+}
+
+export const EXPORT_FORMATS: { format: ExportFormat; label: string; ext: string }[] = [
+  { format: "markdown", label: "Markdown", ext: "md" },
+  { format: "bibtex", label: "BibTeX", ext: "bib" },
+  { format: "csv", label: "CSV", ext: "csv" },
+  { format: "json", label: "JSON", ext: "json" },
+];
+
+export async function exportItems(ids: ItemId[], format: ExportFormat) {
+  if (!ids.length) return;
+  const f = EXPORT_FORMATS.find((x) => x.format === format) ?? EXPORT_FORMATS[0];
+  const path = await attempt(() =>
+    save({
+      title: `Export ${plural(ids.length, "item")}`,
+      defaultPath: `scout-export.${f.ext}`,
+      filters: [{ name: f.label, extensions: [f.ext] }],
+    }),
+  );
+  if (!path) return;
+  const written = await attempt(() => api.exportItems(ids, format, path));
+  if (written === undefined) return;
+  toast.success(`Exported ${plural(ids.length, "item")}`, {
+    description: written,
+    action: { label: "Show", onClick: () => void attempt(() => revealItemInDir(written)) },
+  });
+}
+
+// ---------------------------------------------------------------- topics & scanning
+
+export async function scanNow(topicId: TopicId | null) {
+  const ok = await attempt(() => api.scanNow(topicId));
+  if (ok === undefined) return;
+  const topic = topicId == null ? null : useApp.getState().topics.find((t) => t.id === topicId);
+  toast(topic ? `Scanning ${topic.name}` : "Scanning all topics");
+}
+
+export async function stopScan() {
+  await attempt(() => api.stopScan());
+}
+
+export async function markAllRead(topicId: TopicId | null) {
+  const ok = await attempt(() => api.markAllRead(topicId));
+  if (ok !== undefined) refreshItems();
+}
+
+/** Save a topic's setup (no items or secrets) as a JSON file. */
+export async function exportTopic(topicId: TopicId) {
+  const topic = useApp.getState().topics.find((t) => t.id === topicId);
+  const base = (topic?.name || "topic").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").toLowerCase();
+  let path: string | null;
+  try {
+    path = await save({ defaultPath: `${base || "topic"}.scout.json`, filters: [{ name: "Scout topic", extensions: ["json"] }] });
+  } catch (e) {
+    toast.error(errMsg(e));
+    return;
+  }
+  if (!path) return;
+  const saved = await attempt(() => api.exportTopicFile(topicId, path));
+  if (saved === undefined) return;
+  toast.success("Topic exported", {
+    description: saved,
+    action: { label: "Show", onClick: () => void revealItemInDir(saved).catch(() => {}) },
+  });
+}
+
+export async function deleteTopic(topicId: TopicId) {
+  const ok = await attempt(() => api.deleteTopic(topicId));
+  if (ok === undefined) return;
+  const s = useApp.getState();
+  if (s.selectedTopicId === topicId) s.selectTopic(null);
+  await Promise.all([s.loadTopics().catch(() => {}), s.loadStats().catch(() => {})]);
+  s.bumpItems();
+  toast("Topic deleted");
+}
+
+export async function toggleTheme() {
+  const s = useApp.getState();
+  const dark = document.documentElement.classList.contains("dark");
+  await attempt(() => s.updateSettings({ theme: dark ? "light" : "dark" }));
+}
