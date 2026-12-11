@@ -65,6 +65,39 @@ impl Default for Topic {
     }
 }
 
+impl Topic {
+    /// Splits keyword entries that hold several keywords ("a, b; c") and drops blanks and duplicates.
+    pub fn normalize(&mut self) {
+        self.keywords = split_keywords(&self.keywords);
+        self.excluded_keywords = split_keywords(&self.excluded_keywords);
+    }
+}
+
+/// One keyword per entry: entries are split on commas, semicolons and line breaks,
+/// trimmed, and deduplicated case-insensitively (first spelling wins).
+pub fn split_keywords(entries: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in entries.iter().flat_map(|e| e.split([',', ';', '\n'])) {
+        let k = part.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !k.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&k)) {
+            out.push(k);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_joined_keywords() {
+        let raw =
+            vec!["RISC-V core, vector extension;  branch   predictor".to_string(), "risc-v core".into(), " ".into()];
+        assert_eq!(split_keywords(&raw), vec!["RISC-V core", "vector extension", "branch predictor"]);
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SourceConfig {

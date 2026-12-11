@@ -15,6 +15,7 @@ fn decode((id, json, created_at, last_scan): (TopicId, String, i64, Option<i64>)
     t.id = id;
     t.created_at = created_at;
     t.last_scan = last_scan;
+    t.normalize();
     if t.name.is_empty() {
         t.name = format!("Topic {id}");
     }
@@ -38,6 +39,9 @@ pub fn require(c: &Connection, id: TopicId) -> Result<Topic> {
 }
 
 pub fn insert(c: &Connection, topic: &Topic, now: i64) -> Result<Topic> {
+    let mut topic = topic.clone();
+    topic.normalize();
+    let topic = &topic;
     let created = if topic.created_at > 0 { topic.created_at } else { now };
     c.execute(
         "INSERT INTO topics (json, created_at, last_scan) VALUES (?1, ?2, NULL)",
@@ -48,6 +52,9 @@ pub fn insert(c: &Connection, topic: &Topic, now: i64) -> Result<Topic> {
 
 /// Updates the editable fields; created_at and last_scan are kept from the database.
 pub fn update(c: &Connection, topic: &Topic) -> Result<Topic> {
+    let mut topic = topic.clone();
+    topic.normalize();
+    let topic = &topic;
     let n = c.execute("UPDATE topics SET json = ?1 WHERE id = ?2", params![serde_json::to_string(topic)?, topic.id])?;
     if n == 0 {
         return Err(anyhow!("topic {} not found", topic.id));

@@ -72,8 +72,8 @@ pub fn build_topic(raw: &Value, description: &str, registry: &[SourceInfo]) -> T
         name,
         description: description.to_string(),
         profile: text(raw, "profile"),
-        keywords: dedupe(list(raw, "keywords"), MAX_KEYWORDS),
-        excluded_keywords: dedupe(list(raw, "excluded_keywords"), MAX_EXCLUDED),
+        keywords: dedupe(crate::models::split_keywords(&list(raw, "keywords")), MAX_KEYWORDS),
+        excluded_keywords: dedupe(crate::models::split_keywords(&list(raw, "excluded_keywords")), MAX_EXCLUDED),
         scoring: Scoring {
             kind: scoring_kind(&kind_raw).to_string(),
             value_criteria: text(&scoring_raw, "value_criteria"),
