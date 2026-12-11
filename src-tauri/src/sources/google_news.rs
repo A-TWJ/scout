@@ -19,7 +19,7 @@ pub fn info() -> SourceInfo {
         uses_keywords: true,
         fields: vec![
             util::query_field(
-                "\"risc-v\" (sifive OR andes) -job",
+                "\"solid-state battery\" (toyota OR quantumscape) -stock",
                 "Leave empty to search for any of the topic keywords. Supports \"phrases\", OR, -exclusions and site:example.com.",
             ),
             field("language", "Language", FieldKind::Text)

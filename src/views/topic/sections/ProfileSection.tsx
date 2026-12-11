@@ -15,7 +15,7 @@ export function ProfileSection({ topic, set }: SectionProps) {
         value={topic.profile}
         rows={7}
         placeholder={
-          "I'm a hardware engineer designing out-of-order RISC-V cores.\nUseful: new microarchitecture techniques with measured results, verification methods, tape-out reports.\nNot useful: market news, funding rounds, beginner tutorials."
+          "I'm a backend engineer running PostgreSQL at scale.\nUseful: new releases, performance techniques with real benchmarks, migration stories, security advisories.\nNot useful: market news, funding rounds, beginner tutorials."
         }
         onChange={(e) => set({ profile: e.target.value })}
         className="text-[13.5px]"

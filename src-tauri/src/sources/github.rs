@@ -29,7 +29,7 @@ pub fn info() -> SourceInfo {
                 .help("Find repositories whose name, description or topics match the keywords (or the query below).")
                 .default_value(json!(true)),
             util::query_field(
-                "riscv language:verilog",
+                "vector database language:rust",
                 "Overrides the topic keywords for the repository search. Accepts GitHub search qualifiers.",
             ),
             field("dateField", "Repositories that were", FieldKind::Select)

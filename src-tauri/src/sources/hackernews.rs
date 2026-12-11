@@ -21,7 +21,7 @@ pub fn info() -> SourceInfo {
         uses_keywords: true,
         fields: vec![
             util::query_field(
-                "risc-v",
+                "postgres",
                 "Leave empty to run one search per topic keyword. All words of a query must match.",
             ),
             field("minPoints", "Minimum points", FieldKind::Number)

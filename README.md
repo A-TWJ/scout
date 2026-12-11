@@ -34,6 +34,20 @@ Scout is a desktop app that keeps up with a field so you don't have to. Describe
 </p>
 <p align="center"><sub>The inbox. Every item gets a Value and a Risk score; a deep analysis adds a summary, why it matters to you, and red flags.</sub></p>
 
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/new-topic.png" alt="Creating a topic from one sentence"><br><sub><b>Describe a topic in one sentence.</b> Scout's AI drafts the sources, keywords and scoring for you to review.</sub></td>
+    <td width="50%"><img src="docs/images/topic-editor.png" alt="Topic editor with keywords and sources"><br><sub><b>Everything stays editable.</b> Keywords, exclusions, sources, schedule, scoring and notification rules.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/analysis.png" alt="Deep analysis of a research paper"><br><sub><b>Deep analysis reads the whole document:</b> problem, idea, evidence, limits and what to verify.</sub></td>
+    <td width="50%"><img src="docs/images/notifications.png" alt="Notification channels"><br><sub><b>Get notified anywhere:</b> desktop, Telegram, Discord, Slack, Teams, email, ntfy, Gotify, Pushover, Matrix or a webhook.</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/images/inbox-light.png" alt="Scout in light theme" width="70%"><br><sub>Light and dark themes, following your system by default.</sub></td>
+  </tr>
+</table>
+
 ## Download & install
 
 Get the latest version from the [Releases page](https://github.com/A-TWJ/scout/releases/latest).

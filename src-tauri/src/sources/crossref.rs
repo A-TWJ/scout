@@ -23,7 +23,7 @@ pub fn info() -> SourceInfo {
         uses_keywords: true,
         fields: vec![
             util::query_field(
-                "risc-v vector processor",
+                "solid-state battery electrolyte",
                 "Leave empty to search for the topic keywords. Crossref ranks by relevance to all words; results are then sorted by date.",
             ),
             field("workType", "Work type", FieldKind::Select)

@@ -36,7 +36,7 @@ pub fn info() -> SourceInfo {
                 .help("On: only posts matching the keywords (or the query below). Off: every new post in the subreddits.")
                 .default_value(json!(false)),
             util::query_field(
-                "risc-v OR riscv",
+                "postgres OR postgresql",
                 "Overrides the topic keywords when keyword search is on. Supports OR, \"phrases\" and title:word.",
             ),
             field("sort", "Listing", FieldKind::Select)

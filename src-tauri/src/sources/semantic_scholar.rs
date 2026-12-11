@@ -22,7 +22,7 @@ pub fn info() -> SourceInfo {
         uses_keywords: true,
         fields: vec![
             util::query_field(
-                "\"risc-v\" + vector",
+                "\"solid-state battery\" + electrolyte",
                 "Leave empty to search for any of the topic keywords. Bulk mode supports \"phrases\", + (and), | (or) and - (not).",
             ),
             field("mode", "Search mode", FieldKind::Select)

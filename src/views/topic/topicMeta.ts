@@ -1,7 +1,7 @@
 import type { Topic } from "../../lib/types";
 
 export const EXAMPLE_TOPICS = [
-  "RISC-V CPU microarchitecture",
+  "Quantum computing hardware",
   "EU AI regulation",
   "Longevity & aging research",
   "Rust ecosystem releases",

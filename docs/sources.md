@@ -50,7 +50,7 @@ Over 250 million scholarly works (journals, conferences, preprints, books) from 
 
 | Parameter | Key | Type | Default | Description |
 | --------- | --- | ---- | ------- | ----------- |
-| Search query | `query` | text | empty | Leave empty to search for any of the topic keywords. Supports `AND`, `OR`, `NOT` and `"quoted phrases"`, e.g. `"risc-v" AND (vector OR simd)`. |
+| Search query | `query` | text | empty | Leave empty to search for any of the topic keywords. Supports `AND`, `OR`, `NOT` and `"quoted phrases"`, e.g. `"solid-state battery" AND (electrolyte OR anode)`. |
 | Open access only | `openAccessOnly` | on/off | off | Only works with a free full text, so they can be downloaded and analyzed in depth. |
 | Work type | `workType` | select | Any | `article`, `preprint`, `review`, `book-chapter`, `dissertation` or `dataset`. |
 
@@ -136,7 +136,7 @@ New or recently active repositories matching the topic keywords, and new release
 | Parameter | Key | Type | Default | Description |
 | --------- | --- | ---- | ------- | ----------- |
 | Search repositories | `searchRepos` | on/off | on | Find repositories whose name, description or topics match the keywords (or the query below). |
-| Search query | `query` | text | empty | Overrides the topic keywords for the repository search. Accepts [GitHub search qualifiers](https://docs.github.com/search-github/searching-on-github/searching-for-repositories), e.g. `riscv language:verilog`. |
+| Search query | `query` | text | empty | Overrides the topic keywords for the repository search. Accepts [GitHub search qualifiers](https://docs.github.com/search-github/searching-on-github/searching-for-repositories), e.g. `vector database language:rust`. |
 | Repositories that were | `dateField` | select | `created` | `created`: repositories created during the look-back window. `pushed`: any repository with commits during the window. |
 | Minimum stars | `minStars` | number | 5 | Skip repositories with fewer stars. |
 | Follow releases of | `repos` | list | empty | One repository per line, as `owner/repo` or its GitHub URL. New releases of each are collected, with their release notes. |

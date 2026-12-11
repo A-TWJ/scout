@@ -33,7 +33,7 @@ pub fn info() -> SourceInfo {
         fields: vec![
             field("channels", "Channels", FieldKind::List)
                 .required()
-                .placeholder("@RISCVInternational")
+                .placeholder("@NASA")
                 .help("One per line: a channel id (UC...), an @handle or a channel URL. Handles are resolved automatically.")
                 .default_value(json!([])),
             match_keywords_field(),

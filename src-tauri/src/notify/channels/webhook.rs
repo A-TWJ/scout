@@ -60,8 +60,8 @@ pub(crate) fn info() -> ChannelInfo {
 {
   "source": "scout",
   "version": 1,
-  "topic": "RISC-V",
-  "title": "Scout · RISC-V: 2 new",
+  "topic": "Battery Research",
+  "title": "Scout · Battery Research: 2 new",
   "count": 2,
   "text": "plain-text body",
   "markdown": "Markdown body",

@@ -15,7 +15,7 @@ pub struct Topic {
     /// 0 for a topic that has not been saved yet.
     pub id: TopicId,
     pub name: String,
-    /// The "main topic" statement the user wrote, e.g. "RISC-V CPU microarchitecture".
+    /// The "main topic" statement the user wrote, e.g. "Quantum computing hardware".
     pub description: String,
     /// Who the reader is and what is valuable to them. Scores are measured against this.
     pub profile: String,

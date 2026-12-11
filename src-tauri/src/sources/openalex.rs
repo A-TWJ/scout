@@ -23,7 +23,7 @@ pub fn info() -> SourceInfo {
         uses_keywords: true,
         fields: vec![
             util::query_field(
-                "\"risc-v\" AND (vector OR simd)",
+                "\"solid-state battery\" AND (electrolyte OR anode)",
                 "Leave empty to search for any of the topic keywords. Supports AND, OR, NOT and \"quoted phrases\".",
             ),
             field("openAccessOnly", "Open access only", FieldKind::Bool)
