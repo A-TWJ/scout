@@ -103,16 +103,23 @@ The Rust job creates a placeholder `dist/` folder because Tauri embeds the front
    git push origin v0.1.0
    ```
 
-4. [`.github/workflows/release.yml`](../.github/workflows/release.yml) checks that the tag matches the three version numbers, builds on macOS (Apple Silicon and Intel), Linux and Windows with `tauri-action`, and attaches the installers to a **draft** release named "Scout vX.Y.Z".
+4. [`.github/workflows/release.yml`](../.github/workflows/release.yml) checks that the tag matches the three version numbers, builds on macOS (Apple Silicon and Intel), Linux and Windows, and attaches the installers to a **draft** release named "Scout vX.Y.Z", with their SHA-256 checksums in the notes.
 5. Review the draft on GitHub, paste the changelog section into the notes if you like, and publish it.
 
-You can also start the release workflow by hand from the Actions tab ("Run workflow"). It then uses the version from `tauri.conf.json` for the tag.
+You can also start the release workflow by hand from the Actions tab ("Run workflow"). That builds every platform and keeps the installers as downloadable workflow artifacts for 14 days, without creating a release. It's a good way to test a build before tagging.
+
+### How the release workflow is secured
+
+- The build jobs run third-party code (npm and Cargo build scripts), so they get a read-only token, start from a clean machine and use no shared caches.
+- Only the final publish job can write to the repository. It runs no third-party code: it downloads the built installers and creates the draft release with the GitHub CLI.
+- Every action in both workflows is pinned to a full commit SHA, and Dependabot keeps those pins up to date. The repository also requires SHA pinning.
+- `main` and release tags (`v*`) are protected against force-pushes and deletion, so a published release can't be silently replaced.
 
 ### Code signing (optional)
 
 Release builds are unsigned by default. The release workflow has commented-out hooks for signing:
 
-- **macOS**: add the `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID` secrets and uncomment the matching `env` lines. `tauri-action` then signs and notarizes the app. You need a paid Apple Developer account.
+- **macOS**: add the `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID` secrets and uncomment the matching `env` lines on the "Build installers" step. The Tauri CLI then signs and notarizes the app. You need a paid Apple Developer account.
 - **Windows**: either import a `.pfx` certificate (the commented "Import Windows certificate" step, with `WINDOWS_CERTIFICATE` as base64 and `WINDOWS_CERTIFICATE_PASSWORD`) and set `bundle.windows.certificateThumbprint`, `digestAlgorithm` and `timestampUrl` in `src-tauri/tauri.conf.json`, or set `bundle.windows.signCommand` to a signing tool such as Azure Trusted Signing. See the [Tauri signing guides](https://v2.tauri.app/distribute/sign/windows/).
 
 Once signing is in place, remove the "unsigned builds" notes from the README.
