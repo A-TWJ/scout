@@ -43,7 +43,7 @@ quick-xml = { version = "0.37", features = ["serialize"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 lettre = { version = "0.11", default-features = false, features = ["tokio1", "tokio1-rustls-tls", "smtp-transport", "builder", "hostname"] }
 pdf-extract = "0.7"
-base64 = "0.22"
+base64 = "0.23"
 uuid = { version = "1", features = ["v4"] }
 clap = { version = "4", features = ["derive"] }
 regex = "1"
