@@ -29,13 +29,10 @@ Scout is a desktop app that keeps up with a field so you don't have to. Describe
 
 ## Screenshots
 
-<!-- Screenshots go in docs/images/, for example:
-<p align="center"><img src="docs/images/inbox.png" alt="Inbox with Value and Risk scores" width="840"></p>
-<p align="center"><img src="docs/images/analysis.png" alt="Deep analysis of a paper" width="840"></p>
-<p align="center"><img src="docs/images/topic-editor.png" alt="Topic editor" width="840"></p>
--->
-
-*Screenshots coming soon.*
+<p align="center">
+  <img src="docs/images/inbox.png" alt="Scout inbox: items scored for Value and Risk, with a deep analysis showing the summary and red flags" width="900">
+</p>
+<p align="center"><sub>The inbox. Every item gets a Value and a Risk score; a deep analysis adds a summary, why it matters to you, and red flags.</sub></p>
 
 ## Download & install
 

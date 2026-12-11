@@ -113,6 +113,10 @@ pub async fn fetch(ctx: &FetchCtx, params: &Value) -> Result<Vec<NewItem>> {
         let what = format!("Reddit {}", url.trim_start_matches("https://www.reddit.com/"));
         let result = match util::send_bytes(&what, util::get(ctx, url).query(query)).await {
             Ok(body) => parse(&body),
+            // Reddit answers unauthenticated clients it is throttling with 403/404/429 pages.
+            Err(e) if ["HTTP 403", "HTTP 404", "HTTP 429"].iter().any(|c| e.to_string().contains(c)) => Err(anyhow::anyhow!(
+                "{what}: Reddit is limiting automated access right now; it will be retried on the next scan"
+            )),
             Err(e) => Err(e),
         };
         match result {

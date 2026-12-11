@@ -10,12 +10,15 @@ export function ReaderHeader({ item, busy, costHint }: { item: Item; busy: boole
   const host = hostOf(item.url);
   const archived = item.status === "archived";
   const analyzed = !!item.analysis;
+  const source = item.sourceLabel || item.sourceKind;
+  // Feeds often repeat the source name as the venue; show it once.
+  const venue = item.venue && item.venue.trim().toLowerCase() !== source.trim().toLowerCase() ? item.venue : "";
 
   return (
     <header>
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-muted">
-        <span className="font-medium text-fg/80">{item.sourceLabel || item.sourceKind}</span>
-        {item.venue && <span className="truncate">{item.venue}</span>}
+        <span className="font-medium text-fg/80">{source}</span>
+        {venue && <span className="truncate">{venue}</span>}
         {date && <time dateTime={date.toISOString()}>{longDate(date)}</time>}
       </div>
 
