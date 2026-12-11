@@ -142,7 +142,7 @@ pub fn parse(body: &[u8]) -> Result<Vec<NewItem>> {
             if video_id.is_empty() || title.is_empty() {
                 return None;
             }
-            let author = e.authors.first().map(|a| a.name.clone()).unwrap_or_else(|| channel.clone());
+            let author = e.authors.first().and_then(|a| a.name.clone()).unwrap_or_else(|| channel.clone());
             Some(NewItem {
                 external_id: format!("youtube:{video_id}"),
                 source_kind: "youtube".into(),

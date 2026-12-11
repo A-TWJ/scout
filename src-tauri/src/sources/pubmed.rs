@@ -1,8 +1,9 @@
 //! PubMed via NCBI E-utilities: esearch for ids, then efetch (XML) for records.
 
 use anyhow::{anyhow, bail, Result};
+use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::Reader;
+use quick_xml::{Reader, XmlVersion};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -179,7 +180,7 @@ fn attr(e: &BytesStart, name: &str) -> String {
     e.try_get_attribute(name)
         .ok()
         .flatten()
-        .and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()))
+        .and_then(|a| a.normalized_value(XmlVersion::Implicit1_0).ok().map(|v| v.into_owned()))
         .unwrap_or_default()
 }
 
@@ -214,7 +215,7 @@ pub fn parse(body: &[u8]) -> Result<Vec<NewItem>> {
         match event {
             Event::Eof => break,
             Event::Start(e) => {
-                let name = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
+                let name = e.local_name().as_ref().to_string();
                 match name.as_str() {
                     "PubmedArticle" => cur = Some(Article::default()),
                     "AbstractText" => label = attr(&e, "Label"),
@@ -226,12 +227,21 @@ pub fn parse(body: &[u8]) -> Result<Vec<NewItem>> {
                 }
                 stack.push(name);
             }
-            Event::Text(t) => {
-                let s =
-                    t.unescape().map(|c| c.into_owned()).unwrap_or_else(|_| String::from_utf8_lossy(&t).into_owned());
-                text.push_str(&s);
+            Event::Text(t) => text.push_str(&t.xml_content(XmlVersion::Implicit1_0)),
+            Event::CData(c) => text.push_str(&c.xml_content(XmlVersion::Implicit1_0)),
+            // Entity references such as &amp; and &#956; arrive as separate events.
+            Event::GeneralRef(r) => {
+                if let Ok(Some(ch)) = r.resolve_char_ref() {
+                    text.push(ch);
+                } else if let Some(s) = resolve_predefined_entity(r.as_ref()) {
+                    text.push_str(s);
+                } else {
+                    // Unknown named entity: keep it as written.
+                    text.push('&');
+                    text.push_str(r.as_ref());
+                    text.push(';');
+                }
             }
-            Event::CData(c) => text.push_str(&String::from_utf8_lossy(&c)),
             Event::End(_) => {
                 let Some(name) = stack.pop() else { continue };
                 let parent = stack.last().map(String::as_str).unwrap_or_default();
@@ -351,6 +361,14 @@ mod tests {
         assert_eq!(b.url, "https://pubmed.ncbi.nlm.nih.gov/38000002/");
         assert_eq!(b.published.as_deref(), Some("2023-11-01"));
         assert_eq!(b.pdf_url, None);
+    }
+
+    #[test]
+    fn resolves_character_and_entity_references() {
+        let xml =
+            FIXTURE.replace("Gene editing of <i>CCR5</i> in vivo.", "Dosing at 5&#956;M &#x3B1;-chains (p &lt; 0.05).");
+        let items = parse(xml.as_bytes()).unwrap();
+        assert_eq!(items[0].title, "Dosing at 5μM α-chains (p < 0.05).");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use anyhow::{anyhow, Result};
 use feed_rs::model::{Entry, Feed};
 
-use super::util::{clean_abstract, clean_text, join_authors, ymd};
+use super::util::{clean_abstract, clean_text, date_from_unix, join_authors};
 
 pub fn parse_feed(what: &str, bytes: &[u8]) -> Result<Feed> {
     feed_rs::parser::parse(bytes).map_err(|e| anyhow!("{what}: not a valid RSS/Atom feed ({e})"))
@@ -42,10 +42,10 @@ pub fn entry_text(entry: &Entry) -> String {
 }
 
 pub fn entry_authors(entry: &Entry) -> String {
-    join_authors(entry.authors.iter().map(|p| p.name.clone()), 20)
+    join_authors(entry.authors.iter().filter_map(|p| p.name.clone()), 20)
 }
 
 /// Published date, else updated date, as YYYY-MM-DD.
 pub fn entry_date(entry: &Entry) -> Option<String> {
-    entry.published.or(entry.updated).map(|d| ymd(&d))
+    entry.published.as_ref().or(entry.updated.as_ref()).and_then(|d| date_from_unix(d.timestamp().as_second()))
 }

@@ -183,7 +183,12 @@ pub fn parse(body: &[u8]) -> Result<Vec<NewItem>> {
                 source_kind: "reddit".into(),
                 source_label: label.clone(),
                 title,
-                authors: e.authors.first().map(|a| a.name.trim_start_matches('/').to_string()).unwrap_or_default(),
+                authors: e
+                    .authors
+                    .first()
+                    .and_then(|a| a.name.as_deref())
+                    .map(|n| n.trim_start_matches('/').to_string())
+                    .unwrap_or_default(),
                 abstract_text: text,
                 venue: label,
                 url,
