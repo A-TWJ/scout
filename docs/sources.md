@@ -9,7 +9,8 @@ A source is one place Scout looks for new items. Each topic can have any number 
 - **Result limit.** Each source returns at most the topic's **max results per source** (50 by default) per scan.
 - **Duplicates.** Items are deduplicated per topic by a stable id (such as `arxiv:2401.01234` or `doi:10.1000/xyz`) and by normalized title, so a paper found on both arXiv and OpenAlex appears once.
 - **Excluded keywords** drop items before triage, whatever source they came from.
-- **Politeness.** Every request has a timeout and identifies itself as Scout. Set a **contact email** in Settings: it is added to the User-Agent and passed to OpenAlex, Crossref and PubMed, which give better service to clients that identify themselves. arXiv and Reddit requests are paced automatically.
+- **Politeness.** Every request has a timeout and identifies itself as Scout. Set a **contact email** in Settings: it is added to the User-Agent and passed to Crossref and PubMed, which give better service to clients that identify themselves. See [Rate limits](#rate-limits) below.
+- **API keys.** OpenAlex, Semantic Scholar, PubMed and GitHub accept an optional key that raises their limits. Enter it once in **Settings → General → Source API keys**; it is stored in the OS keychain and used by every topic.
 - **Documents.** When an item links to a PDF (arXiv, open-access papers), Scout can download it for deep analysis, following the topic's download policy.
 
 ## Overview
@@ -17,18 +18,39 @@ A source is one place Scout looks for new items. Each topic can have any number 
 | Kind id | Name | Category | Uses keywords | API key |
 | ------- | ---- | -------- | ------------- | ------- |
 | `arxiv` | arXiv | research | yes | no |
-| `openalex` | OpenAlex | research | yes | no |
-| `semantic_scholar` | Semantic Scholar | research | yes | no |
-| `pubmed` | PubMed | research | yes | no |
+| `openalex` | OpenAlex | research | yes | optional |
+| `semantic_scholar` | Semantic Scholar | research | yes | optional (recommended) |
+| `pubmed` | PubMed | research | yes | optional |
 | `crossref` | Crossref | research | yes | no |
 | `rss` | RSS / Atom feeds | general | optional filter | no |
 | `google_news` | Google News | news | yes | no |
 | `hackernews` | Hacker News | community | yes | no |
 | `reddit` | Reddit | community | yes | no |
-| `github` | GitHub | code | yes | no |
+| `github` | GitHub | code | yes | optional |
 | `youtube` | YouTube | general | optional filter | no |
 
-The kind id is what appears in topic export files (`sources[].kind`), and the parameter keys below are the keys of `sources[].params`.
+The kind id is what appears in topic export files (`sources[].kind`), and the parameter keys below are the keys of `sources[].params`. API keys are never part of a topic or its export.
+
+## Rate limits
+
+Every service limits how often an app may call it. Scout stays within the published limits on its own:
+
+- Topics are scanned one at a time, at most every 15 minutes each (every 6 hours by default).
+- Two sources of the same kind never query their service at the same time, even within one topic.
+- A "too many requests" (429) or "temporarily unavailable" (503) answer is retried up to three times, waiting as long as the server asks (up to 30 seconds).
+- RSS feeds are fetched conditionally: when a feed has not changed since the last scan, the server answers without sending it again.
+
+| Source | Limit without a key | With a key | Scout |
+| ------ | ------------------- | ---------- | ----- |
+| arXiv | 1 request every 3 seconds, one connection at a time | no keys | Queries and PDF downloads from arxiv.org are paced 3 seconds apart across all topics. |
+| OpenAlex | about 100 searches a day and 10 requests per second per network | about 1,000 searches a day, 30 per second ([free key](https://help.openalex.org/api/authentication/)) | 1 request per scan. |
+| Semantic Scholar | one pool shared by every keyless app, refused when busy | 1 request per second of your own ([request a key](https://www.semanticscholar.org/product/api#api-key-form)) | 1 request per scan. |
+| PubMed | 3 requests per second | 10 per second ([NCBI account settings](https://account.ncbi.nlm.nih.gov/settings/)) | 2 requests per scan, one after the other. |
+| Crossref | 1 search per second, one at a time | with a contact email: 3 per second, 3 at a time | 1 request per scan. |
+| Hacker News | 10,000 requests per hour | no keys | Up to 10 searches per scan. |
+| GitHub | 10 searches per minute | 30 per minute ([personal access token](https://github.com/settings/personal-access-tokens/new)) | At most 3 searches per scan; release feeds do not count. |
+| Google News, YouTube | not published | no keys | 1 request per search or channel. |
+| Reddit | most automated access blocked (see [Reddit](#reddit)) | needs an API application approved by Reddit | Requests 3 seconds apart; retried on the next scan. |
 
 ---
 
@@ -56,7 +78,7 @@ Over 250 million scholarly works (journals, conferences, preprints, books) from 
 
 ## Semantic Scholar
 
-[Semantic Scholar](https://www.semanticscholar.org)'s graph of 200M+ papers across all fields, with links to open-access PDFs. The public API is rate limited and may occasionally refuse requests; Scout logs this and tries again on the next scan.
+[Semantic Scholar](https://www.semanticscholar.org)'s graph of 200M+ papers across all fields, with links to open-access PDFs. Without an API key it is shared by every keyless app and often refuses requests when busy; Scout logs this and tries again on the next scan. A free key (**Settings → General → Source API keys**) makes it reliable.
 
 | Parameter | Key | Type | Default | Description |
 | --------- | --- | ---- | ------- | ----------- |
@@ -118,7 +140,9 @@ Stories submitted to [news.ycombinator.com](https://news.ycombinator.com) that m
 
 ## Reddit
 
-Posts from subreddits, optionally filtered by a keyword search. Scout uses Reddit's public feeds, which need no account but do not include vote counts, so there is no minimum-score filter.
+**Best effort.** Posts from subreddits, optionally filtered by a keyword search. Scout uses Reddit's public feeds, which need no account but do not include vote counts, so there is no minimum-score filter.
+
+Since 2026 Reddit blocks most automated access from apps that do not have an API application approved under its Responsible Builder Policy, and approval is not self-service. Expect this source to return nothing at times; Scout reports "Reddit is limiting automated access" and tries again on the next scan.
 
 | Parameter | Key | Type | Default | Description |
 | --------- | --- | ---- | ------- | ----------- |
@@ -141,7 +165,7 @@ New or recently active repositories matching the topic keywords, and new release
 | Minimum stars | `minStars` | number | 5 | Skip repositories with fewer stars. |
 | Follow releases of | `repos` | list | empty | One repository per line, as `owner/repo` or its GitHub URL. New releases of each are collected, with their release notes. |
 
-The unauthenticated GitHub API allows a limited number of requests per hour per IP address, which is plenty for a handful of topics. Many topic keywords are combined into a few searches to stay within the limit.
+Without a token GitHub allows 10 searches per minute per network, which is plenty for a handful of topics; many topic keywords are combined into at most three searches per scan. A personal access token in **Settings → General → Source API keys** raises the limit to 30 per minute. A fine-grained token with read-only access to public repositories and no extra permissions is enough.
 
 ## YouTube
 

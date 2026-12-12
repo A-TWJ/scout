@@ -30,6 +30,7 @@ pub fn info() -> SourceInfo {
         description: "New videos from YouTube channels: talks, conference recordings, tutorials and news shows.".into(),
         category: "general".into(),
         uses_keywords: false,
+        api_key: None,
         fields: vec![
             field("channels", "Channels", FieldKind::List)
                 .required()

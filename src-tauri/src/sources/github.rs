@@ -12,7 +12,7 @@ use crate::models::{FieldKind, NewItem, SourceInfo};
 const SEARCH_API: &str = "https://api.github.com/search/repositories";
 /// GitHub search allows at most five AND/OR/NOT operators per query.
 const TERMS_PER_QUERY: usize = 6;
-/// Unauthenticated search is limited to 10 requests per minute.
+/// Search is limited to 10 requests per minute without a token (30 with one).
 const MAX_SEARCH_QUERIES: usize = 3;
 
 pub fn info() -> SourceInfo {
@@ -24,6 +24,10 @@ pub fn info() -> SourceInfo {
             .into(),
         category: "code".into(),
         uses_keywords: true,
+        api_key: util::key_info(
+            "Optional. A personal access token raises the search limit from 10 to 30 requests per minute. A              fine-grained token with read-only access to public repositories and no extra permissions is enough.",
+            "https://github.com/settings/personal-access-tokens/new",
+        ),
         fields: vec![
             field("searchRepos", "Search repositories", FieldKind::Bool)
                 .help("Find repositories whose name, description or topics match the keywords (or the query below).")
@@ -131,6 +135,10 @@ async fn search_repos(ctx: &FetchCtx, params: &Value) -> Result<Vec<NewItem>> {
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .query(&[("q", q.as_str()), ("sort", sort), ("order", "desc"), ("per_page", per_page.as_str())]);
+        let req = match util::api_key(ctx, "github") {
+            Some(token) => req.bearer_auth(token),
+            None => req,
+        };
         let body = util::send_bytes("GitHub search", req).await?;
         let got = parse_search(&body, pushed)?;
         (ctx.log)(format!("GitHub search: {} repositories", got.len()));

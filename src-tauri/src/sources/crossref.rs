@@ -21,6 +21,7 @@ pub fn info() -> SourceInfo {
             .into(),
         category: "research".into(),
         uses_keywords: true,
+        api_key: None,
         fields: vec![
             util::query_field(
                 "solid-state battery electrolyte",

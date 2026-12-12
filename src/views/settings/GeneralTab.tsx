@@ -4,6 +4,7 @@ import { FolderOpen, Monitor, Moon, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { CommitNumber, Segmented } from "../../components/forms/controls";
+import { SourceKeysGroup } from "./SourceKeysGroup";
 import { Group, PageHeader, Row } from "../../components/forms/layout";
 import { Button, Input, Switch } from "../../components/ui";
 import { errMsg } from "../../lib/api";
@@ -57,6 +58,8 @@ export default function GeneralTab() {
         <DocumentFolderRow value={settings.downloadDir} onSave={(downloadDir) => patch({ downloadDir })} />
       </Group>
 
+      <SourceKeysGroup />
+
       <Group title="AI">
         <Row label="Parallel AI requests" help="How many items are scored at once. Lower it if your provider rate-limits you.">
           <CommitNumber value={settings.aiConcurrency} min={1} max={16} onCommit={(aiConcurrency) => patch({ aiConcurrency })} className="w-24" />
@@ -96,7 +99,7 @@ function ContactEmailRow({ value, onSave }: { value: string; onSave: (v: string)
     <Row
       stacked
       label="Contact email"
-      help="Scholarly APIs such as OpenAlex, Crossref and arXiv ask apps to identify themselves. With an email you get faster, more reliable access. It is only sent to those sources, in the request header."
+      help="Scholarly APIs such as Crossref and PubMed ask apps to identify themselves. With an email Crossref gives you faster, more reliable access. It is only sent to scholarly sources."
     >
       <Input
         type="email"

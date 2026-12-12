@@ -16,10 +16,14 @@ pub fn info() -> SourceInfo {
         kind: "semantic_scholar".into(),
         name: "Semantic Scholar".into(),
         description: "AI2's scholarly graph of 200M+ papers across all fields, with links to open-access PDFs. \
-                      The public API is rate limited and may occasionally refuse requests."
+                      Without an API key it is often busy and may refuse requests."
             .into(),
         category: "research".into(),
         uses_keywords: true,
+        api_key: util::key_info(
+            "Optional but recommended. Without a key Scout shares one public pool with every other keyless app and              is refused whenever it is busy. A free key gives you your own allowance of 1 request per second.",
+            "https://www.semanticscholar.org/product/api#api-key-form",
+        ),
         fields: vec![
             util::query_field(
                 "\"solid-state battery\" + electrolyte",
@@ -66,7 +70,11 @@ pub async fn fetch(ctx: &FetchCtx, params: &Value) -> Result<Vec<NewItem>> {
     if p_bool(params, "openAccessOnly", false) {
         query.push(("openAccessPdf", String::new()));
     }
-    let body = util::send_bytes("Semantic Scholar", util::get(ctx, &url).query(&query)).await?;
+    let mut req = util::get(ctx, &url).query(&query);
+    if let Some(key) = util::api_key(ctx, "semantic_scholar") {
+        req = req.header("x-api-key", key);
+    }
+    let body = util::send_bytes("Semantic Scholar", req).await?;
     let items = parse(&body)?;
     (ctx.log)(format!("Semantic Scholar: {} results", items.len()));
     Ok(items)

@@ -133,6 +133,8 @@ pub fn run(minimized: bool) {
             commands::import_topic_file,
             commands::list_source_kinds,
             commands::preview_source,
+            commands::source_keys_stored,
+            commands::set_source_key,
             commands::list_items,
             commands::get_item,
             commands::set_items_status,

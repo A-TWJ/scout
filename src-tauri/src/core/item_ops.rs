@@ -78,6 +78,7 @@ pub async fn preview(core: &Arc<Core>, kind: &str, params: Value, keywords: Vec<
         max_results: PREVIEW_MAX,
         keywords: keywords.into_iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect(),
         contact_email: Some(settings.contact_email).filter(|e| !e.is_empty()),
+        api_keys: super::source_keys::load(core).await,
         log: core.log_fn(None),
     };
     let params = if params.is_null() { serde_json::json!({}) } else { params };

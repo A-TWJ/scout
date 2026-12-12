@@ -221,6 +221,15 @@ export interface SourceInfo {
   category: "research" | "news" | "community" | "code" | "general" | string;
   usesKeywords: boolean;
   fields: FieldSpec[];
+  /** Set when the source accepts an optional API key (entered once in Settings). */
+  apiKey: ApiKeyInfo | null;
+}
+
+export interface ApiKeyInfo {
+  /** What the key changes and where to get one. */
+  help: string;
+  /** Page where a key can be created. */
+  url: string;
 }
 
 export interface ChannelInfo {

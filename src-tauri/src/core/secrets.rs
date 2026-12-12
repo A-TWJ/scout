@@ -18,6 +18,10 @@ pub fn provider_key(id: &str) -> String {
     format!("provider/{id}/api_key")
 }
 
+pub fn source_key(kind: &str) -> String {
+    format!("source/{kind}/api_key")
+}
+
 pub fn channel_key(id: &str, field: &str) -> String {
     format!("channel/{id}/{field}")
 }

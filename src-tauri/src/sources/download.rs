@@ -15,6 +15,15 @@ const MAX_DOC_BYTES: usize = 60 * 1024 * 1024;
 const REUSE_MIN_BYTES: u64 = 1024;
 const SNIFF_BYTES: usize = 1024;
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+/// arXiv documents are fetched one at a time, a few seconds apart, as arXiv asks of automated clients.
+static ARXIV_PACER: util::Pacer = util::Pacer::new(Duration::from_secs(3));
+
+fn is_arxiv(url: &str) -> bool {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h == "arxiv.org" || h.ends_with(".arxiv.org")))
+        .unwrap_or(false)
+}
 
 /// A safe file name stem: ASCII letters, digits, '.', '-' and '_', at most 150 chars.
 pub fn sanitize_stem(stem: &str) -> String {
@@ -65,7 +74,21 @@ pub async fn download_document(
             return Ok(Some(path));
         }
     }
+    if is_arxiv(url) {
+        ARXIV_PACER.run(download_new(http, url, dest_dir, &stem, path, log)).await
+    } else {
+        download_new(http, url, dest_dir, &stem, path, log).await
+    }
+}
 
+async fn download_new(
+    http: &reqwest::Client,
+    url: &str,
+    dest_dir: &Path,
+    stem: &str,
+    path: PathBuf,
+    log: &LogFn,
+) -> Result<Option<PathBuf>> {
     let mut resp = util::get_with(http, url, None)
         .timeout(DOWNLOAD_TIMEOUT)
         .header(ACCEPT, "application/pdf,*/*;q=0.8")
