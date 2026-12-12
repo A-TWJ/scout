@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
+### Added
+
+- Optional API keys for OpenAlex, Semantic Scholar, PubMed and GitHub in **Settings → General → Source API keys**, stored in the OS keychain. They raise each service's rate limit (for example, Semantic Scholar no longer depends on the shared keyless pool).
+- A rate-limit overview for every source in the documentation.
+
+### Changed
+
+- Two sources of the same kind never query their service at the same time, even within one topic.
+- arXiv queries are strictly one connection at a time, and PDF downloads from arxiv.org are paced 3 seconds apart.
+- When arXiv answers "rate exceeded", the scan skips its remaining arXiv searches instead of adding to the block.
+- RSS feeds are fetched conditionally (ETag / Last-Modified), so unchanged feeds are not downloaded again.
+- The shortest scan interval is now 15 minutes, matching the topic editor.
+- OpenAlex no longer receives the contact email, which it stopped using in 2026.
+- Reddit is labelled best effort: Reddit now blocks most automated access by apps without an approved API application.
+
+### Fixed
+
+- PubMed titles and abstracts with character references such as `&#956;` are decoded correctly.
+
 ## [0.1.0] - 2026-12-12
 
 First public release.
@@ -27,5 +48,6 @@ First public release.
 - Headless command line: `scout scan [--topic ID]` and `scout topics`.
 - Installers for Windows (.msi, .exe), macOS (.dmg for Apple Silicon and Intel) and Linux (.AppImage, .deb, .rpm).
 
-[Unreleased]: https://github.com/A-TWJ/scout/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/A-TWJ/scout/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/A-TWJ/scout/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/A-TWJ/scout/releases/tag/v0.1.0
