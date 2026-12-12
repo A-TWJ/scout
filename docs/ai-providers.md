@@ -18,18 +18,24 @@ Add providers in **Settings → AI providers**. Presets fill in the details for 
 | Name | Your label for it. |
 | Base URL | API endpoint. Empty means the provider's default. |
 | API key | Stored in the OS keychain, never in Scout's database. Optional for local servers. |
-| Triage model | Reads **every** new item (title + abstract). Pick something cheap and fast. |
+| Triage model | Reads **every** new item (title + abstract). Pick something cheap and fast. Chosen from a dropdown (see below). |
 | Deep model | Reads full documents for deep analysis and drafts new topics. Pick something strong. |
 | Native PDF | Anthropic only: send PDFs as documents so the model also sees figures and tables. Otherwise Scout extracts the text locally and sends that. |
 | Prices | USD per million input and output tokens, for triage and deep models. Used only by the cost meter. Leave 0 if free or unknown. |
 
-**Test** sends a tiny request and confirms the key and model work. **List models** asks the server which models it offers (where supported).
+**Test** sends a tiny request and confirms the key and model work.
+
+Each model field is a dropdown with three parts:
+
+- **Common models**: a short list for Anthropic and OpenAI with a plain description. The one recommended for that job is marked ★, and picking one fills in its prices.
+- **Available from this provider**: the models the server itself lists, loaded automatically once a key is stored (or straight away for local servers). Embedding and speech models are hidden. **Load models from provider** / **Refresh list** loads it on demand.
+- **Custom model name…**: type any model id, with suggestions from the provider's list.
 
 ## Anthropic Claude
 
 1. Create an account at [console.anthropic.com](https://console.anthropic.com), add billing, and create a key under **API keys**.
 2. In Scout add the **Anthropic** preset and paste the key.
-3. Suggested models: a **Haiku** model for triage and a **Sonnet** model for deep analysis. Use **List models** to see the current ids.
+3. The dropdowns suggest **Claude Haiku** for triage and **Claude Sonnet** for deep analysis; Opus and Fable are stronger and cost more.
 4. Leave **Native PDF** on for the best analysis of papers with figures and tables. It uses more input tokens than plain text.
 
 ## OpenAI
@@ -44,7 +50,7 @@ Add providers in **Settings → AI providers**. Presets fill in the details for 
 
 1. Create a key at [openrouter.ai/keys](https://openrouter.ai/keys).
 2. Add the **OpenRouter** preset (base URL `https://openrouter.ai/api/v1`) and paste the key.
-3. Model ids look like `vendor/model`, for example `anthropic/...` or `meta-llama/...`. **List models** shows them all.
+3. Model ids look like `vendor/model`, for example `anthropic/...` or `meta-llama/...`. They appear in the model dropdowns under **Available from this provider**.
 4. Enter the model prices shown on OpenRouter if you want accurate cost tracking.
 
 ## Ollama (local, free, private)

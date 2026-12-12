@@ -93,16 +93,32 @@ export function NativeSelect({
 }: {
   value: string;
   onChange: (v: string) => void;
-  options: { value: string; label: string }[];
+  options: { value: string; label: string; group?: string; disabled?: boolean }[];
   className?: string;
 }) {
+  const option = (o: (typeof options)[number]) => (
+    <option key={o.value} value={o.value} disabled={o.disabled}>
+      {o.label}
+    </option>
+  );
+  // Consecutive options with the same group are shown under one heading.
+  const runs: { group?: string; items: typeof options }[] = [];
+  for (const o of options) {
+    const last = runs[runs.length - 1];
+    if (last && last.group === o.group) last.items.push(o);
+    else runs.push({ group: o.group, items: [o] });
+  }
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)} className={cx(fieldBase, "h-8 pr-7", className)}>
-      {options.map((o) => (
-        <option key={o.value} value={o.value}>
-          {o.label}
-        </option>
-      ))}
+      {runs.map((r, i) =>
+        r.group ? (
+          <optgroup key={`${r.group}-${i}`} label={r.group}>
+            {r.items.map(option)}
+          </optgroup>
+        ) : (
+          r.items.map(option)
+        ),
+      )}
     </select>
   );
 }

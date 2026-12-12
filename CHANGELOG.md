@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Choosing AI models no longer requires typing exact model ids: each model field is a dropdown of common models for the provider (with the recommended one marked, and prices filled in), the models the provider itself offers (loaded automatically once a key is stored; embedding and speech models are hidden), and a "Custom model name…" option.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added

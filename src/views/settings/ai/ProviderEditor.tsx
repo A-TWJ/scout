@@ -7,9 +7,10 @@ import { confirmDestructive } from "../../../components/forms/confirm";
 import { InlineResult, NumberInput, Segmented } from "../../../components/forms/controls";
 import { Label } from "../../../components/forms/layout";
 import { SecretInput } from "../../../components/forms/SecretInput";
-import { Button, Dialog, Input, Switch } from "../../../components/ui";
+import { Button, Dialog, Input, NativeSelect, Switch } from "../../../components/ui";
 import { api, errMsg } from "../../../lib/api";
 import type { ProviderConfig } from "../../../lib/types";
+import { catalogFor, chatModels, type CatalogModel, type ModelRole } from "./modelCatalog";
 import { keyLink } from "./providerMeta";
 
 export interface ProviderEditorProps {
@@ -35,6 +36,17 @@ export function ProviderEditor({ provider, isNew, isActive, onClose, onChanged }
     setPersisted(!isNew);
     setModels([]);
     setResult(null);
+    // Fill the model list quietly when the provider can already be asked for it.
+    if (provider && !isNew && (provider.hasKey || provider.keyOptional)) {
+      let live = true;
+      api
+        .listModels(provider.id)
+        .then((list) => live && setModels(chatModels(list)))
+        .catch(() => {});
+      return () => {
+        live = false;
+      };
+    }
   }, [provider, isNew]);
 
   if (!draft) return null;
@@ -94,7 +106,7 @@ export function ProviderEditor({ provider, isNew, isActive, onClose, onChanged }
       const saved = await persist();
       if (!saved) return;
       try {
-        const list = await api.listModels(saved.id);
+        const list = chatModels(await api.listModels(saved.id));
         setModels(list);
         toast.success(list.length ? `${list.length} models available` : "The provider returned no models");
       } catch (e) {
@@ -204,7 +216,7 @@ export function ProviderEditor({ provider, isNew, isActive, onClose, onChanged }
           <div className="mb-3 flex items-center justify-between">
             <div className="text-[12.5px] font-medium text-fg">Models</div>
             <Button size="sm" variant="ghost" icon={<RefreshCw size={12} />} loading={busy === "models"} onClick={loadModels}>
-              {models.length ? "Reload models" : "Load models"}
+              {models.length ? "Refresh list" : "Load models from provider"}
             </Button>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -213,6 +225,8 @@ export function ProviderEditor({ provider, isNew, isActive, onClose, onChanged }
               help="Scores every new item from its abstract. Pick a fast, cheap model."
               value={draft.triageModel}
               onChange={(triageModel) => set({ triageModel })}
+              role="triage"
+              catalog={catalogFor(draft)}
               models={models}
               priceIn={draft.triagePriceIn}
               priceOut={draft.triagePriceOut}
@@ -223,6 +237,8 @@ export function ProviderEditor({ provider, isNew, isActive, onClose, onChanged }
               help="Reads the full document for items worth it. Pick your strongest model."
               value={draft.deepModel}
               onChange={(deepModel) => set({ deepModel })}
+              role="deep"
+              catalog={catalogFor(draft)}
               models={models}
               priceIn={draft.deepPriceIn}
               priceOut={draft.deepPriceOut}
@@ -246,11 +262,15 @@ export function ProviderEditor({ provider, isNew, isActive, onClose, onChanged }
   );
 }
 
+const CUSTOM = "__custom__";
+
 function ModelField({
   label,
   help,
   value,
   onChange,
+  role,
+  catalog,
   models,
   priceIn,
   priceOut,
@@ -260,15 +280,56 @@ function ModelField({
   help: string;
   value: string;
   onChange: (v: string) => void;
+  role: ModelRole;
+  catalog: CatalogModel[];
   models: string[];
   priceIn: number;
   priceOut: number;
   onPrice: (inPrice: number, outPrice: number) => void;
 }) {
+  const known = catalog.some((m) => m.id === value) || models.includes(value);
+  const [custom, setCustom] = useState(value !== "" && !known);
+  useEffect(() => {
+    if (value !== "" && !known) setCustom(true);
+  }, [value, known]);
+  // A saved model that shows up once the provider's list loads goes back to the dropdown.
+  useEffect(() => {
+    if (models.includes(value)) setCustom(false);
+  }, [models]);
+
+  // Recommended models for this job first, then the rest of the curated list, then what the provider offers.
+  const ordered = [...catalog.filter((m) => m.bestFor === role), ...catalog.filter((m) => m.bestFor !== role)];
+  const recommended = ordered[0]?.bestFor === role ? ordered[0].id : undefined;
+  const options = [
+    ...(value === "" && !custom ? [{ value: "", label: "Choose a model…", disabled: true }] : []),
+    ...ordered.map((m) => ({
+      value: m.id,
+      label: `${m.label} · ${m.hint}${m.id === recommended ? " ★" : ""}`,
+      group: catalog.length ? "Common models" : undefined,
+    })),
+    ...models.filter((id) => !catalog.some((m) => m.id === id)).map((id) => ({ value: id, label: id, group: "Available from this provider" })),
+    { value: CUSTOM, label: "Custom model name…" },
+  ];
+
+  const pick = (v: string) => {
+    if (v === CUSTOM) {
+      setCustom(true);
+      return;
+    }
+    setCustom(false);
+    onChange(v);
+    const m = catalog.find((c) => c.id === v);
+    if (m) onPrice(m.priceIn, m.priceOut);
+  };
+
   return (
     <div>
       <Label required>{label}</Label>
-      <Combobox value={value} onChange={onChange} options={models} placeholder="model-name" />
+      <NativeSelect value={custom ? CUSTOM : value} onChange={pick} options={options} className="w-full" />
+      {!custom && value !== "" && value === recommended && <div className="mt-1 text-[11.5px] text-faint">★ Recommended for this job</div>}
+      {custom && (
+        <Combobox value={value} onChange={onChange} options={models} placeholder="exact model id, e.g. llama3.1:8b" className="mt-1.5" />
+      )}
       <div className="mt-1 min-h-8 text-xs leading-snug text-muted">{help}</div>
       <div className="mt-1 grid grid-cols-2 gap-2">
         <div>
