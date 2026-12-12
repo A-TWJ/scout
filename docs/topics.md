@@ -29,7 +29,7 @@ Good descriptions say **what** to follow and **who you are**:
 
 | Setting | Default | Meaning |
 | ------- | ------- | ------- |
-| Scan interval | 360 min | How often the topic is scanned while Scout runs. |
+| Scan interval | 360 min | How often the topic is scanned while Scout runs. The minimum is 15 minutes. |
 | Look-back window | 14 days | Only items published within this many days are collected. |
 | Max results per source | 50 | Upper limit of items each source returns per scan. |
 

@@ -15,6 +15,7 @@ pub mod pipeline;
 pub mod providers;
 pub mod scheduler;
 pub mod secrets;
+pub mod source_keys;
 pub mod status;
 pub mod topic_ops;
 pub mod updates;

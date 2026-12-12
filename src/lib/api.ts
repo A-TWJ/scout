@@ -47,6 +47,10 @@ export const api = {
 
   // ---- sources
   listSourceKinds: () => invoke<SourceInfo[]>("list_source_kinds"),
+  /** Source kinds that have an API key stored in the keychain. */
+  sourceKeysStored: () => invoke<string[]>("source_keys_stored"),
+  /** Stores a source's API key; an empty key removes it. */
+  setSourceKey: (kind: string, key: string) => invoke<void>("set_source_key", { kind, key }),
   /** Runs one source once and returns what it would fetch, without saving. */
   previewSource: (kind: string, params: Record<string, unknown>, keywords: string[]) =>
     invoke<NewItemPreview[]>("preview_source", { kind, params, keywords }),

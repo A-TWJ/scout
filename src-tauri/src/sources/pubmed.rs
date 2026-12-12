@@ -23,6 +23,10 @@ pub fn info() -> SourceInfo {
             .into(),
         category: "research".into(),
         uses_keywords: true,
+        api_key: util::key_info(
+            "Optional. Raises NCBI's limit from 3 to 10 requests per second. Create one on ncbi.nlm.nih.gov under              Account settings → API Key Management.",
+            "https://account.ncbi.nlm.nih.gov/settings/",
+        ),
         fields: vec![
             util::query_field(
                 "crispr[tiab] AND (therapy OR clinical trial[pt])",
@@ -64,6 +68,9 @@ pub async fn fetch(ctx: &FetchCtx, params: &Value) -> Result<Vec<NewItem>> {
     let mut common = vec![("db", "pubmed".to_string()), ("tool", "scout".to_string())];
     if let Some(mail) = util::contact(ctx) {
         common.push(("email", mail.to_string()));
+    }
+    if let Some(key) = util::api_key(ctx, "pubmed") {
+        common.push(("api_key", key.to_string()));
     }
 
     let mut search = common.clone();

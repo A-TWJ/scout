@@ -71,7 +71,9 @@ impl Scheduler {
 
 /// When a topic is next due (Unix seconds); never-scanned topics are due now.
 pub fn due_at(t: &Topic) -> i64 {
-    t.last_scan.map(|ls| ls + t.scan_interval_minutes.max(5) as i64 * 60).unwrap_or(0)
+    t.last_scan
+        .map(|ls| ls + t.scan_interval_minutes.max(crate::models::MIN_SCAN_INTERVAL_MINUTES) as i64 * 60)
+        .unwrap_or(0)
 }
 
 fn next_scan_at(topics: &[Topic], now: i64) -> Option<i64> {
@@ -206,7 +208,7 @@ mod tests {
         assert_eq!(due_at(&t(1, true, None, 60)), 0);
         assert_eq!(due_at(&t(1, true, Some(1000), 60)), 1000 + 3600);
         let list = vec![t(1, true, Some(1000), 60), t(2, false, None, 60), t(3, true, Some(2000), 10)];
-        assert_eq!(next_scan_at(&list, 0), Some(2600));
+        assert_eq!(next_scan_at(&list, 0), Some(2900)); // 10 min is raised to the 15 min minimum
         assert_eq!(next_scan_at(&list, 3000), Some(3000)); // overdue -> now
         assert_eq!(next_scan_at(&[], 0), None);
     }

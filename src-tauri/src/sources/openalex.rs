@@ -21,6 +21,10 @@ pub fn info() -> SourceInfo {
             .into(),
         category: "research".into(),
         uses_keywords: true,
+        api_key: util::key_info(
+            "Optional. Without a key OpenAlex allows about 100 searches a day from your network; a free key raises              that to about 1,000 and the speed limit from 10 to 30 requests per second. Create one under Settings →              API key on openalex.org.",
+            "https://help.openalex.org/api/authentication/",
+        ),
         fields: vec![
             util::query_field(
                 "\"solid-state battery\" AND (electrolyte OR anode)",
@@ -62,8 +66,8 @@ pub async fn fetch(ctx: &FetchCtx, params: &Value) -> Result<Vec<NewItem>> {
         ("sort", "publication_date:desc".to_string()),
         ("per-page", per_page),
     ];
-    if let Some(mail) = util::contact(ctx) {
-        query.push(("mailto", mail.to_string()));
+    if let Some(key) = util::api_key(ctx, "openalex") {
+        query.push(("api_key", key.to_string()));
     }
     let body = util::send_bytes("OpenAlex", util::get(ctx, API).query(&query)).await?;
     let items = parse(&body)?;

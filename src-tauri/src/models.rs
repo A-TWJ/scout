@@ -9,6 +9,10 @@ pub type ItemId = i64;
 
 // ------------------------------------------------------------------ topics
 
+/// Shortest time between two scans of a topic. Sources without a published limit
+/// (Google News, YouTube) start refusing clients that poll more often.
+pub const MIN_SCAN_INTERVAL_MINUTES: u32 = 15;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Topic {
@@ -484,6 +488,18 @@ pub struct SourceInfo {
     /// The source searches with the topic's keywords.
     pub uses_keywords: bool,
     pub fields: Vec<FieldSpec>,
+    /// Set when the source accepts an optional API key (entered once in Settings) that
+    /// raises its rate limit.
+    pub api_key: Option<ApiKeyInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ApiKeyInfo {
+    /// What the key changes and where to get one.
+    pub help: String,
+    /// Page where the user can create a key.
+    pub url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

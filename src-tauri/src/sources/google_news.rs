@@ -17,6 +17,7 @@ pub fn info() -> SourceInfo {
         description: "News articles from thousands of publishers, found with a Google News search for the topic keywords.".into(),
         category: "news".into(),
         uses_keywords: true,
+        api_key: None,
         fields: vec![
             util::query_field(
                 "\"solid-state battery\" (toyota OR quantumscape) -stock",

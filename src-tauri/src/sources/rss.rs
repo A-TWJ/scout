@@ -16,6 +16,7 @@ pub fn info() -> SourceInfo {
         description: "Any blog, journal, newsletter or site that publishes an RSS, Atom or JSON feed.".into(),
         category: "general".into(),
         uses_keywords: false,
+        api_key: None,
         fields: vec![
             field("feeds", "Feed URLs", FieldKind::List)
                 .required()
@@ -75,7 +76,7 @@ pub async fn fetch(ctx: &FetchCtx, params: &Value) -> Result<Vec<NewItem>> {
 
 async fn fetch_one(ctx: &FetchCtx, url: &str) -> Result<Vec<NewItem>> {
     let what = format!("Feed {url}");
-    let body = util::send_bytes(&what, util::get(ctx, url)).await?;
+    let body = util::send_if_changed(&what, ctx, url).await?;
     let items = parse(&body, url)?;
     let label = items.first().map(|i| i.source_label.clone()).unwrap_or_else(|| url.to_string());
     (ctx.log)(format!("{label}: {} items", items.len()));

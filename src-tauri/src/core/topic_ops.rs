@@ -28,7 +28,7 @@ pub fn normalize(mut t: Topic) -> Result<Topic> {
     }
     t.keywords = dedupe_trimmed(&t.keywords);
     t.excluded_keywords = dedupe_trimmed(&t.excluded_keywords);
-    t.scan_interval_minutes = t.scan_interval_minutes.clamp(5, 60 * 24 * 30);
+    t.scan_interval_minutes = t.scan_interval_minutes.clamp(crate::models::MIN_SCAN_INTERVAL_MINUTES, 60 * 24 * 30);
     t.lookback_days = t.lookback_days.clamp(1, 3650);
     t.max_results_per_source = t.max_results_per_source.clamp(1, 1000);
     t.automation.analyze_min_value = t.automation.analyze_min_value.min(100);
@@ -140,7 +140,7 @@ mod tests {
         let n = normalize(t).unwrap();
         assert_eq!(n.name, "CPUs");
         assert_eq!(n.keywords, vec!["risc-v".to_string()]);
-        assert_eq!(n.scan_interval_minutes, 5);
+        assert_eq!(n.scan_interval_minutes, crate::models::MIN_SCAN_INTERVAL_MINUTES);
         assert!(!n.sources[0].id.is_empty());
         assert!(normalize(Topic::default()).is_err());
     }

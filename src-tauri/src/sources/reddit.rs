@@ -22,11 +22,11 @@ pub fn info() -> SourceInfo {
     SourceInfo {
         kind: "reddit".into(),
         name: "Reddit".into(),
-        description: "Posts from subreddits, optionally filtered by a keyword search. Uses Reddit's public feeds, \
-                      which do not include vote counts, so there is no minimum-score filter."
+        description: "Best effort. Posts from subreddits, optionally filtered by a keyword search, read from                       Reddit's public feeds. Since 2026 Reddit blocks most automated access by apps without an                       approved API application, so this source often returns nothing; Scout retries on each scan."
             .into(),
         category: "community".into(),
         uses_keywords: true,
+        api_key: None,
         fields: vec![
             field("subreddits", "Subreddits", FieldKind::List)
                 .placeholder("hardware")

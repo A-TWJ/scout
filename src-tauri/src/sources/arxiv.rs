@@ -1,10 +1,9 @@
 //! arXiv via the export.arxiv.org Atom API.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
-use tokio::sync::Mutex;
 
 use super::feed::{entry_authors, entry_date, entry_text, entry_title, parse_feed};
 use super::util::{self, field, p_bool, p_list, strip_arxiv_version, FieldExt};
@@ -12,10 +11,9 @@ use super::FetchCtx;
 use crate::models::{FieldKind, NewItem, SourceInfo};
 
 const API: &str = "https://export.arxiv.org/api/query";
-/// arXiv asks for at least 3 seconds between API calls.
-const MIN_INTERVAL: Duration = Duration::from_millis(3100);
-/// Shared across all topics so concurrent scans stay polite.
-static LAST_CALL: Mutex<Option<Instant>> = Mutex::const_new(None);
+/// arXiv asks for one request every 3 seconds over a single connection, from all of a
+/// user's machines together.
+static API_PACER: util::Pacer = util::Pacer::new(Duration::from_millis(3100));
 
 pub fn info() -> SourceInfo {
     SourceInfo {
@@ -26,6 +24,7 @@ pub fn info() -> SourceInfo {
             .into(),
         category: "research".into(),
         uses_keywords: true,
+        api_key: None,
         fields: vec![
             field("categories", "Categories", FieldKind::List)
                 .placeholder("cs.AR")
@@ -88,7 +87,15 @@ pub async fn fetch(ctx: &FetchCtx, params: &Value) -> Result<Vec<NewItem>> {
             }
             Err(e) => {
                 (ctx.log)(format!("{e}"));
+                let throttled = e.to_string().contains("HTTP 429");
                 errors.push(e);
+                if throttled {
+                    // arXiv throttles a whole network at once; more searches now only extend the block.
+                    (ctx.log)(
+                        "arXiv is rate limiting this network; the remaining searches wait for the next scan".into(),
+                    );
+                    break;
+                }
             }
         }
     }
@@ -101,16 +108,6 @@ pub async fn fetch(ctx: &FetchCtx, params: &Value) -> Result<Vec<NewItem>> {
 }
 
 async fn query(ctx: &FetchCtx, search: &str) -> Result<Vec<NewItem>> {
-    {
-        let mut last = LAST_CALL.lock().await;
-        if let Some(t) = *last {
-            let elapsed = t.elapsed();
-            if elapsed < MIN_INTERVAL {
-                tokio::time::sleep(MIN_INTERVAL - elapsed).await;
-            }
-        }
-        *last = Some(Instant::now());
-    }
     let max = ctx.max_results.clamp(1, 2000).to_string();
     let req = util::get(ctx, API).timeout(Duration::from_secs(60)).query(&[
         ("search_query", search),
@@ -118,7 +115,7 @@ async fn query(ctx: &FetchCtx, search: &str) -> Result<Vec<NewItem>> {
         ("sortOrder", "descending"),
         ("max_results", max.as_str()),
     ]);
-    let body = util::send_bytes("arXiv", req).await?;
+    let body = API_PACER.run(util::send_bytes("arXiv", req)).await?;
     parse(&body)
 }
 

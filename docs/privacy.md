@@ -13,7 +13,7 @@ Scout is local-first. There is no Scout account, no Scout server, no analytics a
   | Linux | `~/.local/share/Scout` (or `$XDG_DATA_HOME/Scout`) |
 
   Settings shows the exact path. Set the `SCOUT_HOME` environment variable to use a different folder, and change the download folder for documents in Settings.
-- **Secrets**: AI API keys and secret channel fields (bot tokens, passwords, webhook URLs marked secret) are stored in your operating system's keychain: Windows Credential Manager, macOS Keychain, or the Secret Service (GNOME Keyring, KWallet) on Linux. They are never written to the logs or any export.
+- **Secrets**: AI API keys, source API keys and secret channel fields (bot tokens, passwords, webhook URLs marked secret) are stored in your operating system's keychain: Windows Credential Manager, macOS Keychain, or the Secret Service (GNOME Keyring, KWallet) on Linux. They are never written to the logs or any export.
 
   If no keychain is available (for example on a headless Linux machine without a Secret Service), Scout falls back to storing secrets in its local database and logs a warning once. They then sit unencrypted in `scout.db`, protected only by your file permissions, so prefer a system with a working keychain.
 

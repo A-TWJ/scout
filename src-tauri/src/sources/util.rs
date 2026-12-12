@@ -1,19 +1,21 @@
 //! Shared helpers for sources: HTTP, text cleanup, dates, ids, params and form fields.
 
-use std::collections::HashSet;
-use std::time::Duration;
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, NaiveDate, Utc};
 use once_cell::sync::Lazy;
 use regex::Regex;
-use reqwest::header::USER_AGENT;
+use reqwest::header::{ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED, USER_AGENT};
 use reqwest::RequestBuilder;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::FetchCtx;
-use crate::models::{FieldKind, FieldSpec, NewItem, SelectOption};
+use crate::models::{ApiKeyInfo, FieldKind, FieldSpec, NewItem, SelectOption};
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Responses larger than this are rejected (feeds and API pages are far smaller).
@@ -68,9 +70,9 @@ fn retry_wait(resp: &reqwest::Response, attempt: u32) -> Option<Duration> {
     (wait <= MAX_RETRY_WAIT).then_some(wait)
 }
 
-/// Sends `req` and returns the response body. `what` names the source in errors.
-/// Rate-limited and temporarily unavailable responses are retried with backoff.
-pub async fn send_bytes(what: &str, req: RequestBuilder) -> Result<Vec<u8>> {
+/// Sends `req` and returns the successful response, retrying rate-limited (429) and
+/// temporarily unavailable (503) answers with backoff. `what` names the source in errors.
+async fn send_checked(what: &str, req: RequestBuilder) -> Result<reqwest::Response> {
     let mut attempt = 1;
     let mut pending = req;
     let resp = loop {
@@ -90,7 +92,7 @@ pub async fn send_bytes(what: &str, req: RequestBuilder) -> Result<Vec<u8>> {
         }
     };
     let status = resp.status();
-    if !status.is_success() {
+    if !status.is_success() && status != reqwest::StatusCode::NOT_MODIFIED {
         let body = read_capped(resp, 64 * 1024).await.unwrap_or_default();
         let snippet = truncate_chars(&clean_text(&String::from_utf8_lossy(&body)), 200);
         let reason = match status.as_u16() {
@@ -101,7 +103,103 @@ pub async fn send_bytes(what: &str, req: RequestBuilder) -> Result<Vec<u8>> {
         let detail = if snippet.is_empty() { String::new() } else { format!(": {snippet}") };
         bail!("{what}: HTTP {} ({reason}){detail}", status.as_u16());
     }
+    Ok(resp)
+}
+
+/// Sends `req` and returns the response body. `what` names the source in errors.
+/// Rate-limited and temporarily unavailable responses are retried with backoff.
+pub async fn send_bytes(what: &str, req: RequestBuilder) -> Result<Vec<u8>> {
+    let resp = send_checked(what, req).await?;
     read_capped(resp, MAX_BODY_BYTES).await.map_err(|e| anyhow!("{what}: {e}"))
+}
+
+/// A body kept with the validators the server sent for it.
+struct Cached {
+    etag: Option<String>,
+    last_modified: Option<String>,
+    body: Arc<Vec<u8>>,
+}
+
+/// Feed bodies by URL, so unchanged feeds are not downloaded again.
+static CONDITIONAL_CACHE: Lazy<Mutex<HashMap<String, Cached>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+/// Bodies larger than this are not kept.
+const CACHE_MAX_BODY: usize = 4 * 1024 * 1024;
+/// Most feeds remembered; the cache is cleared when it grows past this.
+const CACHE_MAX_ENTRIES: usize = 300;
+
+/// Like [`send_bytes`] for a plain GET of `url`, but asks the server whether the content
+/// changed since the last fetch (If-None-Match / If-Modified-Since). When it has not, the
+/// server answers 304 without a body and the previously downloaded body is returned.
+pub async fn send_if_changed(what: &str, ctx: &FetchCtx, url: &str) -> Result<Arc<Vec<u8>>> {
+    let mut req = get(ctx, url);
+    let known = {
+        let cache = CONDITIONAL_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        cache.get(url).map(|c| (c.etag.clone(), c.last_modified.clone(), c.body.clone()))
+    };
+    if let Some((etag, modified, _)) = &known {
+        if let Some(v) = etag {
+            req = req.header(IF_NONE_MATCH, v);
+        }
+        if let Some(v) = modified {
+            req = req.header(IF_MODIFIED_SINCE, v);
+        }
+    }
+    let resp = send_checked(what, req).await?;
+    if resp.status() == reqwest::StatusCode::NOT_MODIFIED {
+        return match known {
+            Some((_, _, body)) => Ok(body),
+            None => bail!("{what}: HTTP 304 for a request that was not conditional"),
+        };
+    }
+    let header = |name| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let (etag, last_modified) = (header(ETAG), header(LAST_MODIFIED));
+    let body = Arc::new(read_capped(resp, MAX_BODY_BYTES).await.map_err(|e| anyhow!("{what}: {e}"))?);
+    let mut cache = CONDITIONAL_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if (etag.is_some() || last_modified.is_some()) && body.len() <= CACHE_MAX_BODY {
+        if cache.len() >= CACHE_MAX_ENTRIES && !cache.contains_key(url) {
+            cache.clear();
+        }
+        cache.insert(url.to_string(), Cached { etag, last_modified, body: body.clone() });
+    } else {
+        cache.remove(url);
+    }
+    Ok(body)
+}
+
+/// Runs requests to one service one at a time, with at least `gap` between the end of
+/// one and the start of the next. Shared by every topic, so parallel work stays polite.
+pub struct Pacer {
+    gap: Duration,
+    last: tokio::sync::Mutex<Option<Instant>>,
+}
+
+impl Pacer {
+    pub const fn new(gap: Duration) -> Self {
+        Self { gap, last: tokio::sync::Mutex::const_new(None) }
+    }
+
+    pub async fn run<F: Future>(&self, work: F) -> F::Output {
+        let mut last = self.last.lock().await;
+        if let Some(t) = *last {
+            let elapsed = t.elapsed();
+            if elapsed < self.gap {
+                tokio::time::sleep(self.gap - elapsed).await;
+            }
+        }
+        let out = work.await;
+        *last = Some(Instant::now());
+        out
+    }
+}
+
+/// The API key the user stored for this source kind, if any.
+pub fn api_key<'a>(ctx: &'a FetchCtx, kind: &str) -> Option<&'a str> {
+    ctx.api_keys.get(kind).map(|k| k.trim()).filter(|k| !k.is_empty())
+}
+
+/// Describes the optional API key a source accepts.
+pub fn key_info(help: &str, url: &str) -> Option<ApiKeyInfo> {
+    Some(ApiKeyInfo { help: help.into(), url: url.into() })
 }
 
 pub async fn send_text(what: &str, req: RequestBuilder) -> Result<String> {
@@ -444,6 +542,83 @@ pub fn query_field(placeholder: &str, help: &str) -> FieldSpec {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn test_ctx() -> FetchCtx {
+        FetchCtx {
+            http: reqwest::Client::new(),
+            since: NaiveDate::from_ymd_opt(2024, 1, 1).expect("valid date"),
+            max_results: 10,
+            keywords: vec![],
+            contact_email: None,
+            api_keys: HashMap::from([
+                ("github".to_string(), " tok ".to_string()),
+                ("pubmed".to_string(), " ".to_string()),
+            ]),
+            log: Arc::new(|_| {}),
+        }
+    }
+
+    #[test]
+    fn api_keys_are_trimmed_and_blank_ones_ignored() {
+        let ctx = test_ctx();
+        assert_eq!(api_key(&ctx, "github"), Some("tok"));
+        assert_eq!(api_key(&ctx, "pubmed"), None);
+        assert_eq!(api_key(&ctx, "openalex"), None);
+    }
+
+    #[tokio::test]
+    async fn pacer_runs_one_at_a_time_with_a_gap() {
+        static PACER: Pacer = Pacer::new(Duration::from_millis(150));
+        let start = Instant::now();
+        let running = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let task = |r: Arc<std::sync::atomic::AtomicUsize>| async move {
+            use std::sync::atomic::Ordering::SeqCst;
+            assert_eq!(r.fetch_add(1, SeqCst), 0, "two calls overlapped");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            r.fetch_sub(1, SeqCst);
+        };
+        tokio::join!(
+            PACER.run(task(running.clone())),
+            PACER.run(task(running.clone())),
+            PACER.run(task(running.clone()))
+        );
+        assert!(start.elapsed() >= Duration::from_millis(300 + 60), "{:?}", start.elapsed());
+    }
+
+    /// Serves one canned response per connection and records each request.
+    async fn serve(responses: Vec<&'static str>) -> (String, Arc<Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}/feed.xml", listener.local_addr().expect("addr"));
+        let seen = Arc::new(Mutex::new(vec![]));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            for resp in responses {
+                let (mut sock, _) = listener.accept().await.expect("accept");
+                let mut buf = vec![0u8; 8192];
+                let n = sock.read(&mut buf).await.expect("read");
+                log.lock().expect("lock").push(String::from_utf8_lossy(&buf[..n]).to_lowercase());
+                sock.write_all(resp.as_bytes()).await.expect("write");
+                sock.shutdown().await.ok();
+            }
+        });
+        (url, seen)
+    }
+
+    #[tokio::test]
+    async fn unchanged_feeds_are_not_downloaded_again() {
+        let (url, seen) = serve(vec![
+            "HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello",
+            "HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n",
+        ])
+        .await;
+        let ctx = test_ctx();
+        assert_eq!(send_if_changed("test", &ctx, &url).await.expect("first").as_slice(), b"hello");
+        assert_eq!(send_if_changed("test", &ctx, &url).await.expect("second").as_slice(), b"hello");
+        let seen = seen.lock().expect("lock");
+        assert!(!seen[0].contains("if-none-match"));
+        assert!(seen[1].contains("if-none-match: \"v1\""), "{}", seen[1]);
+    }
 
     #[test]
     fn cleans_html() {

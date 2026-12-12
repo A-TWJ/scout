@@ -19,6 +19,7 @@ pub fn info() -> SourceInfo {
         description: "Stories submitted to news.ycombinator.com that match the topic keywords.".into(),
         category: "community".into(),
         uses_keywords: true,
+        api_key: None,
         fields: vec![
             util::query_field(
                 "postgres",

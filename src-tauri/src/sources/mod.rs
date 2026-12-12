@@ -8,9 +8,12 @@
 //! Each source lives in its own module with `info()`, an async `fetch()` that does the
 //! network work and a pure `parse()` that is unit-tested against fixture payloads.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
+use once_cell::sync::Lazy;
 use serde_json::Value;
 
 use crate::events::LogFn;
@@ -40,6 +43,8 @@ pub struct FetchCtx {
     /// unless their own params override them.
     pub keywords: Vec<String>,
     pub contact_email: Option<String>,
+    /// API keys the user stored, by source kind.
+    pub api_keys: HashMap<String, String>,
     pub log: LogFn,
 }
 
@@ -60,9 +65,23 @@ pub fn registry() -> Vec<SourceInfo> {
     ]
 }
 
+/// Source kinds that accept an optional API key.
+pub fn kinds_with_api_key() -> Vec<String> {
+    registry().into_iter().filter(|s| s.api_key.is_some()).map(|s| s.kind).collect()
+}
+
+/// One lock per source kind: two sources of the same kind (in one topic, or a preview
+/// during a scan) never query a service at the same time.
+fn kind_lock(kind: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: Lazy<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = Lazy::new(Default::default);
+    let mut locks = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    locks.entry(kind.to_string()).or_default().clone()
+}
+
 /// Fetches recent items from one source. The result is deduplicated, limited to
 /// `ctx.since` and `ctx.max_results`, and sorted newest first.
 pub async fn fetch(kind: &str, ctx: &FetchCtx, params: &Value) -> Result<Vec<NewItem>> {
+    let _one_at_a_time = kind_lock(kind).lock_owned().await;
     let items = match kind {
         "arxiv" => arxiv::fetch(ctx, params).await?,
         "openalex" => openalex::fetch(ctx, params).await?,
@@ -96,7 +115,6 @@ pub async fn download_document(
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-    use std::sync::Arc;
 
     use super::*;
 
@@ -107,6 +125,7 @@ mod tests {
             max_results: 10,
             keywords: vec![],
             contact_email: None,
+            api_keys: HashMap::new(),
             log: Arc::new(|_| {}),
         }
     }
@@ -130,6 +149,14 @@ mod tests {
                     info.kind
                 );
             }
+        }
+    }
+
+    #[test]
+    fn api_key_sources() {
+        assert_eq!(kinds_with_api_key(), ["openalex", "semantic_scholar", "pubmed", "github"]);
+        for info in registry().into_iter().filter_map(|s| s.api_key) {
+            assert!(!info.help.is_empty() && info.url.starts_with("https://"));
         }
     }
 

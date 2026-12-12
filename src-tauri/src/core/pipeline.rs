@@ -100,6 +100,7 @@ async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
         max_results: topic.max_results_per_source.max(1),
         keywords: topic.keywords.iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect(),
         contact_email: Some(settings.contact_email.clone()).filter(|e| !e.is_empty()),
+        api_keys: super::source_keys::load(core).await,
         log: core.log_fn(Some(tid)),
     };
     let fetches = enabled.iter().map(|src| {

@@ -11,7 +11,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::core::db::{config, items, logs, topics};
 use crate::core::item_ops::DocTarget;
 use crate::core::jobs::{self, JobKind};
-use crate::core::{channel_ops, item_ops, providers, scheduler, topic_ops, updates, Core};
+use crate::core::{channel_ops, item_ops, providers, scheduler, source_keys, topic_ops, updates, Core};
 use crate::models::*;
 use crate::{ai, notify, sources};
 
@@ -97,6 +97,16 @@ pub async fn import_topic(core: St<'_>, json: String) -> Res<Topic> {
 #[tauri::command]
 pub async fn list_source_kinds() -> Res<Vec<SourceInfo>> {
     Ok(sources::registry())
+}
+
+#[tauri::command]
+pub async fn source_keys_stored(core: St<'_>) -> Res<Vec<String>> {
+    Ok(source_keys::stored(&core))
+}
+
+#[tauri::command]
+pub async fn set_source_key(core: St<'_>, kind: String, key: String) -> Res<()> {
+    source_keys::set(&core, &kind, key).await.map_err(err)
 }
 
 #[tauri::command]
