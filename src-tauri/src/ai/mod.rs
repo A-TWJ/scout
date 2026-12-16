@@ -2,9 +2,10 @@
 //!
 //! Public API used by the rest of the app:
 //!   default_providers() -> Vec<ProviderConfig>
-//!   triage(&AiClient, &Topic, &Item) -> Result<Triage>
+//!   triage(&AiClient, &Topic, &[FeedbackExample], &Item) -> Result<Triage>
 //!   analyze(&AiClient, &Topic, &Item, Option<&Path>) -> Result<Analysis>
 //!   generate_topic(&AiClient, description, &[SourceInfo]) -> Result<(Topic, Usage)>
+//!   suggest_topic(&AiClient, &Topic, &[FeedbackExample]) -> Result<(TopicSuggestion, Usage)>
 //!   test(&AiClient) -> Result<String>
 //!   list_models(&AiClient) -> Result<Vec<String>>
 //!
@@ -21,6 +22,7 @@ mod pdf;
 mod prompts;
 mod providers;
 mod schema;
+mod suggest;
 mod topic_gen;
 
 use std::path::Path;
@@ -30,7 +32,9 @@ use anyhow::Result;
 
 pub use error::AiError;
 
-use crate::models::{Analysis, Item, ProviderConfig, ProviderKind, SourceInfo, Topic, Triage, Usage};
+use crate::models::{
+    Analysis, FeedbackExample, Item, ProviderConfig, ProviderKind, SourceInfo, Topic, TopicSuggestion, Triage, Usage,
+};
 use call::{call_tool, is_local, provider_name, Effort, ToolCall};
 use pdf::Document;
 use prompts::DocBody;
@@ -68,9 +72,10 @@ pub fn default_providers() -> Vec<ProviderConfig> {
     providers::presets()
 }
 
-pub async fn triage(c: &AiClient, topic: &Topic, item: &Item) -> Result<Triage> {
+/// `feedback`: the topic's rated examples, used as calibration (may be empty).
+pub async fn triage(c: &AiClient, topic: &Topic, feedback: &[FeedbackExample], item: &Item) -> Result<Triage> {
     let tool = schema::triage_tool();
-    let system = prompts::system_prompt(topic);
+    let system = prompts::triage_system(topic, feedback);
     let call = ToolCall {
         model: c.triage_model()?,
         system: &system,
@@ -172,6 +177,28 @@ pub async fn generate_topic(c: &AiClient, description: &str, sources: &[SourceIn
     Ok((topic, out.usage(c)))
 }
 
+pub async fn suggest_topic(
+    c: &AiClient,
+    topic: &Topic,
+    feedback: &[FeedbackExample],
+) -> Result<(TopicSuggestion, Usage)> {
+    let tool = schema::suggest_tool();
+    let system = prompts::suggest_system();
+    let call = ToolCall {
+        model: c.deep_model()?,
+        system: &system,
+        user: prompts::suggest_user(topic, feedback),
+        pdf: None,
+        tool: &tool,
+        max_tokens: 4000,
+        effort: Effort::Medium,
+        timeout: c.timeout(300),
+    };
+    let out = call_tool(c, &call).await?;
+    let suggestion = suggest::build(&out.input, topic, feedback)?;
+    Ok((suggestion, out.usage(c)))
+}
+
 pub async fn test(c: &AiClient) -> Result<String> {
     let name = provider_name(c);
     match pick_model(&c.config.triage_model, &c.config.deep_model) {
@@ -221,7 +248,7 @@ mod tests {
     #[tokio::test]
     async fn missing_key_is_reported_without_network() {
         let c = client(default_providers().remove(0));
-        let err = triage(&c, &Topic::default(), &Item::default()).await.unwrap_err();
+        let err = triage(&c, &Topic::default(), &[], &Item::default()).await.unwrap_err();
         assert!(err.to_string().starts_with("Missing API key for Anthropic"));
     }
 

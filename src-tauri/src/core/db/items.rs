@@ -4,14 +4,20 @@ use anyhow::{anyhow, Result};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row};
 
-use crate::models::{Analysis, Item, ItemFilter, ItemId, ItemRow, ItemStatus, NewItem, TopicId, Triage};
+use crate::models::{
+    Analysis, Feedback, FeedbackExample, Item, ItemFilter, ItemId, ItemRow, ItemStatus, NewItem, TopicId, Triage,
+};
 
 const DEFAULT_LIMIT: u32 = 500;
 const MAX_LIMIT: u32 = 5000;
 
 const ITEM_COLS: &str = "id, topic_id, external_id, source_kind, source_label, title, authors, abstract, \
      venue, url, pdf_url, published, fetched_at, doc_path, status, starred, triage_json, analysis_json, \
-     value, risk, relevance, priority, analyzed_at, error";
+     value, risk, relevance, priority, analyzed_at, error, feedback";
+
+/// Caps on the feedback examples given to triage, to keep the prompt small.
+pub const FEEDBACK_TITLE_CHARS: usize = 120;
+pub const FEEDBACK_SUMMARY_CHARS: usize = 160;
 
 /// Normalized title used to catch the same item reported by two sources.
 pub fn title_key(title: &str, external_id: &str) -> String {
@@ -63,6 +69,7 @@ fn item_from_row(r: &Row) -> rusqlite::Result<Item> {
         doc_path: r.get(13)?,
         status: ItemStatus::parse(&status),
         starred: r.get::<_, i64>(15)? != 0,
+        feedback: r.get::<_, Option<String>>(24)?.as_deref().and_then(Feedback::parse),
         triage: parse_json(r.get(16)?),
         analysis: parse_json(r.get(17)?),
         value: score(r.get(18)?),
@@ -193,6 +200,7 @@ fn row_from_item(it: Item) -> ItemRow {
         fetched_at: it.fetched_at,
         status: it.status,
         starred: it.starred,
+        feedback: it.feedback,
         value: it.value,
         risk: it.risk,
         relevance: it.relevance,
@@ -220,6 +228,8 @@ fn filter_sql(f: &ItemFilter) -> (String, Vec<SqlValue>) {
         "must-read" => wh.push("priority = 'must-read' AND status != 'archived'".into()),
         "analyzed" => wh.push("analysis_json IS NOT NULL AND status != 'archived'".into()),
         "not-analyzed" => wh.push("analysis_json IS NULL AND status != 'archived'".into()),
+        "liked" => wh.push("feedback = 'up'".into()),
+        "disliked" => wh.push("feedback = 'down'".into()),
         "archived" => wh.push("status = 'archived'".into()),
         _ => wh.push("status != 'archived'".into()),
     }
@@ -272,6 +282,62 @@ pub fn set_status(c: &Connection, ids: &[ItemId], status: ItemStatus) -> Result<
 pub fn set_starred(c: &Connection, id: ItemId, starred: bool) -> Result<()> {
     c.execute("UPDATE items SET starred = ?1 WHERE id = ?2", params![starred as i64, id])?;
     Ok(())
+}
+
+/// Sets or clears (None) the reader's reaction to these items.
+pub fn set_feedback(c: &Connection, ids: &[ItemId], feedback: Option<Feedback>, now: i64) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let at = feedback.map(|_| now);
+    c.execute(
+        &format!("UPDATE items SET feedback = ?1, feedback_at = ?2 WHERE id IN ({})", in_list(ids)),
+        params![feedback.map(|f| f.as_str()), at],
+    )?;
+    Ok(())
+}
+
+/// The most recently rated items of one topic: up to `per_kind` liked and `per_kind` disliked,
+/// with titles and summaries truncated. Liked examples come first.
+pub fn feedback_examples(c: &Connection, topic_id: TopicId, per_kind: usize) -> Result<Vec<FeedbackExample>> {
+    let mut st = c.prepare(&format!(
+        "SELECT {ITEM_COLS} FROM items WHERE topic_id = ?1 AND feedback = ?2
+         ORDER BY feedback_at DESC, id DESC LIMIT ?3"
+    ))?;
+    let mut out = Vec::new();
+    for kind in [Feedback::Up, Feedback::Down] {
+        let rows = st
+            .query_map(params![topic_id, kind.as_str(), per_kind as i64], item_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        out.extend(rows.into_iter().map(|it| FeedbackExample {
+            feedback: kind,
+            title: clip(&it.title, FEEDBACK_TITLE_CHARS),
+            summary: clip(&example_summary(&it), FEEDBACK_SUMMARY_CHARS),
+        }));
+    }
+    Ok(out)
+}
+
+fn example_summary(it: &Item) -> String {
+    let triage = it.triage.as_ref().map(|t| t.one_liner.as_str());
+    let tldr = it.analysis.as_ref().map(|a| a.tldr.as_str());
+    [triage, tldr, Some(it.abstract_text.as_str())]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// One line, at most `max` characters, with an ellipsis when cut.
+fn clip(s: &str, max: usize) -> String {
+    let line = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= max {
+        return line;
+    }
+    let cut: String = line.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", cut.trim_end())
 }
 
 pub fn delete(c: &Connection, ids: &[ItemId]) -> Result<Vec<String>> {
@@ -471,5 +537,81 @@ mod tests {
         let stats = db.with(|c| topics::stats(c)).unwrap();
         assert_eq!(stats[0].total, 2);
         assert_eq!(stats[0].must_read, 1);
+    }
+
+    #[test]
+    fn feedback_round_trip_and_views() {
+        let (db, t) = setup();
+        let ids = db
+            .with(|c| {
+                insert_new(
+                    c,
+                    t,
+                    &[
+                        new_item("a", "Vector extensions for embedded cores"),
+                        new_item("b", "Branch predictors revisited in 2026"),
+                    ],
+                    1,
+                )
+            })
+            .unwrap();
+        assert_eq!(db.with(|c| require(c, ids[0])).unwrap().feedback, None);
+
+        db.with(|c| set_feedback(c, &[ids[0]], Some(Feedback::Up), 5)).unwrap();
+        db.with(|c| set_feedback(c, &[ids[1]], Some(Feedback::Down), 6)).unwrap();
+        assert_eq!(db.with(|c| require(c, ids[0])).unwrap().feedback, Some(Feedback::Up));
+        let list = |view: &str| db.with(|c| list(c, &ItemFilter { view: view.into(), ..Default::default() })).unwrap();
+        let liked = list("liked");
+        assert_eq!((liked.len(), liked[0].id, liked[0].feedback), (1, ids[0], Some(Feedback::Up)));
+        assert_eq!(list("disliked")[0].id, ids[1]);
+
+        db.with(|c| set_feedback(c, &ids, None, 7)).unwrap();
+        assert_eq!(db.with(|c| require(c, ids[1])).unwrap().feedback, None);
+        assert!(list("liked").is_empty() && list("disliked").is_empty());
+        let unset: Option<i64> = db
+            .with(|c| Ok(c.query_row("SELECT feedback_at FROM items WHERE id = ?1", [ids[1]], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(unset, None);
+    }
+
+    #[test]
+    fn feedback_examples_are_bounded_recent_and_topic_scoped() {
+        let (db, t) = setup();
+        let other =
+            db.with(|c| topics::insert(c, &Topic { name: "Other".into(), ..Default::default() }, 1)).unwrap().id;
+        let many: Vec<NewItem> = (0..12)
+            .map(|i| new_item(&format!("x{i}"), &format!("Liked paper number {i} {}", "z".repeat(200))))
+            .collect();
+        let ids = db.with(|c| insert_new(c, t, &many, 1)).unwrap();
+        for (i, id) in ids.iter().enumerate() {
+            db.with(|c| set_feedback(c, &[*id], Some(Feedback::Up), 100 + i as i64)).unwrap();
+        }
+        let tri = Triage {
+            one_liner: "A   short
+summary."
+                .into(),
+            ..Default::default()
+        };
+        db.with(|c| save_triage(c, ids[11], &tri)).unwrap();
+        let down = db.with(|c| insert_new(c, t, &[new_item("d", "Disliked thing about finance")], 1)).unwrap();
+        db.with(|c| set_feedback(c, &down, Some(Feedback::Down), 50)).unwrap();
+        let foreign = db.with(|c| insert_new(c, other, &[new_item("f", "Other topic's favourite item")], 1)).unwrap();
+        db.with(|c| set_feedback(c, &foreign, Some(Feedback::Up), 999)).unwrap();
+
+        let ex = db.with(|c| feedback_examples(c, t, 8)).unwrap();
+        assert_eq!(ex.len(), 9);
+        assert!(ex[..8].iter().all(|e| e.feedback == Feedback::Up));
+        assert_eq!(ex[8].feedback, Feedback::Down);
+        assert_eq!(ex[8].title, "Disliked thing about finance");
+        // newest first, summary from triage, long titles clipped
+        assert!(ex[0].title.starts_with("Liked paper number 11"));
+        assert_eq!(ex[0].summary, "A short summary.");
+        assert_eq!(ex[0].title.chars().count(), FEEDBACK_TITLE_CHARS);
+        assert!(ex[0].title.ends_with('…'));
+        assert!(ex.iter().all(|e| !e.title.contains("Other topic")));
+
+        let theirs = db.with(|c| feedback_examples(c, other, 8)).unwrap();
+        assert_eq!(theirs.len(), 1);
+        assert!(db.with(|c| feedback_examples(c, t + other + 1, 8)).unwrap().is_empty());
     }
 }

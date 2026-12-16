@@ -100,9 +100,17 @@ Value and Risk are independent: a high-Value, high-Risk item is interesting but 
 
 The scores are an AI's judgement, not a fact. Use them to decide what to read first, not what to believe.
 
+## Teaching Scout your taste
+
+**Reactions.** Every item has a thumbs up (useful) and a thumbs down (not relevant) in the reader, and in the item list's right-click menu. Rated items show a small thumb in the list. A thumbs down offers to archive the item too. Click the same thumb again to remove the reaction.
+
+Reactions calibrate future triage of the same topic. When new items are triaged, the prompt includes up to 8 of the topic's most recently liked and up to 8 most recently disliked items (title plus the triage one-liner, each cut to a short line) as examples of what you found useful or not. Reactions never cross topics: a topic only ever sees its own. With no reactions the prompt is unchanged. The examples add at most about 1,200 input tokens to each triage call, and are the same for every item of a scan, so providers with prompt caching (Anthropic) charge little for them after the first item. Deep analysis does not use them.
+
+**Suggest improvements.** Once a topic has at least 5 reactions, **Suggest improvements** in the topic editor's *Your profile* section asks the deep model to propose a better reader profile, keyword list and excluded keyword list from up to 20 liked and 20 disliked items. The proposal is shown as a diff (removed text and keywords in red, added in green) with a short rationale. **Apply to topic** copies it into the editor, where you can still adjust it before **Save changes**; **Dismiss** discards it. Excluded keywords that appear in an item you liked are never proposed. Each suggestion is one deep-model call and is counted in the usage meter under the topic.
+
 ## The inbox
 
-Views: all, unread, starred, must-read, analyzed, not analyzed, archived. You can filter by minimum Value and maximum Risk, search (every word must match the title, authors, venue, source, tags or summaries) and sort by publication date, fetch date, Value or Risk. Items can be starred, marked read, archived or deleted, and exported as Markdown, BibTeX, CSV or JSON.
+Views: all, unread, starred, must-read, analyzed, not analyzed, liked, disliked, archived. You can filter by minimum Value and maximum Risk, search (every word must match the title, authors, venue, source, tags or summaries) and sort by publication date, fetch date, Value or Risk. Items can be starred, rated with a thumbs up or down (see [Teaching Scout your taste](#teaching-scout-your-taste)), marked read, archived or deleted, and exported as Markdown, BibTeX, CSV or JSON.
 
 ## Sharing topics
 

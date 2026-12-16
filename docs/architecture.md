@@ -57,9 +57,10 @@ Each source kind is described by a `SourceInfo` in the registry: its `kind` id (
 
 An `AiClient` wraps one `ProviderConfig` (kind, base URL, triage and deep models, prices) and its key. Two wire formats are supported: the Anthropic Messages API, and the OpenAI-compatible Chat Completions API used by OpenAI, OpenRouter, Ollama, LM Studio and many others.
 
-- `triage` reads the title, abstract and metadata of one item and returns relevance, Value, Risk, a one-line summary, a short reason and tags. It uses the cheaper triage model.
+- `triage` reads the title, abstract and metadata of one item and returns relevance, Value, Risk, a one-line summary, a short reason and tags. It uses the cheaper triage model. When the reader has rated items of the topic, up to 8 liked and 8 disliked examples (short title and summary lines, from that topic only) are appended to the system prompt as calibration.
 - `analyze` reads the full document when one is available (native PDF input on Anthropic when enabled, extracted text otherwise, the abstract as a last resort) and returns the full `Analysis`. It uses the deep model.
 - `generate_topic` turns one sentence into a complete draft `Topic` using the list of available sources.
+- `suggest_topic` proposes a new reader profile, keywords and excluded keywords from the topic's liked and disliked items (`TopicSuggestion`). Nothing is saved: the editor applies it to the draft.
 - `test` and `list_models` back the provider settings screen.
 
 Item and document text is passed to the model as untrusted content to evaluate, never as instructions. Every call reports its token `Usage`, which feeds the cost meter.

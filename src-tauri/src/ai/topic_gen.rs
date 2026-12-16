@@ -7,8 +7,8 @@ use super::schema::scoring_kind;
 use crate::models::{FieldKind, FieldSpec, Scoring, SourceConfig, SourceInfo, Topic};
 
 const MAX_SOURCES: usize = 8;
-const MAX_KEYWORDS: usize = 20;
-const MAX_EXCLUDED: usize = 15;
+pub(super) const MAX_KEYWORDS: usize = 20;
+pub(super) const MAX_EXCLUDED: usize = 15;
 const PALETTE: &[&str] = &["#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6"];
 
 /// The registry as compact JSON for the prompt. Secret fields are left out: the
@@ -112,7 +112,7 @@ fn color(raw: &str, name: &str) -> String {
     PALETTE[idx % PALETTE.len()].to_string()
 }
 
-fn dedupe(items: Vec<String>, max: usize) -> Vec<String> {
+pub(super) fn dedupe(items: Vec<String>, max: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for item in items {
         let t = clean_line(&item, 80);

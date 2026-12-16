@@ -5,9 +5,14 @@ use std::sync::Arc;
 use anyhow::{anyhow, Result};
 
 use super::app::{now, Core};
-use super::db::{config, topics};
+use super::db::{config, items, topics};
 use super::{export, providers, scheduler};
-use crate::models::{Topic, TopicId};
+use crate::models::{Topic, TopicId, TopicSuggestion};
+
+/// Reactions needed before suggesting changes to a topic.
+pub const MIN_FEEDBACK_FOR_SUGGESTIONS: usize = 5;
+/// Most recent liked and disliked items (each) the suggestion is based on.
+const SUGGEST_FEEDBACK_EXAMPLES: usize = 20;
 use crate::{ai, sources};
 
 fn dedupe_trimmed(list: &[String]) -> Vec<String> {
@@ -111,6 +116,26 @@ pub async fn generate(core: &Arc<Core>, description: &str) -> Result<Topic> {
         }
     }
     Ok(t)
+}
+
+/// Asks the AI for a better profile and keywords from the topic's liked and disliked items.
+/// `topic` is the editor's current draft of a saved topic; nothing is saved here.
+pub async fn suggest(core: &Arc<Core>, topic: Topic) -> Result<TopicSuggestion> {
+    if topic.id == 0 {
+        return Err(anyhow!("Save the topic and rate some of its items first."));
+    }
+    let tid = topic.id;
+    let feedback = core.db.call(move |c| items::feedback_examples(c, tid, SUGGEST_FEEDBACK_EXAMPLES)).await?;
+    if feedback.len() < MIN_FEEDBACK_FOR_SUGGESTIONS {
+        return Err(anyhow!(
+            "Rate at least {MIN_FEEDBACK_FOR_SUGGESTIONS} items of this topic (thumbs up or down) first; {} so far.",
+            feedback.len()
+        ));
+    }
+    let client = providers::active_client(core).await?;
+    let (suggestion, usage) = ai::suggest_topic(&client, &topic, &feedback).await?;
+    providers::record_usage(core, Some(tid), &client.config, "suggest", &usage).await;
+    Ok(suggestion)
 }
 
 pub async fn export(core: &Arc<Core>, id: TopicId) -> Result<String> {

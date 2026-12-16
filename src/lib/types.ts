@@ -6,9 +6,11 @@ export type ItemId = number;
 export type DownloadPolicy = "all" | "relevant" | "manual";
 export type NotifyMode = "instant" | "per-scan" | "daily" | "weekly";
 export type ItemStatus = "new" | "read" | "archived";
+/** The reader's reaction: "up" = relevant and useful, "down" = not relevant. */
+export type Feedback = "up" | "down";
 export type ProviderKind = "anthropic" | "openai-compatible";
 export type FieldKind = "text" | "textarea" | "password" | "number" | "bool" | "select" | "list" | "url";
-export type ItemView = "all" | "unread" | "starred" | "must-read" | "analyzed" | "not-analyzed" | "archived";
+export type ItemView = "all" | "unread" | "starred" | "must-read" | "analyzed" | "not-analyzed" | "liked" | "disliked" | "archived";
 export type ItemSort = "published" | "fetched" | "value" | "risk";
 
 export interface SourceConfig {
@@ -127,6 +129,7 @@ export interface Item {
   docPath: string | null;
   status: ItemStatus;
   starred: boolean;
+  feedback: Feedback | null;
   triage: Triage | null;
   analysis: Analysis | null;
   value: number | null;
@@ -150,6 +153,7 @@ export interface ItemRow {
   fetchedAt: number;
   status: ItemStatus;
   starred: boolean;
+  feedback: Feedback | null;
   value: number | null;
   risk: number | null;
   relevance: number | null;
@@ -179,6 +183,18 @@ export interface TopicStats {
   unread: number;
   starred: number;
   mustRead: number;
+  liked: number;
+  disliked: number;
+}
+
+/** Proposed profile and keywords learned from the reader's reactions (models.rs TopicSuggestion). */
+export interface TopicSuggestion {
+  profile: string;
+  keywords: string[];
+  excludedKeywords: string[];
+  rationale: string;
+  liked: number;
+  disliked: number;
 }
 
 export interface ProviderConfig {

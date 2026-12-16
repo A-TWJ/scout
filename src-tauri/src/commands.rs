@@ -55,6 +55,11 @@ pub async fn generate_topic(core: St<'_>, description: String) -> Res<Topic> {
 }
 
 #[tauri::command]
+pub async fn suggest_topic_changes(core: St<'_>, topic: Topic) -> Res<TopicSuggestion> {
+    topic_ops::suggest(&core, topic).await.map_err(err)
+}
+
+#[tauri::command]
 pub async fn topic_stats(core: St<'_>) -> Res<Vec<TopicStats>> {
     core.db.call(|c| topics::stats(c)).await.map_err(err)
 }
@@ -147,6 +152,20 @@ pub async fn set_starred(core: St<'_>, id: ItemId, starred: bool) -> Res<()> {
         .call(move |c| {
             items::set_starred(c, id, starred)?;
             items::topics_of(c, &[id])
+        })
+        .await
+        .map_err(err)?;
+    notify_changed(&core, &topics);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_feedback(core: St<'_>, ids: Vec<ItemId>, feedback: Option<Feedback>) -> Res<()> {
+    let topics = core
+        .db
+        .call(move |c| {
+            items::set_feedback(c, &ids, feedback, crate::core::now())?;
+            items::topics_of(c, &ids)
         })
         .await
         .map_err(err)?;

@@ -12,9 +12,11 @@ use super::app::{now, Core};
 use super::db::{items, topics};
 use super::{dispatch, docs, providers};
 use crate::ai::{self, AiClient};
-use crate::models::{Item, ItemId, Topic, TopicId};
+use crate::models::{FeedbackExample, Item, ItemId, Topic, TopicId};
 
 const TRIAGE_TIMEOUT: Duration = Duration::from_secs(180);
+/// Most recent liked and disliked items (each) shown to triage as calibration.
+pub const TRIAGE_FEEDBACK_EXAMPLES: usize = 8;
 const ANALYZE_TIMEOUT: Duration = Duration::from_secs(600);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,11 +51,23 @@ async fn store_error(core: &Arc<Core>, item: &Item, what: &str, err: &anyhow::Er
     core.error(Some(item.topic_id), format!("{msg} ({})", short_title(item)));
 }
 
+/// The topic's rated examples for triage calibration. Empty on error: feedback is optional.
+pub async fn feedback_examples(core: &Arc<Core>, topic_id: TopicId) -> Vec<FeedbackExample> {
+    core.db.call(move |c| items::feedback_examples(c, topic_id, TRIAGE_FEEDBACK_EXAMPLES)).await.unwrap_or_default()
+}
+
 /// Triage one item, waiting for an AI slot. Saves the result or the error.
-pub async fn triage_one(core: &Arc<Core>, client: &AiClient, topic: &Topic, id: ItemId) -> Result<Item> {
+/// `feedback` must belong to `topic` (see [`feedback_examples`]).
+pub async fn triage_one(
+    core: &Arc<Core>,
+    client: &AiClient,
+    topic: &Topic,
+    feedback: &[FeedbackExample],
+    id: ItemId,
+) -> Result<Item> {
     let item = core.db.call(move |c| items::require(c, id)).await?;
     let _permit = core.ai_limit.acquire().await;
-    let res = match tokio::time::timeout(TRIAGE_TIMEOUT, ai::triage(client, topic, &item)).await {
+    let res = match tokio::time::timeout(TRIAGE_TIMEOUT, ai::triage(client, topic, feedback, &item)).await {
         Ok(r) => r,
         Err(_) => Err(anyhow::anyhow!("no answer within {} s", TRIAGE_TIMEOUT.as_secs())),
     };
@@ -150,9 +164,12 @@ pub async fn enqueue(core: &Arc<Core>, kind: JobKind, ids: Vec<ItemId>) -> Resul
     Ok(())
 }
 
+/// Each topic with its feedback examples (empty for analysis).
+type TopicMap = HashMap<TopicId, (Topic, Vec<FeedbackExample>)>;
+
 async fn run_jobs(core: &Arc<Core>, client: &AiClient, kind: JobKind, ids: Vec<ItemId>, generation: u64) {
     let ids2 = ids.clone();
-    let loaded: Result<(Vec<Item>, HashMap<TopicId, Topic>)> = core
+    let loaded: Result<(Vec<Item>, TopicMap)> = core
         .db
         .call(move |c| {
             let list = items::get_many(c, &ids2)?;
@@ -160,7 +177,11 @@ async fn run_jobs(core: &Arc<Core>, client: &AiClient, kind: JobKind, ids: Vec<I
             for it in &list {
                 if let std::collections::hash_map::Entry::Vacant(e) = t.entry(it.topic_id) {
                     if let Some(topic) = topics::get(c, it.topic_id)? {
-                        e.insert(topic);
+                        let feedback = match kind {
+                            JobKind::Triage => items::feedback_examples(c, topic.id, TRIAGE_FEEDBACK_EXAMPLES)?,
+                            JobKind::Analyze => vec![],
+                        };
+                        e.insert((topic, feedback));
                     }
                 }
             }
@@ -193,9 +214,9 @@ async fn run_jobs(core: &Arc<Core>, client: &AiClient, kind: JobKind, ids: Vec<I
             async move {
                 let id = item.id;
                 let ok = match topic_map.get(&item.topic_id) {
-                    Some(topic) if core.jobs_generation() == generation => {
+                    Some((topic, feedback)) if core.jobs_generation() == generation => {
                         let r = match kind {
-                            JobKind::Triage => triage_one(core, client, topic, id).await,
+                            JobKind::Triage => triage_one(core, client, topic, feedback, id).await,
                             JobKind::Analyze => analyze_one(core, client, topic, id, true).await,
                         };
                         r.is_ok()

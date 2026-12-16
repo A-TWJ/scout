@@ -47,6 +47,8 @@ const VIEW_COPY: Record<ItemView, { title: string; body: string }> = {
   "must-read": { title: "No must-reads", body: "Items the analysis rates as must-read show up here." },
   analyzed: { title: "Nothing analyzed yet", body: "Select an item and press A to run a deep analysis." },
   "not-analyzed": { title: "Everything is analyzed", body: "Items waiting for a deep analysis show up here." },
+  liked: { title: "Nothing liked yet", body: "Give an item a thumbs up to tell Scout it was useful." },
+  disliked: { title: "Nothing disliked", body: "Give an item a thumbs down to tell Scout it was not relevant." },
   archived: { title: "Archive is empty", body: "Press E on an item to archive it." },
 };
 

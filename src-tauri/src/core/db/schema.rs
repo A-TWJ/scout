@@ -125,6 +125,12 @@ const MIGRATIONS: &[&str] = &[
         value  TEXT NOT NULL
     );
     "#,
+    // 2: reader feedback on items ('up' | 'down'), with when it was given
+    r#"
+    ALTER TABLE items ADD COLUMN feedback TEXT;
+    ALTER TABLE items ADD COLUMN feedback_at INTEGER;
+    CREATE INDEX items_topic_feedback ON items(topic_id, feedback, feedback_at);
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {
