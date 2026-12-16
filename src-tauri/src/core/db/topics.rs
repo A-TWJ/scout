@@ -82,7 +82,7 @@ pub fn stats(c: &Connection) -> Result<Vec<TopicStats>> {
                 COUNT(i.id) FILTER (WHERE i.priority = 'must-read' AND i.status != 'archived'),
                 COUNT(i.id) FILTER (WHERE i.feedback = 'up'),
                 COUNT(i.id) FILTER (WHERE i.feedback = 'down')
-         FROM topics t LEFT JOIN items i ON i.topic_id = t.id
+         FROM topics t LEFT JOIN items i ON i.topic_id = t.id AND i.duplicate_of IS NULL
          GROUP BY t.id ORDER BY t.id",
     )?;
     let rows = st

@@ -138,6 +138,22 @@ export interface Item {
   priority: string | null;
   analyzedAt: number | null;
   error: string | null;
+  /** Set on a copy: the primary item it was linked to. */
+  duplicateOf: ItemId | null;
+  /** Copies of this item reported by other sources, oldest first. */
+  alsoOn: ItemCopy[];
+}
+
+/** Another source's report of the same work or story. */
+export interface ItemCopy {
+  id: ItemId;
+  sourceKind: string;
+  sourceLabel: string;
+  title: string;
+  /** The discussion page for forums, else the item's link. */
+  url: string;
+  /** Short extra facts, e.g. "120 points · 45 comments". */
+  note: string;
 }
 
 export interface ItemRow {
@@ -164,6 +180,8 @@ export interface ItemRow {
   hasDoc: boolean;
   analyzed: boolean;
   error: string | null;
+  /** Source labels of this item's copies. */
+  alsoOn: string[];
 }
 
 export interface ItemFilter {

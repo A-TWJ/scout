@@ -21,6 +21,8 @@ const DOWNLOAD_CONCURRENCY: usize = 3;
 pub struct ScanReport {
     pub fetched: usize,
     pub new_items: usize,
+    /// New copies linked to an existing or new item instead of being shown on their own.
+    pub linked: usize,
     pub triaged: usize,
     pub downloaded: usize,
     pub analyzed: usize,
@@ -64,6 +66,9 @@ pub async fn scan_topic(core: &Arc<Core>, topic_id: TopicId) -> Result<ScanRepor
                 r.downloaded,
                 r.analyzed
             );
+            if r.linked > 0 {
+                msg.push_str(&format!(", {} linked to items from other sources", r.linked));
+            }
             if r.failed_sources > 0 {
                 msg.push_str(&format!(", {} source(s) failed", r.failed_sources));
             }
@@ -137,8 +142,12 @@ async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
     if kept.len() < report.fetched {
         core.info(Some(tid), format!("{} item(s) dropped by excluded keywords.", report.fetched - kept.len()));
     }
-    let new_ids: Vec<ItemId> = core.db.call(move |c| items::insert_new(c, tid, &kept, now())).await?;
+    // Copies of the same work from other sources are linked to their primary here; only the
+    // new primaries go on to triage, analysis and notification.
+    let inserted = core.db.call(move |c| items::insert_new(c, tid, &kept, now())).await?;
+    let new_ids: Vec<ItemId> = inserted.new;
     report.new_items = new_ids.len();
+    report.linked = inserted.linked;
     core.sink.items_changed(Some(tid));
     if new_ids.is_empty() {
         return Ok(report);

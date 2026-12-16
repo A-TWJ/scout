@@ -1,4 +1,4 @@
-import { AlertCircle, Star, ThumbsDown, ThumbsUp } from "lucide-react";
+import { AlertCircle, Layers, Star, ThumbsDown, ThumbsUp } from "lucide-react";
 import { memo, type MouseEvent } from "react";
 import type { ItemRow } from "../../lib/types";
 import { ScorePill, Spinner, cx } from "../ui";
@@ -67,6 +67,15 @@ export const ItemRowView = memo(function ItemRowView({ row, focused, selected, b
             {topicLabel && row.sourceLabel && <span className="px-1 text-border-strong">/</span>}
             {row.sourceLabel || row.sourceKind}
           </span>
+          {row.alsoOn.length > 0 && (
+            <span
+              className="flex shrink-0 items-center gap-0.5 rounded-[4px] border border-border px-1 py-px text-[10px] leading-3 text-muted"
+              title={`Also on: ${row.alsoOn.join(" · ")}`}
+              aria-label={`Also on ${row.alsoOn.length} other source${row.alsoOn.length === 1 ? "" : "s"}`}
+            >
+              <Layers size={9} />+{row.alsoOn.length}
+            </span>
+          )}
           {mustRead && (
             <span className="shrink-0 rounded-[4px] bg-fg px-1 py-px text-[10px] font-semibold leading-3 text-bg">Must-read</span>
           )}

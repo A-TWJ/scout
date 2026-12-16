@@ -83,7 +83,24 @@ fn markdown_item(out: &mut String, it: &Item) {
             .filter(|s| !s.is_empty())
             .collect();
     if !meta.is_empty() {
-        out.push_str(&format!("_{}_\n", md_escape_inline(&meta.join(" · "))));
+        // A hard line break keeps "Also on" on its own line.
+        let brk = if it.also_on.is_empty() { "" } else { "  " };
+        out.push_str(&format!("_{}_{brk}\n", md_escape_inline(&meta.join(" · "))));
+    }
+    if !it.also_on.is_empty() {
+        let links: Vec<String> = it
+            .also_on
+            .iter()
+            .map(|c| {
+                let label = md_escape_inline(if c.source_label.is_empty() { &c.source_kind } else { &c.source_label });
+                if c.url.is_empty() {
+                    label
+                } else {
+                    format!("[{label}]({})", c.url)
+                }
+            })
+            .collect();
+        out.push_str(&format!("Also on: {}\n", links.join(" · ")));
     }
     out.push('\n');
     if let Some(t) = tldr(it) {
@@ -308,7 +325,7 @@ pub fn topic_from_json(json: &str) -> Result<Topic> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{Analysis, SourceConfig, Triage};
+    use crate::models::{Analysis, ItemCopy, SourceConfig, Triage};
 
     fn sample() -> Vec<Item> {
         vec![
@@ -328,6 +345,11 @@ mod tests {
                     key_points: vec!["kp".into()],
                     ..Default::default()
                 }),
+                also_on: vec![ItemCopy {
+                    source_label: "Hacker News".into(),
+                    url: "https://news.ycombinator.com/item?id=1".into(),
+                    ..Default::default()
+                }],
                 ..Default::default()
             },
             Item {
@@ -357,6 +379,10 @@ mod tests {
         assert!(md.contains("> Vectors"));
         assert!(md.contains("- kp"));
         assert!(md.contains("_(quick triage)_"));
+        assert!(md.contains(
+            "_Ada Lovelace, Alan Turing · 2024-01-03_  \nAlso on: [Hacker News](https://news.ycombinator.com/item?id=1)\n"
+        ));
+        assert!(md.contains("_Ada Lovelace · J. Engines · 2024-05-01_\n\n"));
     }
 
     #[test]

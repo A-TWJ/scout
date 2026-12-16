@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Thumbs up / thumbs down on items, in the reader and the item list's right-click menu, with **Liked** and **Disliked** inbox views. A thumbs down offers to archive the item.
 - Triage learns from your reactions: new items of a topic are scored with that topic's recently liked and disliked items as examples (up to 8 of each, kept short; no change when there are none).
 - **Suggest improvements** in the topic editor: after 5 or more reactions, proposes a better reader profile, keywords and excluded keywords from what you liked and disliked, shown as a diff you can apply or dismiss.
+- The same paper or story reported by several sources (same DOI, arXiv id, linked URL or title) is grouped under one item. The inbox shows it once with an "Also on" badge, the reader links each other source (with Hacker News points and comments), and only the first item is triaged, analyzed and notified. Triage is told which other sources covered it.
 
 ## [0.2.1] - 2026-12-15
 

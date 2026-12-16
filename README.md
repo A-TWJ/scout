@@ -24,6 +24,7 @@ Scout is a desktop app that keeps up with a field so you don't have to. Describe
 - **11 notification channels.** Desktop, Telegram, Discord, Slack, Microsoft Teams, Email (SMTP), ntfy, Gotify, Pushover, Matrix and generic webhooks, with per-topic thresholds, instant, per-scan, daily or weekly delivery, quiet hours and a rate limit.
 - **Learns your taste.** Thumbs up or down on any item. Triage uses a topic's recent reactions as calibration, and **Suggest improvements** proposes a better reader profile and keywords from them, shown as a diff you can apply or dismiss.
 - **A real inbox.** Filters, search, stars, read and archived states, sorting by Value or Risk, export to Markdown, BibTeX, CSV and JSON.
+- **One story, one item.** The same paper from arXiv, OpenAlex and Crossref, or the Hacker News and Reddit posts linking to it, are grouped under one item with an "Also on" line, and triaged only once.
 - **Cost under control.** A usage meter per topic, model and day, and a monthly budget warning.
 - **Private by design.** Keys in the OS keychain, data in a local SQLite database, no account, no server, no telemetry.
 - **Always on, never in the way.** Runs in the tray, starts with your computer if you like, scans on a schedule, and has a headless CLI for cron jobs.
