@@ -22,6 +22,7 @@ Scout is a desktop app that keeps up with a field so you don't have to. Describe
 - **Two-stage scoring.** Cheap triage of every new item (relevance, Value, Risk, a one-liner and tags), then deep analysis of the full document on demand or automatically: TL;DR, key points, claims, red flags, a risk breakdown, questions to verify and a read priority.
 - **Bring your own AI.** Anthropic Claude, OpenAI, OpenRouter, Ollama, LM Studio or any OpenAI-compatible endpoint, with separate models for triage and deep analysis.
 - **11 notification channels.** Desktop, Telegram, Discord, Slack, Microsoft Teams, Email (SMTP), ntfy, Gotify, Pushover, Matrix and generic webhooks, with per-topic thresholds, instant, per-scan, daily or weekly delivery, quiet hours and a rate limit.
+- **Learns your taste.** Thumbs up or down on any item. Triage uses a topic's recent reactions as calibration, and **Suggest improvements** proposes a better reader profile and keywords from them, shown as a diff you can apply or dismiss.
 - **A real inbox.** Filters, search, stars, read and archived states, sorting by Value or Risk, export to Markdown, BibTeX, CSV and JSON.
 - **Cost under control.** A usage meter per topic, model and day, and a monthly budget warning.
 - **Private by design.** Keys in the OS keychain, data in a local SQLite database, no account, no server, no telemetry.

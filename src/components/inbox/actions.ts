@@ -6,7 +6,7 @@ import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../lib/store";
-import type { ExportFormat, ItemId, ItemStatus, TopicId } from "../../lib/types";
+import type { ExportFormat, Feedback, ItemId, ItemStatus, TopicId } from "../../lib/types";
 
 async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
   try {
@@ -54,6 +54,20 @@ export async function setStarred(ids: ItemId[], starred: boolean) {
   if (!ids.length) return;
   const ok = await attempt(() => Promise.all(ids.map((id) => api.setStarred(id, starred))));
   if (ok !== undefined) refreshItems();
+}
+
+/** Thumbs up / down (null clears). A thumbs down offers to archive, like archiving offers undo. */
+export async function setFeedback(ids: ItemId[], feedback: Feedback | null) {
+  if (!ids.length) return;
+  const ok = await attempt(() => api.setFeedback(ids, feedback));
+  if (ok === undefined) return;
+  refreshItems();
+  if (feedback === "down") {
+    toast("Marked not relevant", {
+      description: "Scout uses this to calibrate future scores for this topic.",
+      action: { label: "Archive", onClick: () => void setStatus(ids, "archived") },
+    });
+  }
 }
 
 export async function deleteItems(ids: ItemId[]) {

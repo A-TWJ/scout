@@ -1,7 +1,7 @@
-import { Archive, ArchiveRestore, ChevronDown, ExternalLink, FileDown, FileText, Gauge, Sparkles, Star } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, ExternalLink, FileDown, FileText, Gauge, Sparkles, Star, ThumbsDown, ThumbsUp } from "lucide-react";
 import type { Item } from "../../../lib/types";
 import { Button, Tip, cx } from "../../ui";
-import { analyzeItems, openDocument, openLink, setStarred, setStatus, triageItems } from "../actions";
+import { analyzeItems, openDocument, openLink, setFeedback, setStarred, setStatus, triageItems } from "../actions";
 import { ExportMenu } from "../ExportMenu";
 import { hostOf, itemDate, longDate } from "../format";
 
@@ -63,6 +63,32 @@ export function ReaderHeader({ item, busy, costHint }: { item: Item; busy: boole
           </Button>
         </Tip>
         <div className="flex-1" />
+        <Tip label={item.feedback === "up" ? "Remove thumbs up" : "Useful: score items like this higher"}>
+          <button
+            aria-label="Useful"
+            aria-pressed={item.feedback === "up"}
+            onClick={() => void setFeedback([item.id], item.feedback === "up" ? null : "up")}
+            className={cx(
+              "flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-hover",
+              item.feedback === "up" ? "text-good" : "text-muted hover:text-fg",
+            )}
+          >
+            <ThumbsUp size={15} fill={item.feedback === "up" ? "currentColor" : "none"} />
+          </button>
+        </Tip>
+        <Tip label={item.feedback === "down" ? "Remove thumbs down" : "Not relevant: score items like this lower"}>
+          <button
+            aria-label="Not relevant"
+            aria-pressed={item.feedback === "down"}
+            onClick={() => void setFeedback([item.id], item.feedback === "down" ? null : "down")}
+            className={cx(
+              "flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-hover",
+              item.feedback === "down" ? "text-bad" : "text-muted hover:text-fg",
+            )}
+          >
+            <ThumbsDown size={15} fill={item.feedback === "down" ? "currentColor" : "none"} />
+          </button>
+        </Tip>
         <Tip label={item.starred ? "Unstar (S)" : "Star (S)"}>
           <button
             aria-label={item.starred ? "Unstar" : "Star"}

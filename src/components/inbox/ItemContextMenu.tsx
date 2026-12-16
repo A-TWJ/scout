@@ -1,10 +1,10 @@
 import * as CM from "@radix-ui/react-context-menu";
-import { Archive, ArchiveRestore, ChevronRight, Circle, CircleDot, ExternalLink, FileText, Gauge, Sparkles, Star, StarOff, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronRight, Circle, CircleDot, ExternalLink, FileText, Gauge, Sparkles, Star, StarOff, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ItemRow } from "../../lib/types";
 import { menuContent, menuItem, menuItemDanger, menuSeparator, menuShortcut } from "../layout/menu";
 import { cx } from "../ui";
-import { EXPORT_FORMATS, analyzeItems, deleteItems, exportItems, openDocument, openLink, setStarred, setStatus, triageItems } from "./actions";
+import { EXPORT_FORMATS, analyzeItems, deleteItems, exportItems, openDocument, openLink, setFeedback, setStarred, setStatus, triageItems } from "./actions";
 
 /**
  * Right-click menu for the item list. `targets` are the rows the menu acts on
@@ -25,6 +25,8 @@ export function ItemContextMenu({
   const allStarred = targets.length > 0 && targets.every((r) => r.starred);
   const anyNew = targets.some((r) => r.status === "new");
   const allArchived = targets.length > 0 && targets.every((r) => r.status === "archived");
+  const allLiked = targets.length > 0 && targets.every((r) => r.feedback === "up");
+  const allDisliked = targets.length > 0 && targets.every((r) => r.feedback === "down");
   const n = targets.length;
   const suffix = n > 1 ? ` ${n} items` : "";
 
@@ -67,6 +69,12 @@ export function ItemContextMenu({
           <CM.Item className={menuItem} onSelect={() => void setStarred(ids, !allStarred)}>
             {allStarred ? <StarOff size={14} /> : <Star size={14} />} {allStarred ? "Unstar" : "Star"}
             <span className={menuShortcut}>S</span>
+          </CM.Item>
+          <CM.Item className={menuItem} onSelect={() => void setFeedback(ids, allLiked ? null : "up")}>
+            <ThumbsUp size={14} /> {allLiked ? "Remove thumbs up" : "Useful"}
+          </CM.Item>
+          <CM.Item className={menuItem} onSelect={() => void setFeedback(ids, allDisliked ? null : "down")}>
+            <ThumbsDown size={14} /> {allDisliked ? "Remove thumbs down" : "Not relevant"}
           </CM.Item>
           <CM.Item className={menuItem} onSelect={() => void setStatus(ids, allArchived ? "read" : "archived")}>
             {allArchived ? <ArchiveRestore size={14} /> : <Archive size={14} />} {allArchived ? "Move to inbox" : "Archive"}

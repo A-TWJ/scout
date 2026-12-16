@@ -7,6 +7,7 @@ use super::call::ToolSpec;
 pub const TRIAGE_TOOL: &str = "record_triage";
 pub const ANALYSIS_TOOL: &str = "record_analysis";
 pub const TOPIC_TOOL: &str = "record_topic";
+pub const SUGGEST_TOOL: &str = "record_suggestion";
 
 /// Normalized scoring kind: "research" | "news" | "general".
 pub fn scoring_kind(raw: &str) -> &'static str {
@@ -199,6 +200,26 @@ pub fn topic_tool() -> ToolSpec {
                 },
             },
             "required": ["name", "icon", "color", "profile", "keywords", "excluded_keywords", "scoring", "sources"],
+        }),
+    }
+}
+
+pub fn suggest_tool() -> ToolSpec {
+    ToolSpec {
+        name: SUGGEST_TOOL,
+        description: "Record the proposed reader profile and keywords for the topic.",
+        schema: json!({
+            "type": "object",
+            "properties": {
+                "profile": {
+                    "type": "string",
+                    "description": "The full improved reader profile, 3-6 sentences in the second person."
+                },
+                "keywords": strings("The full proposed keyword list, specific to the field.", 20),
+                "excluded_keywords": strings("The full proposed excluded keyword list (may be empty).", 15),
+                "rationale": { "type": "string", "description": "Two to four sentences on what the reactions showed and what changed." },
+            },
+            "required": ["profile", "keywords", "excluded_keywords", "rationale"],
         }),
     }
 }

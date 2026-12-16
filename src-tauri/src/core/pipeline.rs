@@ -8,7 +8,7 @@ use futures::stream::{self, StreamExt};
 
 use super::app::{now, Core};
 use super::db::{items, topics};
-use super::jobs::{analyze_one, triage_one, ChangeThrottle};
+use super::jobs::{analyze_one, feedback_examples, triage_one, ChangeThrottle};
 use super::{dispatch, docs, providers};
 
 use crate::models::{DownloadPolicy, Item, ItemId, NewItem, Topic, TopicId};
@@ -163,8 +163,11 @@ async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
         if cancelled(core, &mut report) {
             return Ok(report);
         }
+        // Loaded once per scan so every item sees the same examples (and the prompt stays cacheable).
+        let feedback = feedback_examples(core, tid).await;
+        let feedback = &feedback;
         report.triaged = ai_phase(core, topic, &new_ids, "triaging", |id| async move {
-            triage_one(core, client, topic, id).await.is_ok()
+            triage_one(core, client, topic, feedback, id).await.is_ok()
         })
         .await;
     }

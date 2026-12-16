@@ -8,6 +8,7 @@ import type {
   Channel,
   ChannelInfo,
   ExportFormat,
+  Feedback,
   Item,
   ItemFilter,
   ItemId,
@@ -21,6 +22,7 @@ import type {
   Topic,
   TopicId,
   TopicStats,
+  TopicSuggestion,
   NewItemPreview,
   UpdateInfo,
   UsageSummary,
@@ -37,6 +39,8 @@ export const api = {
   newTopicTemplate: () => invoke<Topic>("new_topic_template"),
   /** AI drafts a full topic (keywords, sources, profile, scoring) from one sentence. Not saved. */
   generateTopic: (description: string) => invoke<Topic>("generate_topic", { description }),
+  /** AI proposes a better profile and keywords from the topic's liked and disliked items. Not saved. */
+  suggestTopicChanges: (topic: Topic) => invoke<TopicSuggestion>("suggest_topic_changes", { topic }),
   topicStats: () => invoke<TopicStats[]>("topic_stats"),
   exportTopic: (id: TopicId) => invoke<string>("export_topic", { id }),
   importTopic: (json: string) => invoke<Topic>("import_topic", { json }),
@@ -60,6 +64,8 @@ export const api = {
   getItem: (id: ItemId) => invoke<Item>("get_item", { id }),
   setItemsStatus: (ids: ItemId[], status: ItemStatus) => invoke<void>("set_items_status", { ids, status }),
   setStarred: (id: ItemId, starred: boolean) => invoke<void>("set_starred", { id, starred }),
+  /** Thumbs up / down on items; null clears the reaction. */
+  setFeedback: (ids: ItemId[], feedback: Feedback | null) => invoke<void>("set_feedback", { ids, feedback }),
   deleteItems: (ids: ItemId[]) => invoke<void>("delete_items", { ids }),
   /** Queue cheap triage for these items. Progress arrives through events. */
   triageItems: (ids: ItemId[]) => invoke<void>("triage_items", { ids }),

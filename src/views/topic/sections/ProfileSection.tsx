@@ -1,6 +1,7 @@
 import { ChipInput } from "../../../components/forms/ChipInput";
 import { Label } from "../../../components/forms/layout";
 import { Textarea } from "../../../components/ui";
+import { SuggestImprovementsButton } from "../SuggestImprovements";
 import type { SectionProps } from "../topicMeta";
 import { EditorSection } from "./EditorSection";
 
@@ -9,7 +10,8 @@ export function ProfileSection({ topic, set }: SectionProps) {
     <EditorSection
       id="profile"
       title="Your profile"
-      description="Who you are and what you care about. Every item's value score is measured against this, so be specific about what is useful to you and what is noise."
+      description="Who you are and what you care about. Every item's value score is measured against this, so be specific about what is useful to you and what is noise. Thumbs up and down on items teach Scout too."
+      action={<SuggestImprovementsButton topic={topic} set={set} />}
     >
       <Textarea
         value={topic.profile}

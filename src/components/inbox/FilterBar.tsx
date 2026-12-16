@@ -16,6 +16,8 @@ export const VIEW_TABS: { view: ItemView; label: string }[] = [
   { view: "must-read", label: "Must-read" },
   { view: "analyzed", label: "Analyzed" },
   { view: "not-analyzed", label: "Pending" },
+  { view: "liked", label: "Liked" },
+  { view: "disliked", label: "Disliked" },
   { view: "archived", label: "Archived" },
 ];
 

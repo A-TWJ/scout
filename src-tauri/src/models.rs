@@ -237,6 +237,32 @@ impl ItemStatus {
     }
 }
 
+/// The reader's reaction to an item. Used to calibrate triage and to suggest topic changes.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Feedback {
+    /// Relevant and useful.
+    Up,
+    /// Not relevant.
+    Down,
+}
+
+impl Feedback {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Feedback::Up => "up",
+            Feedback::Down => "down",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "up" => Some(Feedback::Up),
+            "down" => Some(Feedback::Down),
+            _ => None,
+        }
+    }
+}
+
 /// What a source returns. Core dedupes by (topic, external_id) and by normalized title.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -279,6 +305,7 @@ pub struct Item {
     pub doc_path: Option<String>,
     pub status: ItemStatus,
     pub starred: bool,
+    pub feedback: Option<Feedback>,
     pub triage: Option<Triage>,
     pub analysis: Option<Analysis>,
     /// Best available value score (analysis if present, else triage).
@@ -307,6 +334,7 @@ pub struct ItemRow {
     pub fetched_at: i64,
     pub status: ItemStatus,
     pub starred: bool,
+    pub feedback: Option<Feedback>,
     pub value: Option<u8>,
     pub risk: Option<u8>,
     pub relevance: Option<u8>,
@@ -324,7 +352,7 @@ pub struct ItemRow {
 #[serde(rename_all = "camelCase", default)]
 pub struct ItemFilter {
     pub topic_id: Option<TopicId>,
-    /// "all" | "unread" | "starred" | "must-read" | "analyzed" | "not-analyzed" | "archived"
+    /// "all" | "unread" | "starred" | "must-read" | "analyzed" | "not-analyzed" | "liked" | "disliked" | "archived"
     pub view: String,
     pub min_value: Option<u8>,
     pub max_risk: Option<u8>,
@@ -344,6 +372,32 @@ pub struct TopicStats {
     pub unread: u32,
     pub starred: u32,
     pub must_read: u32,
+    pub liked: u32,
+    pub disliked: u32,
+}
+
+/// A rated item shown to the model as an example of the reader's taste. Not sent to the UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeedbackExample {
+    pub feedback: Feedback,
+    pub title: String,
+    /// The triage one-liner, else the analysis tldr, else the start of the abstract.
+    pub summary: String,
+}
+
+/// Proposed changes to a topic, learned from the reader's reactions. Nothing is saved
+/// until the user applies it through the normal topic update.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TopicSuggestion {
+    pub profile: String,
+    pub keywords: Vec<String>,
+    pub excluded_keywords: Vec<String>,
+    /// Why, in a few sentences.
+    pub rationale: String,
+    /// How many liked and disliked items the proposal was based on.
+    pub liked: u32,
+    pub disliked: u32,
 }
 
 // ------------------------------------------------------------------ AI results
