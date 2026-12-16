@@ -462,7 +462,8 @@ mod tests {
                     1,
                 )
             })
-            .unwrap();
+            .unwrap()
+            .new;
         db.with(|c| notifyq::mark_sent(c, "ch1", &ids[..1], 100)).unwrap();
         db.with(|c| notifyq::enqueue(c, t.id, "ch1", &ids[1..], REASON_DIGEST, 100)).unwrap();
         assert!(db.with(|c| notifyq::fresh_for_channel(c, "ch1", &ids)).unwrap().is_empty());

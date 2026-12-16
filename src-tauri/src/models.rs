@@ -263,7 +263,8 @@ impl Feedback {
     }
 }
 
-/// What a source returns. Core dedupes by (topic, external_id) and by normalized title.
+/// What a source returns. Core dedupes by (topic, external_id) and links copies of the same
+/// work or story to one primary item (see `core::grouping`).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NewItem {
@@ -316,6 +317,24 @@ pub struct Item {
     pub priority: Option<String>,
     pub analyzed_at: Option<i64>,
     pub error: Option<String>,
+    /// Set on a copy: the primary item it was linked to. Copies are not listed, triaged or notified.
+    pub duplicate_of: Option<ItemId>,
+    /// The copies of this item reported by other sources, oldest first.
+    pub also_on: Vec<ItemCopy>,
+}
+
+/// Another source's report of the same work or story.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ItemCopy {
+    pub id: ItemId,
+    pub source_kind: String,
+    pub source_label: String,
+    pub title: String,
+    /// Where to read this copy: the discussion page for forums, else the item's link.
+    pub url: String,
+    /// Short extra facts, e.g. "120 points · 45 comments" on Hacker News.
+    pub note: String,
 }
 
 /// Lightweight row for the item list.
@@ -346,6 +365,8 @@ pub struct ItemRow {
     pub has_doc: bool,
     pub analyzed: bool,
     pub error: Option<String>,
+    /// Source labels of this item's copies ("Hacker News", "r/hardware", ...).
+    pub also_on: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

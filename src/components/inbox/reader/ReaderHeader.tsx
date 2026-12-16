@@ -45,6 +45,26 @@ export function ReaderHeader({ item, busy, costHint }: { item: Item; busy: boole
         )}
       </div>
 
+      {item.alsoOn.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-faint">
+          <span>Also on:</span>
+          {item.alsoOn.map((copy, i) => (
+            <span key={copy.id} className="inline-flex items-center gap-1.5">
+              {i > 0 && <span className="text-border-strong">·</span>}
+              <button
+                onClick={() => void openLink(copy.url)}
+                disabled={!copy.url}
+                title={copy.title}
+                className="text-muted underline decoration-border-strong underline-offset-2 hover:text-fg hover:decoration-fg disabled:no-underline"
+              >
+                {copy.sourceLabel || copy.sourceKind}
+              </button>
+              {copy.note && <span>{copy.note}</span>}
+            </span>
+          ))}
+        </div>
+      )}
+
       <div className="mt-4 flex flex-wrap items-center gap-1.5">
         <Button size="sm" variant="primary" icon={<FileText size={13} />} onClick={() => void openDocument(item.id)}>
           Open document

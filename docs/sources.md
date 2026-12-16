@@ -7,11 +7,28 @@ A source is one place Scout looks for new items. Each topic can have any number 
 - **Keywords.** Sources marked "uses keywords" search with the topic's keywords unless you fill in their own **Search query**. Leave the query empty in most cases; set it when a service has a powerful query syntax you want to use.
 - **Look-back window.** Only items published within the topic's look-back window (14 days by default) are collected.
 - **Result limit.** Each source returns at most the topic's **max results per source** (50 by default) per scan.
-- **Duplicates.** Items are deduplicated per topic by a stable id (such as `arxiv:2401.01234` or `doi:10.1000/xyz`) and by normalized title, so a paper found on both arXiv and OpenAlex appears once.
+- **Duplicates and coverage.** An item already stored in the topic (same stable id, such as `arxiv:2401.01234` or `doi:10.1000/xyz`, from the same kind of source) is skipped. When another source reports the same work or story, it is linked to the first item as a copy instead of appearing twice. See [Same story from several sources](#same-story-from-several-sources).
 - **Excluded keywords** drop items before triage, whatever source they came from.
 - **Politeness.** Every request has a timeout and identifies itself as Scout. Set a **contact email** in Settings: it is added to the User-Agent and passed to Crossref and PubMed, which give better service to clients that identify themselves. See [Rate limits](#rate-limits) below.
 - **API keys.** OpenAlex, Semantic Scholar, PubMed and GitHub accept an optional key that raises their limits. Enter it once in **Settings → General → Source API keys**; it is stored in the OS keychain and used by every topic.
 - **Documents.** When an item links to a PDF (arXiv, open-access papers), Scout can download it for deep analysis, following the topic's download policy.
+
+## Same story from several sources
+
+One paper often arrives from arXiv, OpenAlex, Semantic Scholar and Crossref, and again as a Hacker News, Reddit, Google News or feed item that links to it. Within a topic, Scout keeps one **primary** item and links the others to it as copies. The inbox lists only the primary; its row shows a small badge with the number of other sources (hover for their names), and the reader shows an **Also on:** line with a link to each copy (the discussion page for Hacker News and Reddit, with Hacker News points and comments).
+
+Two items are linked when, strongest signal first:
+
+1. they have the same **DOI**;
+2. they have the same **arXiv id**, taken from the id, the link or the PDF link, with the version ignored (`2401.01234v2` = `2401.01234`, `abs` = `pdf`);
+3. they point to the same **URL** (a Hacker News or Reddit post linking an article that a feed also reports), compared without `http`/`https`, `www.`, trailing slash, `#fragment` and tracking parameters such as `utm_*`;
+4. their **titles** are identical after normalization (case, punctuation and spacing ignored, a leading `[R]`-style tag and a trailing `[pdf]` dropped), the title has at least 20 characters and 3 words, and the two were published within a year of each other.
+
+Matching is deliberately conservative, because hiding a different item is worse than showing a duplicate. Items whose DOIs or arXiv ids disagree are never linked (two papers with the same title, or a preprint and a differently numbered paper). URL and title matches never link two items of the same source, so a feed's recurring "Weekly roundup" posts stay separate. Short generic titles ("Show HN: Ember", "Chip news today") are not matched on title. Site home pages are not matched on URL.
+
+Which item is primary: the first one seen stays primary. Within one scan, papers (arXiv, OpenAlex, Semantic Scholar, PubMed, Crossref) are stored before other items, so a paper rather than a post about it becomes the primary. If a post arrives in one scan and the paper in a later one, the post stays primary and the paper is listed under **Also on**.
+
+Copies are not triaged, analyzed or notified on their own, so they cost nothing. When the primary is triaged, the prompt mentions the other sources that already reported it ("Also covered by: 2 other sources (Hacker News, r/hardware)") as context; copies that arrive after triage are only shown in the inbox, and stored scores are never changed because of them. Counts, filters and views count primaries only. Starring, reactions, archiving and export act on the primary; Markdown and JSON exports include its **Also on** links. Deleting the primary deletes its copies.
 
 ## Overview
 

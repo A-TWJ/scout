@@ -1,19 +1,22 @@
-//! Items: insert with dedupe, filtering for the list view, AI results.
+//! Items: insert with dedupe and grouping of copies, filtering for the list view, AI results.
 
 use anyhow::{anyhow, Result};
 use rusqlite::types::Value as SqlValue;
-use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row, Transaction};
 
+use crate::core::grouping::{self, GroupIndex};
 use crate::models::{
-    Analysis, Feedback, FeedbackExample, Item, ItemFilter, ItemId, ItemRow, ItemStatus, NewItem, TopicId, Triage,
+    Analysis, Feedback, FeedbackExample, Item, ItemCopy, ItemFilter, ItemId, ItemRow, ItemStatus, NewItem, TopicId,
+    Triage,
 };
+use crate::sources;
 
 const DEFAULT_LIMIT: u32 = 500;
 const MAX_LIMIT: u32 = 5000;
 
 const ITEM_COLS: &str = "id, topic_id, external_id, source_kind, source_label, title, authors, abstract, \
      venue, url, pdf_url, published, fetched_at, doc_path, status, starred, triage_json, analysis_json, \
-     value, risk, relevance, priority, analyzed_at, error, feedback";
+     value, risk, relevance, priority, analyzed_at, error, feedback, duplicate_of";
 
 /// Caps on the feedback examples given to triage, to keep the prompt small.
 pub const FEEDBACK_TITLE_CHARS: usize = 120;
@@ -78,6 +81,8 @@ fn item_from_row(r: &Row) -> rusqlite::Result<Item> {
         priority: r.get(21)?,
         analyzed_at: r.get(22)?,
         error: r.get(23)?,
+        duplicate_of: r.get(25)?,
+        also_on: vec![],
     })
 }
 
@@ -94,20 +99,98 @@ fn search_text(item: &Item) -> String {
     parts.join("\n").to_lowercase()
 }
 
-/// Inserts new items, skipping duplicates. Returns the ids of the rows actually inserted.
-pub fn insert_new(c: &mut Connection, topic_id: TopicId, items: &[NewItem], now: i64) -> Result<Vec<ItemId>> {
+/// What [`insert_new`] stored.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Inserted {
+    /// New primary items, in insertion order: these are triaged, analyzed and notified.
+    pub new: Vec<ItemId>,
+    /// Copies linked to an existing or new primary.
+    pub linked: usize,
+}
+
+/// Every item of the topic (primaries and copies), indexed for grouping.
+fn group_index(tx: &Transaction, topic_id: TopicId) -> Result<GroupIndex> {
+    let mut st = tx.prepare(
+        "SELECT id, duplicate_of, external_id, source_kind, source_label, title, url, pdf_url, published,
+                CASE WHEN source_kind = 'reddit' THEN abstract ELSE '' END
+         FROM items WHERE topic_id = ?1 ORDER BY id",
+    )?;
+    let mut index = GroupIndex::default();
+    let mut rows = st.query([topic_id])?;
+    while let Some(r) = rows.next()? {
+        let id: ItemId = r.get(0)?;
+        let primary: Option<ItemId> = r.get(1)?;
+        let n = NewItem {
+            external_id: r.get(2)?,
+            source_kind: r.get(3)?,
+            source_label: r.get(4)?,
+            title: r.get(5)?,
+            url: r.get(6)?,
+            pdf_url: r.get(7)?,
+            published: r.get(8)?,
+            abstract_text: r.get(9)?,
+            ..Default::default()
+        };
+        index.add(id, primary.unwrap_or(id), grouping::signature(&n));
+    }
+    Ok(index)
+}
+
+/// Inserts new items, skipping ones already stored and linking copies of the same work or
+/// story to their primary (see [`grouping`]).
+///
+/// The first item seen stays the primary. Within one call, papers (research sources) are
+/// inserted before other items, so a paper rather than a link to it becomes the primary.
+/// An item whose id is already stored for another source kind (arXiv and Semantic Scholar
+/// both report "arxiv:...") is kept as a copy under "<id>@<kind>". An item whose title is
+/// already taken but that cannot be linked is skipped when it comes from the same source (as
+/// before grouping existed) and stored as its own item otherwise.
+pub fn insert_new(c: &mut Connection, topic_id: TopicId, items: &[NewItem], now: i64) -> Result<Inserted> {
     let tx = c.transaction()?;
-    let mut ids = Vec::new();
+    let mut index = group_index(&tx, topic_id)?;
+    let research = sources::research_kinds();
+    let mut order: Vec<&NewItem> = items.iter().collect();
+    order.sort_by_key(|n| !research.contains(&n.source_kind));
+    let mut out = Inserted::default();
     {
         let mut st = tx.prepare(
             "INSERT OR IGNORE INTO items (topic_id, external_id, title_key, source_kind, source_label, title,
-                 authors, abstract, venue, url, pdf_url, published, fetched_at, search_text)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                 authors, abstract, venue, url, pdf_url, published, fetched_at, search_text, duplicate_of)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         )?;
-        for n in items {
-            if n.external_id.trim().is_empty() || n.title.trim().is_empty() {
+        let mut by_id =
+            tx.prepare("SELECT id, source_kind, duplicate_of FROM items WHERE topic_id = ?1 AND external_id = ?2")?;
+        let mut by_title =
+            tx.prepare("SELECT source_kind, source_label FROM items WHERE topic_id = ?1 AND title_key = ?2")?;
+        for n in order {
+            let ext = n.external_id.trim();
+            if ext.is_empty() || n.title.trim().is_empty() {
                 continue;
             }
+            let sig = grouping::signature(n);
+            let existing: Option<(ItemId, String, Option<ItemId>)> =
+                by_id.query_row(params![topic_id, ext], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+            let (stored_ext, key, primary) = match existing {
+                Some((_, kind, _)) if kind == n.source_kind => continue,
+                Some((id, _, dup)) => {
+                    let copy = grouping::copy_external_id(ext, &n.source_kind);
+                    let key = format!("copy:{copy}");
+                    (copy, key, Some(dup.unwrap_or(id)))
+                }
+                None => match index.find(&sig) {
+                    Some((primary, _)) => (ext.to_string(), format!("copy:{ext}"), Some(primary)),
+                    None => {
+                        let key = title_key(&n.title, ext);
+                        let taken: Option<(String, String)> =
+                            by_title.query_row(params![topic_id, key], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+                        match taken {
+                            Some((kind, label)) if kind == n.source_kind && label == n.source_label => continue,
+                            Some(_) => (ext.to_string(), format!("id:{ext}"), None),
+                            None => (ext.to_string(), key, None),
+                        }
+                    }
+                },
+            };
             let probe = Item {
                 title: n.title.clone(),
                 authors: n.authors.clone(),
@@ -118,8 +201,8 @@ pub fn insert_new(c: &mut Connection, topic_id: TopicId, items: &[NewItem], now:
             };
             let changed = st.execute(params![
                 topic_id,
-                n.external_id.trim(),
-                title_key(&n.title, &n.external_id),
+                stored_ext,
+                key,
                 n.source_kind,
                 n.source_label,
                 n.title.trim(),
@@ -131,19 +214,56 @@ pub fn insert_new(c: &mut Connection, topic_id: TopicId, items: &[NewItem], now:
                 n.published.as_deref().filter(|s| !s.is_empty()),
                 now,
                 search_text(&probe),
+                primary,
             ])?;
-            if changed > 0 {
-                ids.push(tx.last_insert_rowid());
+            if changed == 0 {
+                continue;
+            }
+            let id = tx.last_insert_rowid();
+            index.add(id, primary.unwrap_or(id), sig);
+            match primary {
+                Some(_) => out.linked += 1,
+                None => out.new.push(id),
             }
         }
     }
     tx.commit()?;
-    Ok(ids)
+    Ok(out)
 }
 
+/// The copies of an item, oldest first.
+pub fn copies_of(c: &Connection, id: ItemId) -> Result<Vec<ItemCopy>> {
+    let mut st = c.prepare(
+        "SELECT id, source_kind, source_label, title, url, external_id, abstract
+         FROM items WHERE duplicate_of = ?1 ORDER BY id",
+    )?;
+    let rows = st
+        .query_map([id], |r| {
+            let kind: String = r.get(1)?;
+            let url: String = r.get(4)?;
+            let ext: String = r.get(5)?;
+            let abs: String = r.get(6)?;
+            Ok(ItemCopy {
+                id: r.get(0)?,
+                source_label: r.get(2)?,
+                title: r.get(3)?,
+                url: grouping::copy_link(&kind, &ext, &url),
+                note: grouping::copy_note(&kind, &abs),
+                source_kind: kind,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// One item with its copies.
 pub fn get(c: &Connection, id: ItemId) -> Result<Option<Item>> {
     let sql = format!("SELECT {ITEM_COLS} FROM items WHERE id = ?1");
-    Ok(c.query_row(&sql, [id], item_from_row).optional()?)
+    let Some(mut item) = c.query_row(&sql, [id], item_from_row).optional()? else {
+        return Ok(None);
+    };
+    item.also_on = copies_of(c, id)?;
+    Ok(Some(item))
 }
 
 pub fn require(c: &Connection, id: ItemId) -> Result<Item> {
@@ -174,7 +294,7 @@ fn escape_like(s: &str) -> String {
     out
 }
 
-fn row_from_item(it: Item) -> ItemRow {
+fn row_from_item(it: Item, also_on: Vec<String>) -> ItemRow {
     let analyzed = it.analysis.is_some();
     let one_liner = it
         .triage
@@ -211,12 +331,14 @@ fn row_from_item(it: Item) -> ItemRow {
         has_doc: it.doc_path.is_some(),
         analyzed,
         error: it.error,
+        also_on,
     }
 }
 
 /// Builds the WHERE / ORDER BY / LIMIT part of the list query.
 fn filter_sql(f: &ItemFilter) -> (String, Vec<SqlValue>) {
-    let mut wh: Vec<String> = vec![];
+    // Copies are shown on their primary, never as rows of their own.
+    let mut wh: Vec<String> = vec!["duplicate_of IS NULL".into()];
     let mut args: Vec<SqlValue> = vec![];
     if let Some(t) = f.topic_id {
         args.push(SqlValue::Integer(t));
@@ -261,10 +383,28 @@ fn filter_sql(f: &ItemFilter) -> (String, Vec<SqlValue>) {
 
 pub fn list(c: &Connection, f: &ItemFilter) -> Result<Vec<ItemRow>> {
     let (tail, args) = filter_sql(f);
-    let sql = format!("SELECT {ITEM_COLS} FROM items {tail}");
+    // The last column holds the copies' source labels, separated by U+001F.
+    let sql = format!(
+        "SELECT {ITEM_COLS},
+                (SELECT group_concat(d.source_label, char(31)) FROM items d WHERE d.duplicate_of = items.id)
+         FROM items {tail}"
+    );
     let mut st = c.prepare(&sql)?;
-    let rows = st.query_map(params_from_iter(args), item_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows.into_iter().map(row_from_item).collect())
+    let rows = st
+        .query_map(params_from_iter(args), |r| Ok((item_from_row(r)?, r.get::<_, Option<String>>(26)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows
+        .into_iter()
+        .map(|(it, labels)| {
+            let mut also_on: Vec<String> = vec![];
+            for l in labels.as_deref().unwrap_or_default().split('\u{1f}').filter(|l| !l.is_empty()) {
+                if !also_on.iter().any(|x| x == l) {
+                    also_on.push(l.to_string());
+                }
+            }
+            row_from_item(it, also_on)
+        })
+        .collect())
 }
 
 fn in_list(ids: &[ItemId]) -> String {
@@ -301,7 +441,7 @@ pub fn set_feedback(c: &Connection, ids: &[ItemId], feedback: Option<Feedback>, 
 /// with titles and summaries truncated. Liked examples come first.
 pub fn feedback_examples(c: &Connection, topic_id: TopicId, per_kind: usize) -> Result<Vec<FeedbackExample>> {
     let mut st = c.prepare(&format!(
-        "SELECT {ITEM_COLS} FROM items WHERE topic_id = ?1 AND feedback = ?2
+        "SELECT {ITEM_COLS} FROM items WHERE topic_id = ?1 AND feedback = ?2 AND duplicate_of IS NULL
          ORDER BY feedback_at DESC, id DESC LIMIT ?3"
     ))?;
     let mut out = Vec::new();
@@ -470,9 +610,90 @@ mod tests {
         let b = new_item("doi:10.1/x", "A study of out of order cores"); // same title, other source
         let c2 = new_item("arxiv:2", "Something Entirely Different Here");
         let ids = db.with(|c| insert_new(c, t, &[a.clone(), b, c2], 10)).unwrap();
-        assert_eq!(ids.len(), 2);
+        // same source and title: skipped as before
+        assert_eq!((ids.new.len(), ids.linked), (2, 0));
         let again = db.with(|c| insert_new(c, t, &[a], 11)).unwrap();
-        assert!(again.is_empty());
+        assert_eq!(again, Inserted::default());
+    }
+
+    fn from(kind: &str, label: &str, id: &str, title: &str, url: &str) -> NewItem {
+        NewItem {
+            external_id: id.into(),
+            source_kind: kind.into(),
+            source_label: label.into(),
+            title: title.into(),
+            url: url.into(),
+            published: Some("2026-03-01".into()),
+            ..Default::default()
+        }
+    }
+
+    const PAPER: &str = "Scaling Laws for Sparse Mixture-of-Experts Accelerators";
+
+    #[test]
+    fn links_copies_across_sources() {
+        let (db, t) = setup();
+        let mut story =
+            from("hackernews", "Hacker News", "hn:7", "Sparse MoE chips scale", "https://arxiv.org/abs/2403.01234v2");
+        story.abstract_text = "12 points · 3 comments · Discussion: https://news.ycombinator.com/item?id=7".into();
+        let batch = vec![
+            story,
+            from("arxiv", "arXiv", "arxiv:2403.01234", PAPER, "https://arxiv.org/abs/2403.01234"),
+            from(
+                "semantic_scholar",
+                "Semantic Scholar",
+                "arxiv:2403.01234",
+                PAPER,
+                "https://www.semanticscholar.org/p/1",
+            ),
+            from("google_news", "The Register", "gnews:1", PAPER, "https://news.google.com/a/1"),
+            // same title, but a different arXiv id: another paper
+            from("openalex", "OpenAlex", "arxiv:2401.99999", PAPER, "https://arxiv.org/abs/2401.99999"),
+        ];
+        let ins = db.with(|c| insert_new(c, t, &batch, 10)).unwrap();
+        assert_eq!((ins.new.len(), ins.linked), (2, 3));
+        let primary = ins.new[0];
+        assert_eq!(db.with(|c| require(c, primary)).unwrap().source_kind, "arxiv"); // the paper, though listed second
+        assert_eq!(db.with(|c| require(c, ins.new[1])).unwrap().external_id, "arxiv:2401.99999");
+        assert_eq!(db.with(|c| insert_new(c, t, &batch, 11)).unwrap(), Inserted::default());
+
+        let item = db.with(|c| require(c, primary)).unwrap();
+        let labels: Vec<&str> = item.also_on.iter().map(|c| c.source_label.as_str()).collect();
+        assert_eq!(labels, vec!["Semantic Scholar", "Hacker News", "The Register"]);
+        let hn = &item.also_on[1];
+        assert_eq!(hn.url, "https://news.ycombinator.com/item?id=7");
+        assert_eq!(hn.note, "12 points · 3 comments");
+        let copy = db.with(|c| require(c, hn.id)).unwrap();
+        assert_eq!(copy.duplicate_of, Some(primary));
+        let s2 = db.with(|c| require(c, item.also_on[0].id)).unwrap();
+        assert_eq!(s2.external_id, "arxiv:2403.01234@semantic_scholar");
+
+        // only primaries are listed and counted
+        let rows = db.with(|c| list(c, &ItemFilter::default())).unwrap();
+        assert_eq!(rows.len(), 2);
+        let row = rows.iter().find(|r| r.id == primary).unwrap();
+        assert_eq!(row.also_on, vec!["Semantic Scholar", "Hacker News", "The Register"]);
+        assert!(rows.iter().find(|r| r.id != primary).unwrap().also_on.is_empty());
+        assert_eq!(db.with(|c| topics::stats(c)).unwrap()[0].total, 2);
+
+        // deleting the primary deletes its copies
+        db.with(|c| delete(c, &[primary])).unwrap();
+        assert!(db.with(|c| get(c, hn.id)).unwrap().is_none());
+    }
+
+    #[test]
+    fn first_item_stays_primary_across_scans() {
+        let (db, t) = setup();
+        let link = from("reddit", "r/hardware", "reddit:t3_1", "Neat result", "https://www.reddit.com/r/hardware/1/");
+        let link = NewItem { abstract_text: "Link: https://arxiv.org/abs/2403.01234".into(), ..link };
+        let first = db.with(|c| insert_new(c, t, &[link], 1)).unwrap();
+        let paper = from("arxiv", "arXiv", "arxiv:2403.01234v2", PAPER, "https://arxiv.org/abs/2403.01234v2");
+        let later = db.with(|c| insert_new(c, t, &[paper], 2)).unwrap();
+        // the paper is linked, not queued for triage
+        assert_eq!((later.new.len(), later.linked), (0, 1));
+        let rows = db.with(|c| list(c, &ItemFilter::default())).unwrap();
+        assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), first.new);
+        assert_eq!(rows[0].also_on, vec!["arXiv"]);
     }
 
     #[test]
@@ -491,7 +712,8 @@ mod tests {
                     100,
                 )
             })
-            .unwrap();
+            .unwrap()
+            .new;
         let tri = Triage {
             value: 80,
             risk: 20,
@@ -554,7 +776,8 @@ mod tests {
                     1,
                 )
             })
-            .unwrap();
+            .unwrap()
+            .new;
         assert_eq!(db.with(|c| require(c, ids[0])).unwrap().feedback, None);
 
         db.with(|c| set_feedback(c, &[ids[0]], Some(Feedback::Up), 5)).unwrap();
@@ -582,7 +805,7 @@ mod tests {
         let many: Vec<NewItem> = (0..12)
             .map(|i| new_item(&format!("x{i}"), &format!("Liked paper number {i} {}", "z".repeat(200))))
             .collect();
-        let ids = db.with(|c| insert_new(c, t, &many, 1)).unwrap();
+        let ids = db.with(|c| insert_new(c, t, &many, 1)).unwrap().new;
         for (i, id) in ids.iter().enumerate() {
             db.with(|c| set_feedback(c, &[*id], Some(Feedback::Up), 100 + i as i64)).unwrap();
         }
@@ -593,9 +816,10 @@ summary."
             ..Default::default()
         };
         db.with(|c| save_triage(c, ids[11], &tri)).unwrap();
-        let down = db.with(|c| insert_new(c, t, &[new_item("d", "Disliked thing about finance")], 1)).unwrap();
+        let down = db.with(|c| insert_new(c, t, &[new_item("d", "Disliked thing about finance")], 1)).unwrap().new;
         db.with(|c| set_feedback(c, &down, Some(Feedback::Down), 50)).unwrap();
-        let foreign = db.with(|c| insert_new(c, other, &[new_item("f", "Other topic's favourite item")], 1)).unwrap();
+        let foreign =
+            db.with(|c| insert_new(c, other, &[new_item("f", "Other topic's favourite item")], 1)).unwrap().new;
         db.with(|c| set_feedback(c, &foreign, Some(Feedback::Up), 999)).unwrap();
 
         let ex = db.with(|c| feedback_examples(c, t, 8)).unwrap();

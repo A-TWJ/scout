@@ -158,9 +158,28 @@ fn item_block(item: &Item) -> String {
     if let Some(u) = non_empty(&item.url) {
         let _ = writeln!(s, "URL: {u}");
     }
+    if let Some(c) = coverage(item) {
+        let _ = writeln!(s, "Also covered by: {c}");
+    }
     let abs = non_empty(&item.abstract_text).unwrap_or("(none)");
     let _ = write!(s, "\nAbstract:\n{}\n</item>", truncate_chars(abs, 6000));
     s
+}
+
+/// "2 other sources (Hacker News, r/hardware)" when other sources reported the same item.
+fn coverage(item: &Item) -> Option<String> {
+    let mut labels: Vec<&str> = vec![];
+    for c in &item.also_on {
+        let label = non_empty(&c.source_label).unwrap_or(&c.source_kind).trim();
+        if !label.is_empty() && !labels.contains(&label) {
+            labels.push(label);
+        }
+    }
+    match labels.len() {
+        0 => None,
+        1 => Some(format!("1 other source ({})", labels[0])),
+        n => Some(format!("{n} other sources ({})", labels.join(", "))),
+    }
 }
 
 pub fn triage_user(item: &Item) -> String {
@@ -283,7 +302,7 @@ pub fn truncate_chars(s: &str, max: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::Scoring;
+    use crate::models::{ItemCopy, Scoring};
 
     fn topic(kind: &str) -> Topic {
         Topic {
@@ -327,6 +346,21 @@ mod tests {
         assert!(s.contains("<document>\nfull body\n</document>"));
         let t = triage_user(&item);
         assert!(t.contains("Title: A paper"));
+        assert!(!t.contains("Also covered by"));
+    }
+
+    #[test]
+    fn triage_prompt_mentions_coverage() {
+        let copy = |kind: &str, label: &str| ItemCopy {
+            source_kind: kind.into(),
+            source_label: label.into(),
+            ..Default::default()
+        };
+        let mut item = Item { title: "A paper".into(), ..Item::default() };
+        item.also_on = vec![copy("hackernews", "Hacker News")];
+        assert!(triage_user(&item).contains("Also covered by: 1 other source (Hacker News)\n"));
+        item.also_on.extend([copy("reddit", "r/hardware"), copy("hackernews", "Hacker News"), copy("openalex", "")]);
+        assert!(triage_user(&item).contains("Also covered by: 3 other sources (Hacker News, r/hardware, openalex)\n"));
     }
 
     fn example(feedback: Feedback, title: &str, summary: &str) -> FeedbackExample {

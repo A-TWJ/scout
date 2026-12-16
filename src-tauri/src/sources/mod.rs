@@ -65,6 +65,13 @@ pub fn registry() -> Vec<SourceInfo> {
     ]
 }
 
+pub use util::known_id_from_url;
+
+/// Source kinds that report papers (category "research").
+pub fn research_kinds() -> Vec<String> {
+    registry().into_iter().filter(|s| s.category == "research").map(|s| s.kind).collect()
+}
+
 /// Source kinds that accept an optional API key.
 pub fn kinds_with_api_key() -> Vec<String> {
     registry().into_iter().filter(|s| s.api_key.is_some()).map(|s| s.kind).collect()

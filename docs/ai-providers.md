@@ -116,4 +116,4 @@ Prices shown in Scout are estimates. Your provider's billing page is authoritati
 
 ## What is sent
 
-For triage: the topic description, reader profile, scoring criteria, and the item's title, authors, venue, date, source and abstract. For deep analysis: the same plus the document (PDF or extracted text). For drafting a topic: your one-sentence description and the list of available sources. Nothing else, and never your other keys. See [privacy.md](privacy.md).
+For triage: the topic description, reader profile, scoring criteria, and the item's title, authors, venue, date, source and abstract, plus the names of other sources that reported the same item (see [sources.md](sources.md#same-story-from-several-sources)). For deep analysis: the same plus the document (PDF or extracted text). For drafting a topic: your one-sentence description and the list of available sources. Nothing else, and never your other keys. See [privacy.md](privacy.md).

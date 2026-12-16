@@ -131,6 +131,11 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE items ADD COLUMN feedback_at INTEGER;
     CREATE INDEX items_topic_feedback ON items(topic_id, feedback, feedback_at);
     "#,
+    // 3: the same work or story from several sources: copies point to the item shown (the primary)
+    r#"
+    ALTER TABLE items ADD COLUMN duplicate_of INTEGER REFERENCES items(id) ON DELETE CASCADE;
+    CREATE INDEX items_duplicate_of ON items(duplicate_of);
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {

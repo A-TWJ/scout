@@ -88,7 +88,9 @@ Each channel kind is described by a `ChannelInfo` with its fields and Markdown s
           ▼
  1. collecting   for each enabled source of the topic: fetch(kind, ctx, params)
           │      ─ drop items older than the look-back window
-          │      ─ dedupe by (topic, externalId) and by normalized title
+          │      ─ dedupe by (topic, externalId)
+          │      ─ link copies of the same work/story (DOI, arXiv id, URL, title)
+          │        to their primary item (core/grouping.rs)
           │      ─ drop items matching an excluded keyword
           │      ─ store new items
           ▼

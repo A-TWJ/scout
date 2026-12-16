@@ -7,6 +7,7 @@ pub mod db;
 pub mod dispatch;
 pub mod docs;
 pub mod export;
+pub mod grouping;
 pub mod item_ops;
 pub mod jobs;
 mod limiter;
