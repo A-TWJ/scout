@@ -8,7 +8,7 @@ use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::core::db::{config, items, logs, topics};
+use crate::core::db::{briefings, config, items, logs, topics};
 use crate::core::item_ops::DocTarget;
 use crate::core::jobs::{self, JobKind};
 use crate::core::{ask, channel_ops, follow, item_ops, providers, scheduler, source_keys, topic_ops, updates, Core};
@@ -268,6 +268,17 @@ pub async fn ask_item(core: St<'_>, item_id: ItemId, question: String) -> Res<Ve
 #[tauri::command]
 pub async fn clear_item_chat(core: St<'_>, item_id: ItemId) -> Res<()> {
     ask::clear(&core, item_id).await.map_err(err)
+}
+
+/// The latest digest briefing of a topic, unless dismissed.
+#[tauri::command]
+pub async fn topic_briefing(core: St<'_>, topic_id: TopicId) -> Res<Option<TopicBriefing>> {
+    core.db.call(move |c| briefings::get(c, topic_id)).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn dismiss_briefing(core: St<'_>, topic_id: TopicId) -> Res<()> {
+    core.db.call(move |c| briefings::dismiss(c, topic_id)).await.map_err(err)
 }
 
 #[tauri::command]

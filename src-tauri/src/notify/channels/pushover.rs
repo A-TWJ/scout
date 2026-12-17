@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use crate::models::{ChannelInfo, FieldKind};
 use crate::notify::escape::truncate;
 use crate::notify::params::{field, Params};
+use crate::notify::render::{body_within, Format};
 use crate::notify::{http, Message, NotifyCtx};
 
 pub(crate) const KIND: &str = "pushover";
@@ -112,12 +113,13 @@ fn fit_html(html: &str, max: usize) -> Option<String> {
 
 fn payload(cfg: &Config, msg: &Message) -> Value {
     // Pushover understands b, i, u, a and font; drop the rest.
-    let html = msg.html.replace("<code>", "").replace("</code>", "");
+    let html = body_within(msg, Format::Html, MAX_MESSAGE).replace("<code>", "").replace("</code>", "");
     let fitted = if cfg.html { fit_html(&html, MAX_MESSAGE) } else { None };
     let (message, html_flag) = match fitted {
         Some(h) if !h.trim().is_empty() => (h, 1),
         _ => {
-            let text = if msg.text.trim().is_empty() { &msg.title } else { &msg.text };
+            let text = body_within(msg, Format::Text, MAX_MESSAGE);
+            let text = if text.trim().is_empty() { &msg.title } else { &text };
             (truncate(text, MAX_MESSAGE), 0)
         }
     };
@@ -193,5 +195,18 @@ mod tests {
         let p = payload(&cfg(json!({"html": false})), &msg);
         assert_eq!(p["message"], "plain");
         assert_eq!(p["html"], 0);
+    }
+
+    #[test]
+    fn briefing_gives_way_to_the_items() {
+        let items = (0..20).map(|i| format!("<b>item {i}</b>")).collect::<Vec<_>>().join("\n");
+        let mut msg = Message { title: "T".into(), html: items.clone(), text: "plain".into(), ..Default::default() };
+        crate::notify::add_briefing(&mut msg, &"a & b ".repeat(300));
+        let p = payload(&cfg(json!({})), &msg);
+        let m = p["message"].as_str().unwrap();
+        assert!(m.chars().count() <= MAX_MESSAGE);
+        assert!(m.starts_with("<b>Briefing</b>\na &amp; b") && m.ends_with(&items));
+        let p = payload(&cfg(json!({"html": false})), &msg);
+        assert!(p["message"].as_str().unwrap().starts_with("Briefing\na & b"));
     }
 }

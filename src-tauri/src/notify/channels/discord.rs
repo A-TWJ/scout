@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use crate::models::{ChannelInfo, FieldKind};
 use crate::notify::escape::{self, truncate};
 use crate::notify::params::{field, Params};
+use crate::notify::render::{briefing_within, Format};
 use crate::notify::{http, Message, MessageItem, NotifyCtx};
 
 use super::score_color;
@@ -112,6 +113,15 @@ fn payload(cfg: &Config, msg: &Message) -> Value {
     if msg.items.len() > shown {
         content.push_str(&format!("\nShowing {shown} of {} items.", msg.items.len()));
     }
+    // With embeds, the briefing goes in the message text; without, the body already has it.
+    if !msg.items.is_empty() {
+        let room = MAX_CONTENT.saturating_sub(content.chars().count() + 2);
+        let briefing = briefing_within(Format::Markdown, &msg.briefing, room);
+        if !briefing.is_empty() {
+            content.push_str("\n\n");
+            content.push_str(&briefing);
+        }
+    }
     let mut body = json!({
         "content": truncate(&content, MAX_CONTENT),
         "embeds": embeds,
@@ -187,5 +197,23 @@ mod tests {
         let p = payload(&cfg(), &msg);
         assert_eq!(p["embeds"][0]["description"], "body");
         assert_eq!(p["content"], "**Hello**");
+    }
+
+    #[test]
+    fn briefing_goes_in_the_content_within_limits() {
+        let mut msg = Message { title: "T".into(), items: (0..12).map(item).collect(), ..Default::default() };
+        crate::notify::add_briefing(&mut msg, "Two *themes*: caches and predictors.\n- Read Item 1 first");
+        let p = payload(&cfg(), &msg);
+        let content = p["content"].as_str().unwrap();
+        assert!(content.starts_with("**T**\nShowing "));
+        assert!(content.ends_with("**Briefing**  \nTwo \\*themes\\*: caches and predictors.  \n- Read Item 1 first"));
+        assert!(!p["embeds"][0]["description"].as_str().unwrap().contains("Briefing"));
+
+        let mut long = Message { title: "T".into(), items: vec![item(1)], ..Default::default() };
+        crate::notify::add_briefing(&mut long, &"word ".repeat(1000));
+        let p = payload(&cfg(), &long);
+        let content = p["content"].as_str().unwrap();
+        assert!(content.chars().count() <= MAX_CONTENT && content.ends_with('…'));
+        assert_eq!(p["embeds"].as_array().unwrap().len(), 1);
     }
 }

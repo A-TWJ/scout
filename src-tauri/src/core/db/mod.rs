@@ -1,6 +1,7 @@
 //! SQLite storage. One connection behind a mutex; async callers go through [`Db::call`],
 //! which runs the closure on the blocking thread pool.
 
+pub mod briefings;
 pub mod chat;
 pub mod config;
 pub mod items;

@@ -3,7 +3,8 @@
 use anyhow::{bail, Result};
 
 use crate::models::ChannelInfo;
-use crate::notify::escape::truncate;
+use crate::notify::escape::{collapse_ws, truncate};
+use crate::notify::render::MIN_BRIEFING_CHARS;
 use crate::notify::{Message, NotifyCtx};
 
 pub(crate) const KIND: &str = "desktop";
@@ -44,7 +45,14 @@ pub(crate) fn body(msg: &Message) -> String {
             if items.len() > LISTED_TITLES {
                 lines.push(format!("and {} more", items.len() - LISTED_TITLES));
             }
-            lines.join("\n")
+            let list = lines.join("\n");
+            // The briefing comes first when a useful part of it fits in what the list leaves.
+            let room = BODY_CHARS.saturating_sub(list.chars().count() + 1);
+            if !msg.briefing.is_empty() && room >= MIN_BRIEFING_CHARS {
+                format!("{}\n{list}", truncate(&collapse_ws(&msg.briefing), room))
+            } else {
+                list
+            }
         }
     };
     truncate(&body, BODY_CHARS)
@@ -82,5 +90,20 @@ mod tests {
         let ctx = NotifyCtx { http: reqwest::Client::new(), desktop: None };
         let err = send(&ctx, &Message::default()).unwrap_err();
         assert!(err.to_string().contains("only available while the app is running"));
+    }
+
+    #[test]
+    fn briefing_leads_when_room_is_left() {
+        let mut few = Message { items: (0..2).map(|i| item(&format!("T{i}"))).collect(), ..Default::default() };
+        crate::notify::add_briefing(&mut few, "Two themes.\n- Read T0 first, it matters most for you this week.");
+        let b = body(&few);
+        assert!(b.starts_with("Two themes. - Read T0 first"));
+        assert!(b.ends_with("• T1 (V 80 · R 5)"));
+        assert!(b.chars().count() <= BODY_CHARS);
+
+        let long = "word ".repeat(200);
+        let mut full = Message { items: (0..7).map(|_| item(&"x".repeat(80))).collect(), ..Default::default() };
+        crate::notify::add_briefing(&mut full, &long);
+        assert!(body(&full).starts_with("• xxx"));
     }
 }

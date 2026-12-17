@@ -27,6 +27,7 @@ Scout can tell you about the items that matter as soon as they are scored, once 
    | Max Risk | 60 | Only items with Risk ≤ this. |
    | Must-read only | off | Only items whose deep analysis marked them must-read. Items that were only triaged never qualify with this on. |
    | Mode | per scan | `instant`: one message per item as soon as it is scored. `per scan`: one message per scan listing all qualifying items. `daily` / `weekly`: a digest at the chosen hour (and weekday). |
+   | AI briefing | off | Open digests with a short briefing. See [AI briefing](#ai-briefing). |
 
    Scores from the deep analysis are used when there is one, otherwise the triage scores.
 
@@ -47,6 +48,16 @@ Scout can tell you about the items that matter as soon as they are scored, once 
 Scout never notifies twice about the same item on the same channel. Secret fields (tokens, passwords, webhook URLs) are stored in the OS keychain and shown in the app only as "stored". Channels pick the richest format they support (HTML, Markdown or plain text) and long digests are shortened or split to fit each service's limits.
 
 Notifications are sent while Scout runs, including in the tray, and by the [CLI](cli.md) (except desktop notifications).
+
+## AI briefing
+
+Turn on **Add an AI briefing to digests** in a topic's notification settings and its digests open with a few sentences (or bullets) written for you: the main themes, the one to three items that matter most and why, and anything that looks risky or overhyped.
+
+- **Which messages**: daily and weekly digests with at least 2 items, and per-scan messages with at least 5 items. Instant notifications never get one.
+- **How**: one call to the active provider's deep analysis model per digest, from each item's title, source, Value and Risk, read priority, TL;DR (or triage one-liner), tags and up to two red flags. At most 30 items are described (the most valuable first) and about 16,000 characters in total. Its cost is recorded against the topic in the usage meter. When the same items go to several channels, the briefing is written once.
+- **Per channel**: Telegram, email, Matrix, Gotify, ntfy, Pushover and webhooks put it at the top of the message under a "Briefing" heading, escaped for HTML, Markdown or plain text. Discord puts it in the message text above the embeds, Slack in a section before the items, Teams in a highlighted block. Webhooks also get it as `briefing` (Scout JSON) and the `{briefing}` placeholder. Where a service limits the length (Discord, ntfy, Pushover, desktop), the briefing is shortened or left out first; the item list is never cut to make room for it. The desktop notification shows it only when the titles leave room.
+- **In the app**: the latest briefing is shown at the top of the topic's inbox until you dismiss it.
+- **If it fails**: when no AI provider is set up, the call fails or it takes longer than 2 minutes, the digest is sent as usual without a briefing and a warning is logged.
 
 ---
 

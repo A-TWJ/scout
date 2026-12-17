@@ -68,6 +68,7 @@ Deep analysis costs much more than triage, so start with auto analyze off, look 
 | Must-read only | off | Only items the deep analysis marked as must-read. |
 | Mode | per scan | `instant`: one message per item as soon as it is scored; `per scan`: one message per scan listing all qualifying items; `daily` or `weekly`: a digest. |
 | Digest hour / weekday | 8:00 / Monday | When daily and weekly digests are sent (local time). |
+| Add an AI briefing to digests | off | Open daily and weekly digests (and per-scan messages with 5 or more items) with a short briefing from the deep model. See [Notifications](notifications.md#ai-briefing). |
 
 Global options (quiet hours, rate limit, message template) are in Settings. See [notifications.md](notifications.md).
 

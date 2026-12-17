@@ -68,6 +68,11 @@ fn payload(msg: &Message) -> Value {
             }));
         }
     } else {
+        if !msg.briefing.is_empty() {
+            let text = format!("*Briefing*\n{}", escape::slack(&msg.briefing));
+            blocks
+                .push(json!({ "type": "section", "text": { "type": "mrkdwn", "text": truncate(&text, MAX_SECTION) } }));
+        }
         blocks.extend(msg.items.iter().take(MAX_ITEM_BLOCKS).map(item_section));
         if msg.items.len() > MAX_ITEM_BLOCKS {
             blocks.push(json!({
@@ -130,5 +135,22 @@ mod tests {
         let blocks = payload(&msg)["blocks"].as_array().unwrap().clone();
         assert!(blocks.len() <= 50);
         assert_eq!(blocks.last().unwrap()["type"], "context");
+    }
+
+    #[test]
+    fn briefing_is_a_section_before_the_items() {
+        let mut msg = Message { title: "T".into(), items: vec![item("A"), item("B")], ..Default::default() };
+        crate::notify::add_briefing(&mut msg, "A <b> & c\n- d");
+        let p = payload(&msg);
+        assert_eq!(p["blocks"][1]["text"]["text"], "*Briefing*\nA &lt;b&gt; &amp; c\n- d");
+        assert!(p["blocks"][2]["text"]["text"].as_str().unwrap().starts_with("*<https://x.org"));
+        assert!(p["text"].as_str().unwrap().starts_with("T\nBriefing\nA &lt;b&gt;"));
+        let many = Message {
+            briefing: "x".repeat(10_000),
+            ..Message { items: (0..60).map(|i| item(&i.to_string())).collect(), ..Default::default() }
+        };
+        let blocks = payload(&many)["blocks"].as_array().unwrap().clone();
+        assert!(blocks.len() <= 50);
+        assert!(blocks[1]["text"]["text"].as_str().unwrap().chars().count() <= MAX_SECTION);
     }
 }

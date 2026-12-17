@@ -12,7 +12,7 @@ pub struct UsageRecord<'a> {
     pub topic_id: Option<TopicId>,
     pub provider: &'a str,
     pub model: &'a str,
-    /// "triage" | "analyze" | "ask" | "generate" | "suggest" | "test"
+    /// "triage" | "analyze" | "ask" | "briefing" | "generate" | "suggest" | "test"
     pub kind: &'a str,
     pub input_tokens: u64,
     pub output_tokens: u64,

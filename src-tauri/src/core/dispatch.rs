@@ -1,7 +1,10 @@
 //! Notification dispatch: picks qualifying items, routes them to channels by mode,
 //! and honors quiet hours, the hourly limit (per channel) and "never notify twice".
+//! Digests can open with a short briefing written by the deep model; when that fails or
+//! takes too long, the digest goes out without it.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,12 +13,21 @@ use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Timelike};
 
 use super::app::{now, Core, REPO_URL};
 use super::db::notifyq::{self, REASON_DEFERRED, REASON_DIGEST};
-use super::db::{config, items, topics};
+use super::db::{briefings, config, items, topics};
+use super::providers;
 use super::secrets::{channel_key, channel_prefix};
-use crate::models::{Analysis, Channel, Item, ItemId, NotifyMode, QuietHours, Topic, TopicId, Triage};
+use crate::ai;
+use crate::models::{
+    Analysis, Channel, Item, ItemId, NotifyMode, NotifyRules, QuietHours, Topic, TopicBriefing, TopicId, Triage,
+};
 use crate::notify::{self, Message, NotifyCtx};
 
 const SEND_TIMEOUT: Duration = Duration::from_secs(60);
+/// Longest a message waits for its briefing, including the wait for a free AI slot.
+const BRIEFING_TIMEOUT: Duration = Duration::from_secs(120);
+/// Fewest items for a briefing: daily and weekly digests, and per-scan messages.
+const BRIEFING_MIN_DIGEST: usize = 2;
+const BRIEFING_MIN_PER_SCAN: usize = 5;
 
 // ------------------------------------------------------------------ pure rules
 
@@ -79,6 +91,82 @@ pub fn digest_slot<Tz: TimeZone>(now: &DateTime<Tz>, weekly: bool, hour: u8, wee
     Some(slot.timestamp())
 }
 
+/// Does a message of `count` items for a topic with these rules open with a briefing?
+pub fn wants_briefing(rules: &NotifyRules, count: usize) -> bool {
+    rules.briefing
+        && match rules.mode {
+            NotifyMode::Daily | NotifyMode::Weekly => count >= BRIEFING_MIN_DIGEST,
+            NotifyMode::PerScan => count >= BRIEFING_MIN_PER_SCAN,
+            NotifyMode::Instant => false,
+        }
+}
+
+/// Runs `fut`, giving up after `limit`.
+async fn within<T>(limit: Duration, fut: impl Future<Output = Result<T>>) -> Result<T> {
+    match tokio::time::timeout(limit, fut).await {
+        Ok(r) => r,
+        Err(_) => Err(anyhow!("timed out after {} s", limit.as_secs())),
+    }
+}
+
+/// The message for `items`, opened with `briefing` when there is one.
+fn digest_message(core: &Core, topic: &Topic, items: &[Item], briefing: Option<&str>) -> Message {
+    let mut msg = notify::build_message(&core.settings().template, &topic.name, items);
+    if let Some(b) = briefing {
+        notify::add_briefing(&mut msg, b);
+    }
+    msg
+}
+
+// ------------------------------------------------------------------ briefing
+
+/// Briefings written during one dispatch pass, by item set, so channels that receive the same
+/// items share one call. Failures are remembered too, so they are not retried per channel.
+#[derive(Default)]
+struct Briefings(HashMap<Vec<ItemId>, Option<String>>);
+
+impl Briefings {
+    async fn get(&mut self, core: &Arc<Core>, topic: &Topic, items: &[Item]) -> Option<String> {
+        if !wants_briefing(&topic.notify, items.len()) {
+            return None;
+        }
+        let mut key: Vec<ItemId> = items.iter().map(|i| i.id).collect();
+        key.sort_unstable();
+        if let Some(b) = self.0.get(&key) {
+            return b.clone();
+        }
+        let b = write_briefing(core, topic, items).await;
+        self.0.insert(key, b.clone());
+        b
+    }
+}
+
+/// Writes the briefing with the active provider's deep model, records its cost and keeps it
+/// as the topic's latest. None (with a warning) when it fails or takes too long.
+async fn write_briefing(core: &Arc<Core>, topic: &Topic, items: &[Item]) -> Option<String> {
+    let work = async {
+        let client = providers::active_client(core).await?;
+        let _permit = core.ai_limit.acquire().await;
+        let (text, usage) = ai::briefing(&client, topic, items).await?;
+        providers::record_usage(core, Some(topic.id), &client.config, "briefing", &usage).await;
+        Ok(text)
+    };
+    let text = match within(BRIEFING_TIMEOUT, work).await {
+        Ok(t) => t,
+        Err(e) => {
+            core.warn(Some(topic.id), format!("Sending the digest without a briefing: {e:#}"));
+            return None;
+        }
+    };
+    let latest =
+        TopicBriefing { topic_id: topic.id, text: text.clone(), item_count: items.len() as u32, created_at: now() };
+    match core.db.call(move |c| briefings::save(c, &latest)).await {
+        Ok(()) => core.sink.items_changed(Some(topic.id)),
+        Err(e) => core.warn(Some(topic.id), format!("cannot store the briefing: {e:#}")),
+    }
+    Some(text)
+}
+
 // ------------------------------------------------------------------ channels
 
 fn notify_ctx(core: &Arc<Core>) -> NotifyCtx {
@@ -124,11 +212,11 @@ async fn send_message(core: &Arc<Core>, ch: &Channel, msg: &Message) -> Result<(
 }
 
 /// Sends `items` as one message on `ch` and records it. Errors are logged.
-async fn deliver(core: &Arc<Core>, topic: &Topic, ch: &Channel, items: &[Item]) -> bool {
+async fn deliver(core: &Arc<Core>, topic: &Topic, ch: &Channel, items: &[Item], briefing: Option<&str>) -> bool {
     if items.is_empty() {
         return true;
     }
-    let msg = notify::build_message(&core.settings().template, &topic.name, items);
+    let msg = digest_message(core, topic, items, briefing);
     match send_message(core, ch, &msg).await {
         Ok(()) => {
             let ids: Vec<ItemId> = items.iter().map(|i| i.id).collect();
@@ -191,6 +279,7 @@ async fn route(core: &Arc<Core>, topic: &Topic, ids: &[ItemId]) {
         return;
     }
     let settings = core.settings();
+    let mut briefings = Briefings::default();
     for ch_id in &rules.channel_ids {
         let Some(ch) = load_channel(core, ch_id).await else { continue };
         if !ch.enabled {
@@ -229,7 +318,8 @@ async fn route(core: &Arc<Core>, topic: &Topic, ids: &[ItemId]) {
                         held.extend(group.iter().map(|i| i.id));
                         continue;
                     }
-                    deliver(core, topic, &ch, &group).await;
+                    let briefing = briefings.get(core, topic, &group).await;
+                    deliver(core, topic, &ch, &group, briefing.as_deref()).await;
                 }
                 if !held.is_empty() {
                     enqueue(core, topic.id, &ch.id, &held, REASON_DEFERRED).await;
@@ -317,6 +407,7 @@ pub async fn flush_due(core: &Arc<Core>) {
         }
     }
 
+    let mut briefings = Briefings::default();
     for ((topic_id, ch_id), ids) in batches {
         let (Some(topic), Some(ch)) = (all_topics.get(&topic_id), load_channel(core, &ch_id).await) else {
             let ch2 = ch_id.clone();
@@ -336,7 +427,8 @@ pub async fn flush_due(core: &Arc<Core>) {
             let _ = core.db.call(move |c| notifyq::dequeue(c, &ch2, &ids)).await;
             continue;
         }
-        deliver(core, topic, &ch, &list).await;
+        let briefing = briefings.get(core, topic, &list).await;
+        deliver(core, topic, &ch, &list, briefing.as_deref()).await;
     }
 
     for (topic_id, slot) in digest_due {
@@ -472,5 +564,25 @@ mod tests {
         assert_eq!(db.with(|c| notifyq::sent_last_hour(c, "ch1", 100 + 3601)).unwrap(), 0);
         let pending = db.with(|c| notifyq::pending(c, REASON_DIGEST, Some(t.id))).unwrap();
         assert_eq!(pending.values().next().unwrap(), &ids[1..].to_vec());
+    }
+
+    #[test]
+    fn briefing_by_mode_and_size() {
+        let rules = |mode, briefing| NotifyRules { mode, briefing, ..Default::default() };
+        assert!(!wants_briefing(&rules(NotifyMode::Daily, false), 10));
+        assert!(wants_briefing(&rules(NotifyMode::Daily, true), 2));
+        assert!(!wants_briefing(&rules(NotifyMode::Daily, true), 1));
+        assert!(wants_briefing(&rules(NotifyMode::Weekly, true), 2));
+        assert!(!wants_briefing(&rules(NotifyMode::PerScan, true), 4));
+        assert!(wants_briefing(&rules(NotifyMode::PerScan, true), 5));
+        assert!(!wants_briefing(&rules(NotifyMode::Instant, true), 1));
+        assert!(!NotifyRules::default().briefing);
+    }
+
+    #[tokio::test]
+    async fn slow_work_is_abandoned() {
+        let r: Result<()> = within(Duration::from_millis(20), std::future::pending()).await;
+        assert_eq!(r.unwrap_err().to_string(), "timed out after 0 s");
+        assert_eq!(within(Duration::from_secs(5), async { Ok(7) }).await.unwrap(), 7);
     }
 }
