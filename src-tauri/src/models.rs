@@ -736,4 +736,6 @@ pub struct UpdateInfo {
     pub available: bool,
     pub url: String,
     pub notes: String,
+    /// The in-app updater can install it (false on Linux .deb/.rpm installs).
+    pub installable: bool,
 }

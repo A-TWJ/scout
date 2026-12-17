@@ -351,6 +351,8 @@ export interface UpdateInfo {
   available: boolean;
   url: string;
   notes: string;
+  /** The in-app updater can install it (false on Linux .deb/.rpm installs). */
+  installable: boolean;
 }
 
 export type ExportFormat = "markdown" | "bibtex" | "csv" | "json";

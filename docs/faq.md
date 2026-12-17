@@ -18,7 +18,13 @@ In your operating system's keychain (Windows Credential Manager, macOS Keychain,
 
 ### Does Scout send my data anywhere?
 
-Only where you point it: to the sources you enabled, to your AI provider, to your notification channels, and to GitHub for the update check if enabled. There is no Scout server and no telemetry.
+Only where you point it: to the sources you enabled, to your AI provider, to your notification channels, and to GitHub for the update check if enabled and for the updates you choose to install. There is no Scout server and no telemetry.
+
+### How do I update Scout?
+
+Click **Update** on the notice Scout shows when a new version is out, or go to **Settings → About → Check now**. Scout shows what changed; **Download and install** downloads the new version, checks its signature, installs it and restarts. On Linux this works for the AppImage; with the `.deb` or `.rpm` package Scout opens the release page and you install the new package by hand. See [Updating](../README.md#updating).
+
+If you are on 0.2.x, install 0.3.0 by hand once from the [Releases page](https://github.com/A-TWJ/scout/releases/latest), over your current install (your data is kept). From then on, updates are one click.
 
 ### Windows says "Windows protected your PC" / macOS says the app "is damaged" or "can't be opened".
 

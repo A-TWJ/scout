@@ -25,7 +25,7 @@ Scout is local-first. There is no Scout account, no Scout server, no analytics a
 | **Document hosts** | A request for the PDF or page of an item. | When a document is downloaded (per the topic's download policy, or when you open or analyze an item). |
 | **Your AI provider** | Topic description, reader profile, scoring criteria and item metadata and abstracts; for deep analysis, the document itself; for drafting a topic, your description. | Triage, deep analysis, topic drafts, Test and List models. |
 | **Your notification channels** | The rendered message: topic name, item titles, scores, summaries and links. | When items qualify for notification, and when you press Test. |
-| **GitHub** | A request for the latest Scout release. | Update check, if enabled in Settings. |
+| **GitHub** | A request for the latest Scout release and its update manifest (`latest.json`); then the download of the new version. | Update check, if enabled in Settings or when you press Check now; the download only when you click Download and install. |
 
 With a **local model** (Ollama, LM Studio) the AI step never leaves your machine.
 

@@ -1,4 +1,6 @@
-//! "Is there a newer release?" via the GitHub releases API.
+//! "Is there a newer release?" via the GitHub releases API. Installing it is
+//! done by the signed Tauri updater from the UI; `installable` tells the UI
+//! whether this copy can update itself or must link to the release page.
 
 use std::time::Duration;
 
@@ -44,6 +46,21 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     }
 }
 
+/// Can the in-app updater replace this copy? It handles the Windows installers,
+/// the macOS app and, on Linux, only the AppImage (the `APPIMAGE` variable is
+/// set by the AppImage runtime). .deb and .rpm installs update by hand.
+pub fn installable() -> bool {
+    supports_in_app(std::env::consts::OS, std::env::var_os("APPIMAGE").is_some())
+}
+
+fn supports_in_app(os: &str, appimage: bool) -> bool {
+    match os {
+        "windows" | "macos" => true,
+        "linux" => appimage,
+        _ => false,
+    }
+}
+
 pub async fn check(http: &reqwest::Client) -> Result<UpdateInfo> {
     let current = env!("CARGO_PKG_VERSION").to_string();
     let url = format!("https://api.github.com/repos/{REPO_SLUG}/releases/latest");
@@ -61,6 +78,7 @@ pub async fn check(http: &reqwest::Client) -> Result<UpdateInfo> {
             available: false,
             url: format!("https://github.com/{REPO_SLUG}/releases"),
             notes: String::new(),
+            installable: false,
         });
     }
     if !resp.status().is_success() {
@@ -78,12 +96,13 @@ pub async fn check(http: &reqwest::Client) -> Result<UpdateInfo> {
             rel.html_url
         },
         notes: rel.body.unwrap_or_default(),
+        installable: installable(),
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_newer;
+    use super::{is_newer, supports_in_app};
 
     #[test]
     fn compares_versions() {
@@ -94,5 +113,14 @@ mod tests {
         assert!(is_newer("1.0.0", "1.0.0-beta.1"));
         assert!(!is_newer("1.0.0-beta.2", "1.0.0"));
         assert!(!is_newer("0.9.9", "1.0.0"));
+    }
+
+    #[test]
+    fn in_app_install_on_supported_bundles_only() {
+        assert!(supports_in_app("windows", false));
+        assert!(supports_in_app("macos", false));
+        assert!(supports_in_app("linux", true));
+        assert!(!supports_in_app("linux", false));
+        assert!(!supports_in_app("freebsd", true));
     }
 }

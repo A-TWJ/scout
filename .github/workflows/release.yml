@@ -12,6 +12,11 @@ name: Release
 #
 # Running this workflow by hand (workflow_dispatch) builds everything and keeps the
 # installers as workflow artifacts, without creating a release.
+#
+# In-app updates: tag builds sign the updater bundles with the minisign key in the
+# TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD secrets (its public
+# key is `plugins.updater.pubkey` in src-tauri/tauri.conf.json). The publish job
+# writes `latest.json`, which the app reads from the latest published release.
 on:
   push:
     tags: ["v*"]
@@ -124,6 +129,19 @@ jobs:
       #     Import-PfxCertificate -FilePath certificate.pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pw
       #     Remove-Item certificate.pfx
 
+      - name: Check the updater signing key
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY}" ]; then
+            echo "Updater signing key found."
+          elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "::error::The TAURI_SIGNING_PRIVATE_KEY secret is missing. Tag builds must sign the updater bundles: add it (and TAURI_SIGNING_PRIVATE_KEY_PASSWORD) in Settings -> Secrets and variables -> Actions."
+            exit 1
+          else
+            echo "::warning::No updater signing key: building without updater bundles."
+          fi
+
       - name: Build installers
         # Optional code signing. Builds are unsigned by default, which is why users
         # see SmartScreen / Gatekeeper warnings. To sign, add these secrets in
@@ -141,7 +159,10 @@ jobs:
         # certificate imported by the step above) or a `signCommand` (e.g. Azure
         # Trusted Signing, which reads AZURE_CLIENT_ID, AZURE_CLIENT_SECRET and
         # AZURE_TENANT_ID).
-        # env:
+        env:
+          # Signs the updater bundles (`bundle.createUpdaterArtifacts`).
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         #   APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
         #   APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         #   APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -149,21 +170,37 @@ jobs:
         #   APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
         #   APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          if [ -n "${{ matrix.target }}" ]; then
-            npx tauri build --target "${{ matrix.target }}"
-          else
-            npx tauri build
+          args=()
+          if [ -n "${{ matrix.target }}" ]; then args+=(--target "${{ matrix.target }}"); fi
+          # Without a key (manual runs on forks) skip the signed updater bundles.
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY}" ]; then
+            args+=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
           fi
+          npx tauri build "${args[@]}"
 
       - name: Collect installers
         run: |
           mkdir -p out
           # Only Scout's own installers: the Linux build also leaves packaging tools
-          # (linuxdeploy AppImages) under bundle/.
+          # (linuxdeploy AppImages) under bundle/. The .sig files are the updater
+          # signatures of the Windows installers and the AppImage.
           find src-tauri/target -path '*/release/bundle/*' -type f -name 'Scout*' \
             \( -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \
-               -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) \
+               -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \
+               -o -name '*.msi.sig' -o -name '*-setup.exe.sig' -o -name '*.AppImage.sig' \) \
             -exec cp {} out/ \;
+          # The macOS updater bundle is always named Scout.app.tar.gz: add the version
+          # and architecture so the Apple Silicon and Intel builds don't collide.
+          if [ "${RUNNER_OS}" = "macOS" ]; then
+            version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+            case "${{ matrix.target }}" in
+              aarch64-*) arch=aarch64 ;;
+              x86_64-*) arch=x64 ;;
+              *) echo "::error::Unknown macOS target ${{ matrix.target }}"; exit 1 ;;
+            esac
+            find src-tauri/target -path '*/release/bundle/macos/*' -type f -name 'Scout.app.tar.gz*' |
+              while read -r f; do cp "$f" "out/Scout_${version}_${arch}.${f##*/Scout.}"; done
+          fi
           ls -l out
           [ -n "$(ls -A out)" ] || { echo "::error::No installers were built"; exit 1; }
 
@@ -181,12 +218,49 @@ jobs:
     runs-on: ubuntu-22.04
     permissions:
       contents: write
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: installers-*
           path: installers
           merge-multiple: true
+
+      # latest.json is the update manifest the app downloads from the latest
+      # published release. Each platform points at its signed updater bundle.
+      - name: Write the update manifest
+        run: |
+          set -euo pipefail
+          cd installers
+          version="${GITHUB_REF_NAME#v}"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          platforms='{}'
+          # add <platform> <pattern>: exactly one matching file and its .sig must exist.
+          add() {
+            local files=() f
+            for f in $2; do [ -f "$f" ] && files+=("$f"); done
+            if [ "${#files[@]}" -ne 1 ] || [ ! -f "${files[0]}.sig" ]; then
+              echo "::error::Expected one signed updater bundle for $1 ($2), found: ${files[*]:-none}"
+              exit 1
+            fi
+            platforms=$(jq --arg key "$1" --arg url "${base}/${files[0]}" --rawfile sig "${files[0]}.sig" \
+              '. + {($key): {signature: ($sig | gsub("\\s+"; "")), url: $url}}' <<<"$platforms")
+          }
+          # The updater looks for "<os>-<arch>-<installer>" first, then "<os>-<arch>",
+          # so .msi installs get the .msi and everything else the default below.
+          add windows-x86_64 '*_x64-setup.exe'
+          add windows-x86_64-msi '*_x64_*.msi'
+          add darwin-aarch64 '*_aarch64.app.tar.gz'
+          add darwin-x86_64 '*_x64.app.tar.gz'
+          add linux-x86_64 '*_amd64.AppImage'
+          jq -n --arg version "$version" \
+            --arg notes "See https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME} for what changed." \
+            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson platforms "$platforms" \
+            '{version: $version, notes: $notes, pub_date: $date, platforms: $platforms}' > latest.json
+          cat latest.json
 
       - name: Create the draft release
         env:
@@ -203,9 +277,11 @@ jobs:
 
           These builds are not code-signed yet. See the [install notes](https://github.com/${GITHUB_REPOSITORY}#download--install) for how to open them on each platform.
 
+          The \`latest.json\`, \`.sig\` and \`.app.tar.gz\` files are for Scout's built-in updater. You don't need to download them.
+
           ### Checksums (SHA-256)
           \`\`\`
-          $(cd installers && sha256sum *)
+          $(cd installers && sha256sum $(ls | grep -v -e '\.sig$' -e '\.tar\.gz$' -e '^latest\.json$'))
           \`\`\`
           EOF
           gh release create "${GITHUB_REF_NAME}" installers/* \
