@@ -7,6 +7,7 @@
 //!   ask(&AiClient, &Topic, &Item, Option<&Path>, &[ChatMessage], question) -> Result<ItemAnswer>
 //!   generate_topic(&AiClient, description, &[SourceInfo]) -> Result<(Topic, Usage)>
 //!   suggest_topic(&AiClient, &Topic, &[FeedbackExample]) -> Result<(TopicSuggestion, Usage)>
+//!   briefing(&AiClient, &Topic, &[Item]) -> Result<(String, Usage)>
 //!   test(&AiClient) -> Result<String>
 //!   list_models(&AiClient) -> Result<Vec<String>>
 //!
@@ -14,6 +15,7 @@
 //! ("Invalid API key", "Model not found: x", "Rate limited: ...").
 
 mod anthropic;
+mod briefing;
 mod call;
 mod error;
 mod http;
@@ -275,6 +277,28 @@ pub async fn suggest_topic(
     Ok((suggestion, out.usage(c)))
 }
 
+/// A short plain-text briefing on a digest's items (themes, the most important items, what
+/// looks risky), written with the deep model. See `briefing::clean` for the output shape.
+pub async fn briefing(c: &AiClient, topic: &Topic, items: &[Item]) -> Result<(String, Usage)> {
+    let system = prompts::briefing_system(topic);
+    let call = ChatCall {
+        model: c.deep_model()?,
+        system: &system,
+        context: prompts::briefing_context(items),
+        pdf: None,
+        history: vec![],
+        question: prompts::briefing_request(items.len()),
+        max_tokens: 2000,
+        effort: Effort::Low,
+        timeout: c.timeout(90),
+    };
+    let out = call_chat(c, &call).await?;
+    let usage = out.usage(c);
+    let text = briefing::clean(&out.text, out.truncated)
+        .ok_or_else(|| AiError::BadResponse("the briefing was empty".into()))?;
+    Ok((text, usage))
+}
+
 pub async fn test(c: &AiClient) -> Result<String> {
     let name = provider_name(c);
     match pick_model(&c.config.triage_model, &c.config.deep_model) {
@@ -327,6 +351,8 @@ mod tests {
         let err = triage(&c, &Topic::default(), &[], &Item::default()).await.unwrap_err();
         assert!(err.to_string().starts_with("Missing API key for Anthropic"));
         let err = ask(&c, &Topic::default(), &Item::default(), None, &[], "Why?").await.unwrap_err();
+        assert!(err.to_string().starts_with("Missing API key for Anthropic"));
+        let err = briefing(&c, &Topic::default(), &[Item::default()]).await.unwrap_err();
         assert!(err.to_string().starts_with("Missing API key for Anthropic"));
     }
 

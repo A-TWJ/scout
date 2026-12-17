@@ -33,7 +33,7 @@ pub(crate) fn info() -> ChannelInfo {
             field("template", "Body template", FieldKind::Textarea)
                 .default(DEFAULT_TEMPLATE)
                 .placeholder(DEFAULT_TEMPLATE)
-                .help("Used with \"Custom template\". Placeholders: {title} {text} {markdown} {html} {url} {topic} {count} {items}.")
+                .help("Used with \"Custom template\". Placeholders: {title} {text} {markdown} {html} {url} {topic} {count} {items} {briefing}.")
                 .build(),
             field("content_type", "Content type", FieldKind::Text)
                 .default("application/json")
@@ -67,6 +67,7 @@ pub(crate) fn info() -> ChannelInfo {
   "markdown": "Markdown body",
   "html": "HTML body (\n line breaks)",
   "url": "https://… (only for a single item, else null)",
+  "briefing": "Short summary opening a digest, or empty",
   "items": [
     { "title": "…", "url": "…", "source": "arXiv", "value": 82, "risk": 15,
       "priority": "must-read", "tldr": "…", "published": "2025-01-31" }
@@ -75,7 +76,7 @@ pub(crate) fn info() -> ChannelInfo {
 ```
 
 ### Custom template
-Write the body yourself and insert placeholders: `{title}`, `{text}`, `{markdown}`, `{html}`, `{url}`, `{topic}`, `{count}` and `{items}` (the items as a JSON array).
+Write the body yourself and insert placeholders: `{title}`, `{text}`, `{markdown}`, `{html}`, `{url}`, `{topic}`, `{count}`, `{items}` (the items as a JSON array) and `{briefing}` (the digest briefing as plain text, empty when there is none; `{text}` already starts with it).
 When the content type contains `json`, values are JSON-escaped so they can go inside quotes, e.g.
 `{"content": "{title}\n{text}"}`.
 
@@ -158,6 +159,7 @@ fn scout_json(msg: &Message) -> Value {
         "markdown": msg.markdown,
         "html": msg.html,
         "url": msg.url,
+        "briefing": msg.briefing,
         "items": msg.items.iter().map(item_json).collect::<Vec<_>>(),
     })
 }
@@ -185,6 +187,7 @@ fn render_custom(template: &str, msg: &Message, json_escape: bool) -> String {
                 "html" => esc(&msg.html),
                 "url" => esc(&url),
                 "topic" => esc(&msg.topic),
+                "briefing" => esc(&msg.briefing),
                 "count" => msg.item_count.to_string(),
                 "items" => items.clone(),
                 _ => return None,
@@ -308,5 +311,23 @@ mod tests {
         assert!(cfg(json!({"url": "https://h", "headers": ["Bad Name: v"]}), None).is_err());
         assert!(cfg(json!({"url": "https://h", "method": "DELETE"}), None).is_err());
         assert!(cfg(json!({"url": "nope"}), None).is_err());
+    }
+
+    #[test]
+    fn briefing_field_and_placeholder() {
+        let mut m = msg();
+        crate::notify::add_briefing(&mut m, "Say \"hi\"");
+        let c = cfg(json!({"url": "https://h.example.com/x"}), None).unwrap();
+        let v: Value = serde_json::from_str(&payload(&c, &m).1).unwrap();
+        assert_eq!(v["briefing"], "Say \"hi\"");
+        assert!(v["text"].as_str().unwrap().starts_with("Briefing\nSay \"hi\"\n\nline1"));
+        let c =
+            cfg(json!({"url": "https://h", "format": "custom", "template": "{\"b\": \"{briefing}\"}"}), None).unwrap();
+        let v: Value = serde_json::from_str(&payload(&c, &m).1).unwrap();
+        assert_eq!(v["b"], "Say \"hi\"");
+        let v: Value =
+            serde_json::from_str(&payload(&cfg(json!({"url": "https://h.example.com/x"}), None).unwrap(), &msg()).1)
+                .unwrap();
+        assert_eq!(v["briefing"], "");
     }
 }

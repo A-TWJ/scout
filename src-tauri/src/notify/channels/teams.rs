@@ -69,6 +69,16 @@ fn card(msg: &Message) -> Value {
     if msg.items.is_empty() {
         body.push(json!({ "type": "TextBlock", "text": card_text(&msg.text), "wrap": true }));
     } else {
+        if !msg.briefing.is_empty() {
+            body.push(json!({
+                "type": "Container",
+                "style": "emphasis",
+                "items": [
+                    { "type": "TextBlock", "text": "Briefing", "weight": "Bolder", "size": "Small", "wrap": true },
+                    { "type": "TextBlock", "text": card_text(&msg.briefing), "wrap": true, "spacing": "Small" },
+                ],
+            }));
+        }
         body.extend(msg.items.iter().take(MAX_ITEMS).enumerate().map(|(i, it)| item_container(it, i == 0)));
         if msg.items.len() > MAX_ITEMS {
             body.push(json!({
@@ -148,5 +158,16 @@ mod tests {
         let body = card(&msg)["body"].as_array().unwrap().clone();
         assert_eq!(body.len(), 1 + MAX_ITEMS + 1);
         assert!(card(&msg).get("actions").is_none());
+    }
+
+    #[test]
+    fn briefing_is_an_emphasis_container() {
+        let mut msg = Message { title: "T".into(), items: vec![MessageItem::default(); 2], ..Default::default() };
+        crate::notify::add_briefing(&mut msg, "See [this] first");
+        let body = card(&msg)["body"].as_array().unwrap().clone();
+        assert_eq!(body.len(), 1 + 1 + 2);
+        assert_eq!(body[1]["style"], "emphasis");
+        assert_eq!(body[1]["items"][0]["text"], "Briefing");
+        assert_eq!(body[1]["items"][1]["text"], "See (this) first");
     }
 }

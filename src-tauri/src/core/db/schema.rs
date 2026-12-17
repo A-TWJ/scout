@@ -148,6 +148,15 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX item_chat_item ON item_chat(item_id, id);
     "#,
+    // 5: the latest digest briefing of each topic, until the reader dismisses it
+    r#"
+    CREATE TABLE briefings (
+        topic_id    INTEGER PRIMARY KEY REFERENCES topics(id) ON DELETE CASCADE,
+        text        TEXT NOT NULL,
+        item_count  INTEGER NOT NULL,
+        created_at  INTEGER NOT NULL
+    );
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {

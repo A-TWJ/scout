@@ -44,6 +44,8 @@ export interface NotifyRules {
   mode: NotifyMode;
   digestHour: number;
   digestWeekday: number;
+  /** Open daily and weekly digests (and long per-scan messages) with a short AI-written briefing. */
+  briefing: boolean;
 }
 
 export interface Topic {
@@ -110,6 +112,15 @@ export interface Analysis {
   questionsToVerify: string[];
   basedOn: "full-document" | "extracted-text" | "abstract" | string;
   usage: Usage;
+}
+
+/** The latest briefing that opened a digest of a topic. */
+export interface TopicBriefing {
+  topicId: TopicId;
+  /** Plain text; lines starting with "- " are bullets. */
+  text: string;
+  itemCount: number;
+  createdAt: number;
 }
 
 /** One message of the conversation about an item ("Ask about this"). */

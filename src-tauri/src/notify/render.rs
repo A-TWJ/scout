@@ -13,6 +13,8 @@ use super::Message;
 const ABSTRACT_TLDR_CHARS: usize = 280;
 /// Shown in place of a missing score.
 const NO_SCORE: &str = "–";
+/// Shortest useful briefing; below this it is left out rather than cut further.
+pub(crate) const MIN_BRIEFING_CHARS: usize = 60;
 
 /// Structured data about one item, for channels with rich layouts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -151,7 +153,7 @@ fn parse_line(line: &str) -> Vec<Seg<'_>> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Format {
+pub(crate) enum Format {
     Text,
     Markdown,
     Html,
@@ -341,7 +343,83 @@ fn build_from_items(template: &MessageTemplate, topic: &str, items: Vec<MessageI
         item_count: items.len(),
         topic: topic.to_string(),
         items,
+        briefing: String::new(),
     }
+}
+
+// ------------------------------------------------------------------ briefing
+
+/// The briefing under a "Briefing" heading, one line per sentence group or bullet.
+fn briefing_block(fmt: Format, briefing: &str) -> String {
+    let lines: Vec<String> = briefing.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| fmt.value(l)).collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    let heading = match fmt {
+        Format::Text => "Briefing",
+        Format::Markdown => "**Briefing**",
+        Format::Html => "<b>Briefing</b>",
+    };
+    format!("{heading}{}{}", fmt.line_break(), lines.join(fmt.line_break()))
+}
+
+fn prepend(block: &str, body: &str) -> String {
+    match (block.is_empty(), body.is_empty()) {
+        (true, _) => body.to_string(),
+        (false, true) => block.to_string(),
+        (false, false) => format!("{block}\n\n{body}"),
+    }
+}
+
+/// Opens every body of `msg` with the briefing (plain text, "- " bullets allowed).
+pub(crate) fn add_briefing(msg: &mut Message, briefing: &str) {
+    let briefing = briefing.trim();
+    if briefing.is_empty() || !msg.briefing.is_empty() {
+        return;
+    }
+    msg.briefing = briefing.to_string();
+    msg.text = prepend(&briefing_block(Format::Text, briefing), &msg.text);
+    msg.markdown = prepend(&briefing_block(Format::Markdown, briefing), &msg.markdown);
+    msg.html = prepend(&briefing_block(Format::Html, briefing), &msg.html);
+}
+
+fn body(msg: &Message, fmt: Format) -> &str {
+    match fmt {
+        Format::Text => &msg.text,
+        Format::Markdown => &msg.markdown,
+        Format::Html => &msg.html,
+    }
+}
+
+/// The briefing rendered in `fmt` in at most `max` characters, cut short when needed. Empty
+/// when there is no briefing or not even a short one fits.
+pub(crate) fn briefing_within(fmt: Format, briefing: &str, max: usize) -> String {
+    let mut keep = briefing.chars().count();
+    loop {
+        if keep < MIN_BRIEFING_CHARS.min(briefing.chars().count()).max(1) {
+            return String::new();
+        }
+        let block = briefing_block(fmt, &escape::truncate(briefing, keep));
+        let len = block.chars().count();
+        if len <= max {
+            return block;
+        }
+        // Escaping can lengthen the text: shrink in proportion and try again.
+        keep = (keep * max / len).min(keep - 1);
+    }
+}
+
+/// The body in `fmt`, at most `max` characters long when the item list allows: the briefing
+/// is cut, or left out, to make room. The item list itself is never cut here.
+pub(crate) fn body_within(msg: &Message, fmt: Format, max: usize) -> String {
+    let full = body(msg, fmt);
+    if msg.briefing.is_empty() || full.chars().count() <= max {
+        return full.to_string();
+    }
+    let block = briefing_block(fmt, &msg.briefing);
+    let items = full.strip_prefix(block.as_str()).map(|rest| rest.trim_start_matches('\n')).unwrap_or(full);
+    let room = max.saturating_sub(items.chars().count() + 2);
+    prepend(&briefing_within(fmt, &msg.briefing, room), items)
 }
 
 pub(crate) fn test_message() -> Message {
@@ -458,5 +536,72 @@ mod tests {
     fn missing_scores_render_dash() {
         let msg = build_message(&MessageTemplate::default(), "T", &[Item { title: "X".into(), ..Default::default() }]);
         assert!(msg.text.contains("Value – · Risk –"));
+    }
+
+    const BRIEFING: &str = "Caches <dominate> & *hype* [again]\n- Read One first";
+
+    fn digest_with_briefing() -> Message {
+        let items = [item("One", 82, 15, "First", "https://a"), item("Two", 61, 40, "Second", "")];
+        let mut msg = build_message(&MessageTemplate::default(), "T", &items);
+        add_briefing(&mut msg, BRIEFING);
+        msg
+    }
+
+    #[test]
+    fn briefing_opens_every_body_escaped() {
+        let msg = digest_with_briefing();
+        assert_eq!(msg.briefing, BRIEFING);
+        assert!(msg
+            .text
+            .starts_with("Briefing\nCaches <dominate> & *hype* [again]\n- Read One first\n\n1. One\n   V 82 · R 15"));
+        assert!(msg.markdown.starts_with(
+            "**Briefing**  \nCaches \\<dominate\\> & \\*hype\\* \\[again\\]  \n- Read One first\n\n1. **[One](https://a)**"
+        ));
+        assert!(msg.html.starts_with(
+            "<b>Briefing</b>\nCaches &lt;dominate&gt; &amp; *hype* [again]\n- Read One first\n\n<b>1.</b> <b><a href=\"https://a\">"
+        ));
+        // Adding again, or adding nothing, changes nothing.
+        let mut again = msg.clone();
+        add_briefing(&mut again, "Other");
+        add_briefing(&mut again, "  ");
+        assert_eq!(again.text, msg.text);
+        let mut plain = build_message(&MessageTemplate::default(), "T", &[item("One", 1, 2, "", "")]);
+        let before = plain.text.clone();
+        add_briefing(&mut plain, " \n ");
+        assert_eq!((plain.text, plain.briefing.as_str()), (before, ""));
+    }
+
+    #[test]
+    fn body_within_cuts_the_briefing_not_the_items() {
+        let items = [item("One", 82, 15, "First", "https://a"), item("Two", 61, 40, "Second", "")];
+        let plain = build_message(&MessageTemplate::default(), "T", &items);
+        let mut msg = plain.clone();
+        add_briefing(&mut msg, &"Lots & lots of <words> ".repeat(60));
+        for fmt in [Format::Text, Format::Markdown, Format::Html] {
+            let items_body = body(&plain, fmt).to_string();
+            let n = items_body.chars().count();
+            // Room for part of the briefing: cut with an ellipsis, item list intact.
+            let fitted = body_within(&msg, fmt, n + 200);
+            assert!(fitted.chars().count() <= n + 200, "{fmt:?}");
+            assert!(fitted.ends_with(&items_body) && fitted.contains("Briefing") && fitted.contains('…'), "{fmt:?}");
+            // Too little room: the briefing is left out.
+            assert_eq!(body_within(&msg, fmt, n + 20), items_body, "{fmt:?}");
+            // Items alone over the limit: still never cut here.
+            assert_eq!(body_within(&msg, fmt, 10), items_body, "{fmt:?}");
+            // Plenty of room: unchanged.
+            assert_eq!(body_within(&msg, fmt, 100_000), body(&msg, fmt), "{fmt:?}");
+        }
+        assert_eq!(body_within(&plain, Format::Html, 10), plain.html);
+    }
+
+    #[test]
+    fn briefing_within_counts_escaped_length() {
+        let b = briefing_within(Format::Html, &"&".repeat(500), 400);
+        assert!(b.chars().count() <= 400 && b.starts_with("<b>Briefing</b>\n&amp;") && b.ends_with("&amp;…"));
+        // Fewer than the shortest useful briefing fits: left out.
+        assert_eq!(briefing_within(Format::Html, &"&".repeat(500), 120), "");
+        assert_eq!(briefing_within(Format::Markdown, "Short one.", 5), "");
+        assert_eq!(briefing_within(Format::Text, "Short one.", 100), "Briefing\nShort one.");
+        assert_eq!(briefing_within(Format::Text, "", 100), "");
     }
 }

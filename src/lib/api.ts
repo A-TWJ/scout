@@ -25,6 +25,7 @@ import type {
   Settings,
   SourceInfo,
   Topic,
+  TopicBriefing,
   TopicId,
   TopicStats,
   TopicSuggestion,
@@ -92,6 +93,9 @@ export const api = {
   /** Asks the deep model a question about the item's document; resolves with the whole conversation. */
   askItem: (itemId: ItemId, question: string) => invoke<ChatMessage[]>("ask_item", { itemId, question }),
   clearItemChat: (itemId: ItemId) => invoke<void>("clear_item_chat", { itemId }),
+  /** The latest digest briefing of a topic, unless dismissed. */
+  topicBriefing: (topicId: TopicId) => invoke<TopicBriefing | null>("topic_briefing", { topicId }),
+  dismissBriefing: (topicId: TopicId) => invoke<void>("dismiss_briefing", { topicId }),
   /** Mark every item of a topic (or all topics) read. */
   markAllRead: (topicId: TopicId | null) => invoke<void>("mark_all_read", { topicId }),
   /** Writes the export file and returns its path. */

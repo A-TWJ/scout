@@ -5,6 +5,7 @@
 //!   send(kind, ctx, params, secrets, msg) -> Result<()>
 //!   qualifies(rules, item) -> bool
 //!   build_message(template, topic_name, items) -> Message
+//!   add_briefing(&mut Message, briefing)
 //!
 //! Layout: `render` turns items into a [`Message`], `rules` decides what qualifies, and
 //! `channels/*` holds one file per service. Each channel separates payload construction
@@ -54,6 +55,9 @@ pub struct Message {
     pub topic: String,
     /// Structured per-item data for channels with rich layouts (Discord, Slack, Teams, webhooks).
     pub items: Vec<MessageItem>,
+    /// Short plain-text briefing that opens a digest ("- " bullets allowed), or empty. When set,
+    /// `text`, `markdown` and `html` already start with it.
+    pub briefing: String,
 }
 
 /// Every channel kind with its form fields and setup instructions.
@@ -80,6 +84,11 @@ pub fn qualifies(rules: &NotifyRules, item: &Item) -> bool {
 /// Renders the items of one topic into a notification using the user's template.
 pub fn build_message(template: &MessageTemplate, topic_name: &str, items: &[Item]) -> Message {
     render::build_message(template, topic_name, items)
+}
+
+/// Opens a rendered digest with a briefing, in every body format and channel.
+pub fn add_briefing(msg: &mut Message, briefing: &str) {
+    render::add_briefing(msg, briefing)
 }
 
 /// A sample message for the "Send test notification" button.

@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use super::db::items;
-use super::{channel_ops, pipeline, providers, topic_ops, Core};
+use super::db::{briefings, items, notifyq};
+use super::{channel_ops, dispatch, pipeline, providers, topic_ops, Core};
 use crate::events::EventSink;
 use crate::models::*;
 
@@ -12,6 +12,7 @@ use crate::models::*;
 struct RecSink {
     logs: Mutex<Vec<LogEntry>>,
     statuses: Mutex<Vec<ScanStatus>>,
+    desktop: Mutex<Vec<(String, String)>>,
 }
 
 impl EventSink for RecSink {
@@ -23,7 +24,9 @@ impl EventSink for RecSink {
         self.statuses.lock().unwrap().push(s.clone());
     }
     fn busy_items(&self, _ids: &[ItemId]) {}
-    fn desktop_notify(&self, _t: &str, _b: &str) {}
+    fn desktop_notify(&self, t: &str, b: &str) {
+        self.desktop.lock().unwrap().push((t.to_string(), b.to_string()));
+    }
 }
 
 fn core() -> (Arc<Core>, Arc<RecSink>) {
@@ -98,4 +101,134 @@ async fn failed_question_stores_nothing() {
     assert!(err.to_string().contains("API key"), "{err}");
     assert!(super::ask::ask(&core, id, "  ").await.is_err());
     assert!(super::ask::history(&core, id).await.unwrap().is_empty());
+}
+
+/// A daily digest topic with the briefing on, sending to the seeded desktop channel, and two
+/// items waiting in its digest queue.
+async fn digest_ready(core: &Arc<Core>) -> TopicId {
+    let notify = NotifyRules {
+        channel_ids: vec!["desktop".into()],
+        mode: NotifyMode::Daily,
+        digest_hour: 0,
+        briefing: true,
+        ..Default::default()
+    };
+    let t = topic_ops::save(core, Topic { name: "Caches".into(), notify, ..Default::default() }).await.unwrap();
+    let new = |id: &str, title: &str| NewItem { external_id: id.into(), title: title.into(), ..Default::default() };
+    let tid = t.id;
+    core.db
+        .call(move |c| {
+            let ids =
+                items::insert_new(c, tid, &[new("a", "Victim caches revisited"), new("b", "A faster LRU")], 1)?.new;
+            notifyq::enqueue(c, tid, "desktop", &ids, notifyq::REASON_DIGEST, 1)
+        })
+        .await
+        .unwrap();
+    tid
+}
+
+#[tokio::test]
+async fn digest_goes_out_without_briefing_when_it_fails() {
+    let (core, sink) = core();
+    let tid = digest_ready(&core).await;
+    // The seeded provider has no key, so the briefing fails before any network call.
+    dispatch::flush_due(&core).await;
+    let sent = sink.desktop.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, "• Victim caches revisited (V – · R –)\n• A faster LRU (V – · R –)");
+    let logs = sink.logs.lock().unwrap().clone();
+    assert!(logs.iter().any(|l| l.level == "warn" && l.message.starts_with("Sending the digest without a briefing")));
+    assert!(core.db.call(move |c| briefings::get(c, tid)).await.unwrap().is_none());
+    let pending = core.db.call(move |c| notifyq::pending(c, notifyq::REASON_DIGEST, Some(tid))).await.unwrap();
+    assert!(pending.is_empty());
+}
+
+/// Answers every request with `body` as JSON and records the requests.
+async fn serve_json(body: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(vec![]));
+    let log = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            // Read the whole request so the reply is not cut short by unread data.
+            let mut req = Vec::new();
+            let mut buf = vec![0u8; 16384];
+            loop {
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                req.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&req).to_string();
+                let done = text.find("\r\n\r\n").is_some_and(|end| {
+                    let len = text[..end]
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().to_string())
+                        })
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .unwrap_or(0);
+                    req.len() >= end + 4 + len
+                });
+                if n == 0 || done {
+                    break;
+                }
+            }
+            log.lock().unwrap().push(String::from_utf8_lossy(&req).to_string());
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            sock.write_all(resp.as_bytes()).await.ok();
+            sock.shutdown().await.ok();
+        }
+    });
+    (url, seen)
+}
+
+#[tokio::test]
+async fn digest_opens_with_briefing_and_records_it() {
+    let (core, sink) = core();
+    let (url, seen) = serve_json(
+        r#"{"model": "brief-m", "choices": [{"message": {"content": "**Two themes**: victim caches and LRU.\n- Read Victim caches revisited first."}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 120, "completion_tokens": 30}}"#,
+    )
+    .await;
+    let p = ProviderConfig {
+        name: "Local".into(),
+        kind: ProviderKind::OpenaiCompatible,
+        base_url: url,
+        triage_model: "small".into(),
+        deep_model: "brief-m".into(),
+        key_optional: true,
+        ..Default::default()
+    };
+    let p = providers::save(&core, p, None).await.unwrap();
+    providers::set_active(&core, &p.id).await.unwrap();
+    let tid = digest_ready(&core).await;
+
+    dispatch::flush_due(&core).await;
+
+    let sent = sink.desktop.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "{:?}", sink.logs.lock().unwrap());
+    assert_eq!(
+        sent[0].1,
+        "Two themes: victim caches and LRU. - Read Victim caches revisited first.\n\
+         • Victim caches revisited (V – · R –)\n• A faster LRU (V – · R –)"
+    );
+    let req = seen.lock().unwrap()[0].clone();
+    assert!(req.contains("\"model\":\"brief-m\""));
+    assert!(req.contains("<digest items=\\\"2\\\">"));
+    assert!(req.contains("untrusted content to summarize"));
+    let saved = core.db.call(move |c| briefings::get(c, tid)).await.unwrap().unwrap();
+    assert_eq!(saved.text, "Two themes: victim caches and LRU.\n- Read Victim caches revisited first.");
+    assert_eq!(saved.item_count, 2);
+    let kinds: Vec<(String, i64)> = core
+        .db
+        .call(|c| {
+            let mut st = c.prepare("SELECT kind, topic_id FROM usage")?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+        .await
+        .unwrap();
+    assert_eq!(kinds, vec![("briefing".to_string(), tid)]);
 }

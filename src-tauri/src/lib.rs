@@ -154,6 +154,8 @@ pub fn run(minimized: bool) {
             commands::item_chat,
             commands::ask_item,
             commands::clear_item_chat,
+            commands::topic_briefing,
+            commands::dismiss_briefing,
             commands::mark_all_read,
             commands::export_items,
             commands::scan_now,

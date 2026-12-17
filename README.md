@@ -21,7 +21,7 @@ Scout is a desktop app that keeps up with a field so you don't have to. Describe
 - **13 kinds of sources.** arXiv, OpenAlex, Semantic Scholar, PubMed, Crossref, RSS/Atom, Google News, Hacker News, Reddit, GitHub (repository search and releases) and YouTube, plus following a paper's new citations or an author's new work.
 - **Two-stage scoring.** Cheap triage of every new item (relevance, Value, Risk, a one-liner and tags), then deep analysis of the full document on demand or automatically: TL;DR, key points, claims, red flags, a risk breakdown, questions to verify and a read priority.
 - **Bring your own AI.** Anthropic Claude, OpenAI, OpenRouter, Ollama, LM Studio or any OpenAI-compatible endpoint, with separate models for triage and deep analysis.
-- **11 notification channels.** Desktop, Telegram, Discord, Slack, Microsoft Teams, Email (SMTP), ntfy, Gotify, Pushover, Matrix and generic webhooks, with per-topic thresholds, instant, per-scan, daily or weekly delivery, quiet hours and a rate limit.
+- **11 notification channels.** Desktop, Telegram, Discord, Slack, Microsoft Teams, Email (SMTP), ntfy, Gotify, Pushover, Matrix and generic webhooks, with per-topic thresholds, instant, per-scan, daily or weekly delivery, quiet hours and a rate limit. Digests can open with a short AI briefing: the main themes, what matters most and what looks overhyped.
 - **Ask about any item.** Ask your own questions in the reader ("Is the dataset public?") and get answers grounded in the item's full text, which say when the document doesn't cover it. Conversations are saved per item.
 - **Learns your taste.** Thumbs up or down on any item. Triage uses a topic's recent reactions as calibration, and **Suggest improvements** proposes a better reader profile and keywords from them, shown as a diff you can apply or dismiss.
 - **A real inbox.** Filters, search, stars, read and archived states, sorting by Value or Risk, export to Markdown, BibTeX, CSV and JSON.
@@ -174,7 +174,7 @@ Parameters of each source: [docs/sources.md](docs/sources.md).
 | Discord | ntfy | Webhook (JSON) |
 | Slack | Gotify | |
 
-Per topic you choose the channels, the minimum Value, the maximum Risk, must-read only, and whether to send instantly, once per scan, or as a daily or weekly digest. Quiet hours, a rate limit and a message template apply globally. Step-by-step setup for every channel: [docs/notifications.md](docs/notifications.md).
+Per topic you choose the channels, the minimum Value, the maximum Risk, must-read only, and whether to send instantly, once per scan, or as a daily or weekly digest, optionally opened by a short AI briefing. Quiet hours, a rate limit and a message template apply globally. Step-by-step setup for every channel: [docs/notifications.md](docs/notifications.md).
 
 ## AI providers
 

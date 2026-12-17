@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use crate::models::{ChannelInfo, FieldKind};
 use crate::notify::escape::truncate;
 use crate::notify::params::{base_url, field, Params};
+use crate::notify::render::{body_within, Format};
 use crate::notify::{http, Message, NotifyCtx};
 
 pub(crate) const KIND: &str = "ntfy";
@@ -109,8 +110,8 @@ impl Config {
 }
 
 fn payload(cfg: &Config, msg: &Message) -> Value {
-    let body = if cfg.markdown { &msg.markdown } else { &msg.text };
-    let body = if body.trim().is_empty() { msg.title.clone() } else { truncate(body, MAX_MESSAGE_CHARS) };
+    let body = body_within(msg, if cfg.markdown { Format::Markdown } else { Format::Text }, MAX_MESSAGE_CHARS);
+    let body = if body.trim().is_empty() { msg.title.clone() } else { truncate(&body, MAX_MESSAGE_CHARS) };
     let mut p = json!({
         "topic": cfg.topic,
         "title": msg.title,
@@ -183,5 +184,17 @@ mod tests {
     fn rejects_bad_topic_and_priority() {
         assert!(cfg(json!({"topic": "a/b"}), None).is_err());
         assert!(cfg(json!({"topic": "a", "priority": 9}), None).is_err());
+    }
+
+    #[test]
+    fn long_briefing_is_cut_before_the_items() {
+        let c = cfg(json!({"topic": "t"}), None).unwrap();
+        let items = "1. **Item**\n".repeat(200);
+        let mut msg = Message { title: "T".into(), markdown: items.clone(), text: items.clone(), ..Default::default() };
+        crate::notify::add_briefing(&mut msg, &"word ".repeat(1000));
+        let p = payload(&c, &msg);
+        let m = p["message"].as_str().unwrap();
+        assert!(m.chars().count() <= MAX_MESSAGE_CHARS);
+        assert!(m.starts_with("**Briefing**") && m.ends_with(&items));
     }
 }

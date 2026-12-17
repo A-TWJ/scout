@@ -118,6 +118,20 @@ export function NotifySection({ topic, set, onAddChannel }: SectionProps & { onA
             </div>
           )}
         </div>
+
+        {n.mode !== "instant" && (
+          <ToggleRow
+            label="Add an AI briefing to digests"
+            help={
+              <>
+                Open {n.mode === "per-scan" ? "messages with 5 or more items" : "each digest"} with a few sentences on the main themes, the items that matter most
+                and anything that looks overhyped. Written by the deep analysis model, one call per digest. If it fails, the digest is sent without it.
+              </>
+            }
+          >
+            <Switch checked={n.briefing} onChange={(briefing) => patch({ briefing })} />
+          </ToggleRow>
+        )}
       </div>
     </EditorSection>
   );

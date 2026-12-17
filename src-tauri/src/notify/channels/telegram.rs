@@ -287,4 +287,11 @@ mod tests {
         let secrets: HashMap<String, String> = [("bot_token".to_string(), "nocolon".to_string())].into_iter().collect();
         assert!(Config::from(&Params::new(&json!({"chat_id": "1"}), &secrets)).is_err());
     }
+
+    #[test]
+    fn briefing_follows_the_title() {
+        let mut msg = Message { title: "T".into(), html: "<b>1.</b> item".into(), ..Default::default() };
+        crate::notify::add_briefing(&mut msg, "x < y");
+        assert_eq!(message_html(&msg), "<b>T</b>\n\n<b>Briefing</b>\nx &lt; y\n\n<b>1.</b> item");
+    }
 }

@@ -192,6 +192,8 @@ pub struct NotifyRules {
     pub digest_hour: u8,
     /// 0 = Monday ... 6 = Sunday, for weekly digests.
     pub digest_weekday: u8,
+    /// Open daily and weekly digests (and long per-scan messages) with a short AI-written briefing.
+    pub briefing: bool,
 }
 
 impl Default for NotifyRules {
@@ -205,6 +207,7 @@ impl Default for NotifyRules {
             mode: NotifyMode::PerScan,
             digest_hour: 8,
             digest_weekday: 0,
+            briefing: false,
         }
     }
 }
@@ -491,6 +494,19 @@ pub struct ChatMessage {
     pub content: String,
     /// On answers, what the model read: "full-document" | "extracted-text" | "abstract".
     pub based_on: Option<String>,
+    /// Unix seconds.
+    pub created_at: i64,
+}
+
+/// The latest briefing that opened a digest of a topic, shown at the top of its inbox.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TopicBriefing {
+    pub topic_id: TopicId,
+    /// Plain text; lines starting with "- " are bullets.
+    pub text: String,
+    /// Items in the digest it opened.
+    pub item_count: u32,
     /// Unix seconds.
     pub created_at: i64,
 }
