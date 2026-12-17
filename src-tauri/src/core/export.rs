@@ -166,6 +166,18 @@ fn bib_escape(s: &str) -> String {
 }
 
 pub(crate) fn authors_list(s: &str) -> Vec<String> {
+    // A lone "Doe, John" (as some feeds write it) is one person, not two.
+    if let Some((last, first)) = s.split_once(',') {
+        let (last, first) = (last.trim(), first.trim());
+        if !s.contains(';')
+            && !first.contains(',')
+            && !last.is_empty()
+            && !first.is_empty()
+            && !last.contains(char::is_whitespace)
+        {
+            return vec![format!("{last}, {first}")];
+        }
+    }
     let sep = if s.contains(';') { ';' } else { ',' };
     s.split(sep).map(|a| a.trim().to_string()).filter(|a| !a.is_empty() && a != "et al.").collect()
 }
@@ -177,7 +189,10 @@ fn ascii_word(s: &str) -> String {
 fn bib_key(it: &Item, year: &str) -> String {
     let surname = authors_list(&it.authors)
         .first()
-        .and_then(|a| a.split_whitespace().last().map(ascii_word))
+        .and_then(|a| match a.split_once(',') {
+            Some((last, _)) => Some(ascii_word(last)),
+            None => a.split_whitespace().last().map(ascii_word),
+        })
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "anon".into());
     let word = it.title.split_whitespace().map(ascii_word).find(|w| w.len() > 3).unwrap_or_else(|| "item".into());
@@ -326,6 +341,17 @@ pub fn topic_from_json(json: &str) -> Result<Topic> {
 mod tests {
     use super::*;
     use crate::models::{Analysis, ItemCopy, SourceConfig, Triage};
+
+    #[test]
+    fn authors_list_keeps_a_lone_last_first_name_together() {
+        assert_eq!(authors_list("Doe, John"), ["Doe, John"]);
+        assert_eq!(authors_list("Doe, John A."), ["Doe, John A."]);
+        assert_eq!(authors_list("Ada Lovelace, Alan Turing"), ["Ada Lovelace", "Alan Turing"]);
+        assert_eq!(authors_list("Lovelace, A; Turing, A"), ["Lovelace, A", "Turing, A"]);
+        assert_eq!(authors_list("Ada, Bob, Carol"), ["Ada", "Bob", "Carol"]);
+        let it = Item { authors: "Doe, John".into(), title: "Some title here".into(), ..Item::default() };
+        assert_eq!(bib_key(&it, "2026"), "doe2026some");
+    }
 
     fn sample() -> Vec<Item> {
         vec![
