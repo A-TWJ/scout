@@ -6,7 +6,7 @@ import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../lib/store";
-import type { ExportFormat, Feedback, ItemId, ItemStatus, TopicId } from "../../lib/types";
+import type { ExportFormat, Feedback, FollowKind, ItemId, ItemStatus, TopicId } from "../../lib/types";
 
 async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
   try {
@@ -129,6 +129,20 @@ export async function scanNow(topicId: TopicId | null) {
   if (ok === undefined) return;
   const topic = topicId == null ? null : useApp.getState().topics.find((t) => t.id === topicId);
   toast(topic ? `Scanning ${topic.name}` : "Scanning all topics");
+}
+
+/** Adds a source following a paper's citations or an author's new work to the topic. Resolves true when the topic follows it afterwards. */
+export async function followSource(topicId: TopicId, kind: FollowKind, id: string, name: string): Promise<boolean> {
+  const res = await attempt(() => api.followSource(topicId, kind, id, name));
+  if (!res) return false;
+  const what = kind === "citations" ? `new citations of “${name}”` : `new work by ${name}`;
+  if (res.added) {
+    useApp.getState().loadTopics().catch(() => {});
+    toast.success(`Following ${what}`, { description: `Added as a source of ${res.topic.name}. New items arrive with its next scans.` });
+  } else {
+    toast(`Already following ${what}`, { description: `${res.topic.name} has this source already.` });
+  }
+  return true;
 }
 
 export async function stopScan() {

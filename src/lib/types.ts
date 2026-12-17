@@ -382,3 +382,38 @@ export interface NewItemPreview {
   pdfUrl: string | null;
   published: string | null;
 }
+
+/** A paper that can be followed for new citations (models.rs FollowPaper). */
+export interface FollowPaper {
+  /** OpenAlex work id, e.g. "W2741809807". */
+  id: string;
+  title: string;
+  year: number | null;
+  /** The topic already has a source following it. */
+  following: boolean;
+}
+
+/** An author who can be followed for new work (models.rs FollowAuthor). */
+export interface FollowAuthor {
+  /** OpenAlex author id, e.g. "A5023888391". */
+  id: string;
+  name: string;
+  orcid: string | null;
+  /** Institution and number of works, to tell namesakes apart. */
+  detail: string;
+  following: boolean;
+}
+
+export interface FollowTargets {
+  paper: FollowPaper | null;
+  authors: FollowAuthor[];
+}
+
+export interface FollowResult {
+  topic: Topic;
+  /** False when the topic already followed it. */
+  added: boolean;
+}
+
+/** Source kinds that follow one paper ("citations") or one author ("author") on OpenAlex. */
+export type FollowKind = "citations" | "author";

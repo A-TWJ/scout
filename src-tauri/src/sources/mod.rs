@@ -4,6 +4,7 @@
 //!   registry() -> Vec<SourceInfo>
 //!   fetch(kind, ctx, params) -> Result<Vec<NewItem>>
 //!   download_document(http, url, dest_dir, file_stem, log) -> Result<Option<PathBuf>>
+//!   resolve_paper(ctx, work) / search_authors(ctx, query) -> what can be followed on OpenAlex
 //!
 //! Each source lives in its own module with `info()`, an async `fetch()` that does the
 //! network work and a pure `parse()` that is unit-tested against fixture payloads.
@@ -17,12 +18,13 @@ use once_cell::sync::Lazy;
 use serde_json::Value;
 
 use crate::events::LogFn;
-use crate::models::{NewItem, SourceInfo};
+use crate::models::{FollowAuthor, FollowTargets, NewItem, SourceInfo};
 
 mod arxiv;
 mod crossref;
 mod download;
 mod feed;
+mod follow;
 mod github;
 mod google_news;
 mod hackernews;
@@ -53,6 +55,8 @@ pub fn registry() -> Vec<SourceInfo> {
     vec![
         arxiv::info(),
         openalex::info(),
+        follow::citations_info(),
+        follow::author_info(),
         semantic_scholar::info(),
         pubmed::info(),
         crossref::info(),
@@ -65,7 +69,11 @@ pub fn registry() -> Vec<SourceInfo> {
     ]
 }
 
+pub use follow::{followed_key, item_work_ref, parse_work_ref, source_config as follow_source, WorkRef};
 pub use util::known_id_from_url;
+
+/// Source kinds that follow one paper or author rather than searching.
+pub const FOLLOW_KINDS: [&str; 2] = [follow::CITATIONS, follow::AUTHOR];
 
 /// Source kinds that report papers (category "research").
 pub fn research_kinds() -> Vec<String> {
@@ -77,12 +85,20 @@ pub fn kinds_with_api_key() -> Vec<String> {
     registry().into_iter().filter(|s| s.api_key.is_some()).map(|s| s.kind).collect()
 }
 
-/// One lock per source kind: two sources of the same kind (in one topic, or a preview
-/// during a scan) never query a service at the same time.
+/// The service a source kind queries. Kinds that query the same service share its lock.
+fn service(kind: &str) -> &str {
+    match kind {
+        follow::CITATIONS | follow::AUTHOR => "openalex",
+        k => k,
+    }
+}
+
+/// One lock per service: two sources of the same kind (in one topic, or a preview during
+/// a scan) never query a service at the same time.
 fn kind_lock(kind: &str) -> Arc<tokio::sync::Mutex<()>> {
     static LOCKS: Lazy<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = Lazy::new(Default::default);
     let mut locks = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
-    locks.entry(kind.to_string()).or_default().clone()
+    locks.entry(service(kind).to_string()).or_default().clone()
 }
 
 /// Fetches recent items from one source. The result is deduplicated, limited to
@@ -92,6 +108,8 @@ pub async fn fetch(kind: &str, ctx: &FetchCtx, params: &Value) -> Result<Vec<New
     let items = match kind {
         "arxiv" => arxiv::fetch(ctx, params).await?,
         "openalex" => openalex::fetch(ctx, params).await?,
+        follow::CITATIONS => follow::fetch_citations(ctx, params).await?,
+        follow::AUTHOR => follow::fetch_author(ctx, params).await?,
         "semantic_scholar" => semantic_scholar::fetch(ctx, params).await?,
         "pubmed" => pubmed::fetch(ctx, params).await?,
         "crossref" => crossref::fetch(ctx, params).await?,
@@ -104,6 +122,19 @@ pub async fn fetch(kind: &str, ctx: &FetchCtx, params: &Value) -> Result<Vec<New
         _ => anyhow::bail!("Unknown source type \"{kind}\""),
     };
     Ok(util::finalize(kind, items, ctx.since, ctx.max_results))
+}
+
+/// Finds a paper on OpenAlex with its first authors, to follow its citations or authors.
+/// Waits for other OpenAlex requests like a source of that kind.
+pub async fn resolve_paper(ctx: &FetchCtx, work: &WorkRef) -> Result<FollowTargets> {
+    let _one_at_a_time = kind_lock("openalex").lock_owned().await;
+    follow::resolve_paper(ctx, work).await
+}
+
+/// OpenAlex authors matching a name, ORCID or author id, to follow their new work.
+pub async fn search_authors(ctx: &FetchCtx, query: &str) -> Result<Vec<FollowAuthor>> {
+    let _one_at_a_time = kind_lock("openalex").lock_owned().await;
+    follow::search_authors(ctx, query).await
 }
 
 /// Download a PDF (or other document) to `dest_dir/<file_stem>.pdf`.
@@ -140,7 +171,7 @@ mod tests {
     #[test]
     fn registry_is_well_formed() {
         let reg = registry();
-        assert_eq!(reg.len(), 11);
+        assert_eq!(reg.len(), 13);
         let mut kinds = HashSet::new();
         for info in &reg {
             assert!(kinds.insert(info.kind.clone()), "duplicate kind {}", info.kind);
@@ -156,6 +187,16 @@ mod tests {
                     info.kind
                 );
             }
+        }
+    }
+
+    #[test]
+    fn follow_kinds_share_the_openalex_lock() {
+        assert!(Arc::ptr_eq(&kind_lock("citations"), &kind_lock("openalex")));
+        assert!(Arc::ptr_eq(&kind_lock("author"), &kind_lock("openalex")));
+        assert!(!Arc::ptr_eq(&kind_lock("arxiv"), &kind_lock("openalex")));
+        for kind in FOLLOW_KINDS {
+            assert!(research_kinds().iter().any(|k| k == kind));
         }
     }
 
@@ -194,6 +235,8 @@ mod tests {
             "pubmed",
             "google_news",
             "semantic_scholar",
+            "citations",
+            "author",
         ] {
             assert!(fetch(kind, &c, &serde_json::json!({})).await.is_err(), "{kind} should fail without params");
         }

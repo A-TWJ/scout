@@ -1,0 +1,110 @@
+import * as DM from "@radix-ui/react-dropdown-menu";
+import { Check, ChevronDown, Quote, RefreshCw, UserPlus } from "lucide-react";
+import { useEffect, useState } from "react";
+import { api, errMsg } from "../../../lib/api";
+import type { FollowKind, FollowTargets, Item } from "../../../lib/types";
+import { menuContent, menuItem, menuLabel, menuSeparator } from "../../layout/menu";
+import { Spinner } from "../../ui";
+import { followSource } from "../actions";
+
+/** Ids that name a paper (DOI, arXiv, OpenAlex, PubMed, Semantic Scholar). */
+const PAPER_ID = /^(doi|arxiv|openalex|pubmed|s2):/;
+
+export function isFollowable(item: Item): boolean {
+  return PAPER_ID.test(item.externalId);
+}
+
+/** "Follow" dropdown on research items: the paper's new citations, or an author's new work. */
+export function FollowMenu({ item }: { item: Item }) {
+  const [targets, setTargets] = useState<FollowTargets | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setTargets(null);
+    setError(null);
+  }, [item.id]);
+
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setTargets(await api.followTargets(item.id));
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const follow = async (kind: FollowKind, id: string, name: string) => {
+    if (!(await followSource(item.topicId, kind, id, name))) return;
+    setTargets((t) =>
+      t && {
+        paper: t.paper && kind === "citations" && t.paper.id === id ? { ...t.paper, following: true } : t.paper,
+        authors: t.authors.map((a) => (kind === "author" && a.id === id ? { ...a, following: true } : a)),
+      },
+    );
+  };
+
+  const paper = targets?.paper;
+
+  return (
+    <DM.Root onOpenChange={(open) => open && !targets && !loading && void load()}>
+      <DM.Trigger asChild>
+        <button className="flex h-7 items-center gap-1 rounded-md px-2 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg data-[state=open]:bg-hover">
+          Follow <ChevronDown size={12} />
+        </button>
+      </DM.Trigger>
+      <DM.Portal>
+        <DM.Content side="bottom" align="end" sideOffset={4} className={`${menuContent} max-w-[340px]`}>
+          <DM.Label className={menuLabel}>Get new items from OpenAlex</DM.Label>
+          {loading && (
+            <div className="flex items-center gap-2 px-2 py-1.5 text-[12.5px] text-muted">
+              <Spinner /> Looking up the paper…
+            </div>
+          )}
+          {error && (
+            <>
+              <div className="px-2 py-1.5 text-[12px] leading-snug text-muted">{error}</div>
+              <DM.Item
+                className={menuItem}
+                onSelect={(e) => {
+                  e.preventDefault();
+                  void load();
+                }}
+              >
+                <RefreshCw size={13} /> Try again
+              </DM.Item>
+            </>
+          )}
+          {targets && (
+            <>
+              {paper ? (
+                <DM.Item className={menuItem} disabled={paper.following} onSelect={() => void follow("citations", paper.id, paper.title)}>
+                  {paper.following ? <Check size={13} /> : <Quote size={13} />}
+                  {paper.following ? "Following citations of this paper" : "Follow citations of this paper"}
+                </DM.Item>
+              ) : (
+                <div className="px-2 py-1.5 text-[12px] text-muted">This paper isn't on OpenAlex.</div>
+              )}
+              {targets.authors.length > 0 && (
+                <>
+                  <DM.Separator className={menuSeparator} />
+                  <DM.Label className={menuLabel}>Authors</DM.Label>
+                  {targets.authors.map((a) => (
+                    <DM.Item key={a.id} className={menuItem} disabled={a.following} onSelect={() => void follow("author", a.id, a.name)}>
+                      {a.following ? <Check size={13} /> : <UserPlus size={13} />}
+                      <span className="truncate">{a.following ? `Following ${a.name}` : `Follow ${a.name}`}</span>
+                      {a.detail && <span className="ml-auto max-w-[140px] truncate pl-3 text-[11px] text-faint">{a.detail}</span>}
+                    </DM.Item>
+                  ))}
+                </>
+              )}
+            </>
+          )}
+        </DM.Content>
+      </DM.Portal>
+    </DM.Root>
+  );
+}
