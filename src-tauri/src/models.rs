@@ -603,6 +603,50 @@ pub struct ApiKeyInfo {
     pub url: String,
 }
 
+/// A paper that can be followed for new citations (OpenAlex work).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FollowPaper {
+    /// OpenAlex work id, e.g. "W2741809807".
+    pub id: String,
+    pub title: String,
+    pub year: Option<i32>,
+    /// The topic already has a source following it.
+    pub following: bool,
+}
+
+/// An author who can be followed for new work (OpenAlex author).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FollowAuthor {
+    /// OpenAlex author id, e.g. "A5023888391".
+    pub id: String,
+    pub name: String,
+    /// Bare ORCID, e.g. "0000-0002-1825-0097".
+    pub orcid: Option<String>,
+    /// Short context for telling namesakes apart: institution, number of works.
+    pub detail: String,
+    pub following: bool,
+}
+
+/// What an item's paper offers to follow: the paper itself and its first authors.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FollowTargets {
+    pub paper: Option<FollowPaper>,
+    pub authors: Vec<FollowAuthor>,
+}
+
+/// Result of following a paper or author from the reader.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FollowResult {
+    /// The topic as saved.
+    pub topic: Topic,
+    /// False when the topic already followed it (nothing changed).
+    pub added: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ChannelInfo {

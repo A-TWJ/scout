@@ -126,6 +126,12 @@ export function SourcesSection({ topic, set }: SectionProps) {
 
 /** A short human summary of the non-empty params, e.g. "categories: cs.AR, cs.LG". */
 function paramSummary(s: SourceConfig, info: SourceInfo | undefined): string {
+  if (s.kind === "citations" || s.kind === "author") {
+    const name = String((s.kind === "citations" ? s.params?.title : s.params?.name) ?? "");
+    const id = String((s.kind === "citations" ? s.params?.workId : s.params?.authorId) ?? "");
+    if (!id) return "Not set up yet";
+    return [name, `OpenAlex ${id}`].filter(Boolean).join(" · ");
+  }
   const parts: string[] = [];
   for (const [k, v] of Object.entries(s.params ?? {})) {
     if (v == null || v === "" || v === false || (Array.isArray(v) && v.length === 0)) continue;

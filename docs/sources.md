@@ -10,7 +10,7 @@ A source is one place Scout looks for new items. Each topic can have any number 
 - **Duplicates and coverage.** An item already stored in the topic (same stable id, such as `arxiv:2401.01234` or `doi:10.1000/xyz`, from the same kind of source) is skipped. When another source reports the same work or story, it is linked to the first item as a copy instead of appearing twice. See [Same story from several sources](#same-story-from-several-sources).
 - **Excluded keywords** drop items before triage, whatever source they came from.
 - **Politeness.** Every request has a timeout and identifies itself as Scout. Set a **contact email** in Settings: it is added to the User-Agent and passed to Crossref and PubMed, which give better service to clients that identify themselves. See [Rate limits](#rate-limits) below.
-- **API keys.** OpenAlex, Semantic Scholar, PubMed and GitHub accept an optional key that raises their limits. Enter it once in **Settings → General → Source API keys**; it is stored in the OS keychain and used by every topic.
+- **API keys.** OpenAlex, Semantic Scholar, PubMed and GitHub accept an optional key that raises their limits. Enter it once in **Settings → General → Source API keys**; it is stored in the OS keychain and used by every topic. The OpenAlex key is also used by the citation and author sources.
 - **Documents.** When an item links to a PDF (arXiv, open-access papers), Scout can download it for deep analysis, following the topic's download policy.
 
 ## Same story from several sources
@@ -36,6 +36,8 @@ Copies are not triaged, analyzed or notified on their own, so they cost nothing.
 | ------- | ---- | -------- | ------------- | ------- |
 | `arxiv` | arXiv | research | yes | no |
 | `openalex` | OpenAlex | research | yes | optional |
+| `citations` | New citations of a paper | research | no | OpenAlex key, optional |
+| `author` | New work by an author | research | no | OpenAlex key, optional |
 | `semantic_scholar` | Semantic Scholar | research | yes | optional (recommended) |
 | `pubmed` | PubMed | research | yes | optional |
 | `crossref` | Crossref | research | yes | no |
@@ -53,7 +55,7 @@ The kind id is what appears in topic export files (`sources[].kind`), and the pa
 Every service limits how often an app may call it. Scout stays within the published limits on its own:
 
 - Topics are scanned one at a time, at most every 15 minutes each (every 6 hours by default).
-- Two sources of the same kind never query their service at the same time, even within one topic.
+- Two sources of the same kind never query their service at the same time, even within one topic. The citation and author sources count as OpenAlex here: all OpenAlex requests of Scout run one at a time.
 - A "too many requests" (429) or "temporarily unavailable" (503) answer is retried up to three times, waiting as long as the server asks (up to 30 seconds).
 - RSS feeds are fetched conditionally: when a feed has not changed since the last scan, the server answers without sending it again.
 
@@ -61,6 +63,7 @@ Every service limits how often an app may call it. Scout stays within the publis
 | ------ | ------------------- | ---------- | ----- |
 | arXiv | 1 request every 3 seconds, one connection at a time | no keys | Queries and PDF downloads from arxiv.org are paced 3 seconds apart across all topics. |
 | OpenAlex | about 100 searches a day and 10 requests per second per network | about 1,000 searches a day, 30 per second ([free key](https://help.openalex.org/api/authentication/)) | 1 request per scan. |
+| OpenAlex citations and authors | the OpenAlex limits; these are filtered listings, not searches | same as OpenAlex | 1 request per followed paper or author per scan (2 when the paper is given by DOI or arXiv id instead of its OpenAlex id), queued behind every other OpenAlex request. Looking up a paper or author to follow is 1 request. |
 | Semantic Scholar | one pool shared by every keyless app, refused when busy | 1 request per second of your own ([request a key](https://www.semanticscholar.org/product/api#api-key-form)) | 1 request per scan. |
 | PubMed | 3 requests per second | 10 per second ([NCBI account settings](https://account.ncbi.nlm.nih.gov/settings/)) | 2 requests per scan, one after the other. |
 | Crossref | 1 search per second, one at a time | with a contact email: 3 per second, 3 at a time | 1 request per scan. |
@@ -92,6 +95,32 @@ Over 250 million scholarly works (journals, conferences, preprints, books) from 
 | Search query | `query` | text | empty | Leave empty to search for any of the topic keywords. Supports `AND`, `OR`, `NOT` and `"quoted phrases"`, e.g. `"solid-state battery" AND (electrolyte OR anode)`. |
 | Open access only | `openAccessOnly` | on/off | off | Only works with a free full text, so they can be downloaded and analyzed in depth. |
 | Work type | `workType` | select | Any | `article`, `preprint`, `review`, `book-chapter`, `dissertation` or `dataset`. |
+
+## New citations of a paper
+
+New works that cite one paper, from OpenAlex's citation graph, newest first. Use it to see who builds on a paper that matters to you.
+
+The easiest way to set it up is from the reader: on a paper, open **Follow** and pick **Follow citations of this paper**. Scout looks the paper up on OpenAlex (by DOI, arXiv id or OpenAlex id, else by its exact title) and adds this source to the item's topic. In the topic editor, **Add source → New citations of a paper** takes a DOI, an arXiv id (`arXiv:1706.03762`), an OpenAlex id or URL, or the paper's exact title, and shows which paper it found.
+
+| Parameter | Key | Type | Default | Description |
+| --------- | --- | ---- | ------- | ----------- |
+| Paper | `workId` | text | required | The followed paper: its OpenAlex work id (`W2741809807`), DOI or arXiv id. An OpenAlex id saves one request per scan. |
+| Paper title | `title` | text | empty | Shown in the source list and as the items' source. Not used for the search. |
+
+Citations reach OpenAlex when the citing work is indexed, often days or weeks after it appears. Only citing works published within the look-back window are collected, so a long look-back (for example 60 days) suits this source.
+
+## New work by an author
+
+New papers, preprints and other works by one author, from OpenAlex, newest first.
+
+From the reader: on a paper, open **Follow** and pick one of its authors (up to the first 10 are listed). In the topic editor, **Add source → New work by an author** searches OpenAlex by name or ORCID and lists the matches with their institution and number of works, so you can tell namesakes apart.
+
+| Parameter | Key | Type | Default | Description |
+| --------- | --- | ---- | ------- | ----------- |
+| Author | `authorId` | text | required | The followed author: their OpenAlex author id (`A5023888391`) or ORCID (`0000-0002-1825-0097`). |
+| Author name | `name` | text | empty | Shown in the source list and as the items' source. Not used for the search. |
+
+Following the same paper or author twice in one topic is not possible: the reader shows **Following** instead. Items from these sources are mapped exactly like OpenAlex search results, so a work that also arrives from arXiv or the OpenAlex search is grouped with it. These two kinds are never added by "describe a topic in one sentence", since they need exact ids.
 
 ## Semantic Scholar
 

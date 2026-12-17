@@ -120,6 +120,10 @@ The conversation is saved with the item, so you can come back to it, and follow-
 
 Each question is one deep-model call, counted in the usage meter under the topic. Every question resends the document, so on Anthropic it is placed in a cached prompt block: follow-up questions within a few minutes are charged at the much lower cache-read price. OpenAI and other providers with automatic prompt caching benefit the same way. The panel is disabled until an AI provider with a key is set up.
 
+## Following a paper or an author
+
+On a paper (an item with a DOI, arXiv, OpenAlex, PubMed or Semantic Scholar id), the reader's **Follow** menu looks the paper up on OpenAlex and offers **Follow citations of this paper** and **Follow** for each of its first 10 authors. Picking one adds a **New citations of a paper** or **New work by an author** source to the item's topic and saves it, so new citing works or new works by that author arrive with the topic's next scans and are scored like any other item. What the topic already follows shows as **Following**; nothing is added twice. Remove or pause these sources in the topic editor like any other. See [Sources](sources.md#new-citations-of-a-paper).
+
 ## Sharing topics
 
 **Export** writes a topic as JSON: description, profile, keywords, sources, scoring, automation and notification rules. It contains no API keys or channel secrets. **Import** reads such a file into a new topic, so you can share good setups with colleagues or across machines.

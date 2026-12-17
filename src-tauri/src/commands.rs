@@ -11,7 +11,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::core::db::{config, items, logs, topics};
 use crate::core::item_ops::DocTarget;
 use crate::core::jobs::{self, JobKind};
-use crate::core::{ask, channel_ops, item_ops, providers, scheduler, source_keys, topic_ops, updates, Core};
+use crate::core::{ask, channel_ops, follow, item_ops, providers, scheduler, source_keys, topic_ops, updates, Core};
 use crate::models::*;
 use crate::{ai, notify, sources};
 
@@ -117,6 +117,32 @@ pub async fn set_source_key(core: St<'_>, kind: String, key: String) -> Res<()> 
 #[tauri::command]
 pub async fn preview_source(core: St<'_>, kind: String, params: Value, keywords: Vec<String>) -> Res<Vec<NewItem>> {
     item_ops::preview(&core, &kind, params, keywords).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn follow_targets(core: St<'_>, item_id: ItemId) -> Res<FollowTargets> {
+    follow::item_targets(&core, item_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn resolve_paper(core: St<'_>, input: String) -> Res<FollowTargets> {
+    follow::resolve_paper(&core, &input).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn search_authors(core: St<'_>, query: String) -> Res<Vec<FollowAuthor>> {
+    follow::search_authors(&core, &query).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn follow_source(
+    core: St<'_>,
+    topic_id: TopicId,
+    kind: String,
+    id: String,
+    name: String,
+) -> Res<FollowResult> {
+    follow::follow(&core, topic_id, &kind, &id, &name).await.map_err(err)
 }
 
 // ------------------------------------------------------------------ items

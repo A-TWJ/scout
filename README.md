@@ -18,7 +18,7 @@ Scout is a desktop app that keeps up with a field so you don't have to. Describe
 ## Features
 
 - **Plain-language topics.** One sentence in, a complete topic out: reader profile, keywords, excluded keywords, sources and scoring criteria. Edit anything, preview any source before saving.
-- **11 kinds of sources.** arXiv, OpenAlex, Semantic Scholar, PubMed, Crossref, RSS/Atom, Google News, Hacker News, Reddit, GitHub (repository search and releases) and YouTube.
+- **13 kinds of sources.** arXiv, OpenAlex, Semantic Scholar, PubMed, Crossref, RSS/Atom, Google News, Hacker News, Reddit, GitHub (repository search and releases) and YouTube, plus following a paper's new citations or an author's new work.
 - **Two-stage scoring.** Cheap triage of every new item (relevance, Value, Risk, a one-liner and tags), then deep analysis of the full document on demand or automatically: TL;DR, key points, claims, red flags, a risk breakdown, questions to verify and a read priority.
 - **Bring your own AI.** Anthropic Claude, OpenAI, OpenRouter, Ollama, LM Studio or any OpenAI-compatible endpoint, with separate models for triage and deep analysis.
 - **11 notification channels.** Desktop, Telegram, Discord, Slack, Microsoft Teams, Email (SMTP), ntfy, Gotify, Pushover, Matrix and generic webhooks, with per-topic thresholds, instant, per-scan, daily or weekly delivery, quiet hours and a rate limit.
@@ -151,6 +151,8 @@ High Value with low Risk is what you read first. High Value with high Risk is in
 | ------ | ------------- |
 | arXiv | Preprints in physics, CS, math, biology, finance and more |
 | OpenAlex | Papers, articles and preprints across all of science |
+| New citations of a paper | New works citing a paper you follow (via OpenAlex) |
+| New work by an author | New papers by an author you follow (via OpenAlex) |
 | Semantic Scholar | Papers with citation data, across all fields |
 | PubMed | Biomedical and life-science literature |
 | Crossref | Journal articles, books and proceedings by DOI metadata |

@@ -51,6 +51,8 @@ Each source kind is described by a `SourceInfo` in the registry: its `kind` id (
 
 `fetch(kind, ctx, params)` returns `NewItem`s. The `FetchCtx` carries the shared HTTP client, the earliest publication date (`since`, from the topic's look-back window), the result limit, the topic keywords and the optional contact email. Every item gets a globally stable `externalId` such as `arxiv:2401.01234`, `doi:10.1000/xyz` or `hn:123`.
 
+Two kinds follow one OpenAlex entity instead of searching: `citations` (works citing a paper) and `author` (works by an author). They share OpenAlex's lock and API key. `resolve_paper` and `search_authors` find the ids to follow, and `core/follow.rs` adds such a source to a topic without duplicates.
+
 `download_document` fetches a PDF for deep analysis and returns nothing when a URL turns out to be a landing page rather than a document.
 
 ### `ai`

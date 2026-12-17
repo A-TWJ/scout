@@ -91,7 +91,9 @@ pub async fn generate(core: &Arc<Core>, description: &str) -> Result<Topic> {
         return Err(anyhow!("Describe the topic in a sentence first."));
     }
     let client = providers::active_client(core).await?;
-    let registry = sources::registry();
+    // Following a paper or author needs real OpenAlex ids, which a model cannot know.
+    let registry: Vec<_> =
+        sources::registry().into_iter().filter(|s| !sources::FOLLOW_KINDS.contains(&s.kind.as_str())).collect();
     let (draft, usage) = ai::generate_topic(&client, description, &registry).await?;
     providers::record_usage(core, None, &client.config, "generate", &usage).await;
     let base = template(core).await?;

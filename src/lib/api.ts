@@ -10,6 +10,10 @@ import type {
   ChatMessage,
   ExportFormat,
   Feedback,
+  FollowAuthor,
+  FollowKind,
+  FollowResult,
+  FollowTargets,
   Item,
   ItemFilter,
   ItemId,
@@ -59,6 +63,15 @@ export const api = {
   /** Runs one source once and returns what it would fetch, without saving. */
   previewSource: (kind: string, params: Record<string, unknown>, keywords: string[]) =>
     invoke<NewItemPreview[]>("preview_source", { kind, params, keywords }),
+  /** The item's paper on OpenAlex and its first authors, marked when its topic follows them. */
+  followTargets: (itemId: ItemId) => invoke<FollowTargets>("follow_targets", { itemId }),
+  /** Looks up a DOI, arXiv id, OpenAlex id or URL, or an exact title on OpenAlex. */
+  resolvePaper: (input: string) => invoke<FollowTargets>("resolve_paper", { input }),
+  /** OpenAlex authors matching a name, ORCID or author id. */
+  searchAuthors: (query: string) => invoke<FollowAuthor[]>("search_authors", { query }),
+  /** Adds a source following this paper (id: OpenAlex work id) or author to the topic and saves it. */
+  followSource: (topicId: TopicId, kind: FollowKind, id: string, name: string) =>
+    invoke<FollowResult>("follow_source", { topicId, kind, id, name }),
 
   // ---- items
   listItems: (filter: ItemFilter) => invoke<ItemRow[]>("list_items", { filter }),

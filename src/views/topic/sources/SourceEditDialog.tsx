@@ -5,6 +5,7 @@ import { DynamicForm, cleanParams, missingRequired } from "../../../components/D
 import { Label, Note } from "../../../components/forms/layout";
 import { Button, Dialog, Input } from "../../../components/ui";
 import type { SourceConfig, SourceInfo } from "../../../lib/types";
+import { FOLLOW_KINDS, FollowPicker, followLabel } from "./FollowPicker";
 import { SourcePreviewDialog } from "./SourcePreviewDialog";
 
 /** Edit one source's label and params. Changes apply to the topic draft only. */
@@ -26,6 +27,7 @@ export function SourceEditDialog({
   const [draft, setDraft] = useState(source);
   const [preview, setPreview] = useState(false);
   const fields = info?.fields ?? [];
+  const follows = FOLLOW_KINDS.includes(draft.kind);
 
   useEffect(() => setDraft(source), [source]);
 
@@ -73,7 +75,21 @@ export function SourceEditDialog({
             </Note>
           )}
           {!info && <Note tone="warn">This source type isn't available in this version of Scout.</Note>}
-          <DynamicForm fields={fields} values={draft.params} onChange={(params) => setDraft({ ...draft, params })} />
+          {follows ? (
+            <FollowPicker
+              kind={draft.kind}
+              params={draft.params}
+              onPick={(params, label) =>
+                setDraft((d) => {
+                  const previous = followLabel(d.kind, String(d.params.title ?? d.params.name ?? ""));
+                  const keepLabel = d.label.trim() && d.label !== info?.name && d.label !== previous;
+                  return { ...d, params: { ...d.params, ...params }, label: keepLabel ? d.label : label };
+                })
+              }
+            />
+          ) : (
+            <DynamicForm fields={fields} values={draft.params} onChange={(params) => setDraft({ ...draft, params })} />
+          )}
         </div>
       </Dialog>
       <SourcePreviewDialog
