@@ -79,6 +79,7 @@ Each channel kind is described by a `ChannelInfo` with its fields and Markdown s
 - **Dispatch**: groups qualifying items per topic and mode, applies quiet hours and the hourly rate limit, and sends to the topic's channels.
 - **Tray, autostart, single instance**: Scout keeps running in the tray when the window is closed (if enabled) and only one instance runs at a time.
 - **CLI**: `scout scan` and `scout topics` reuse the same pipeline with an `EventSink` that prints to stdout.
+- **Updates**: `check_updates` asks the GitHub releases API for the latest version and whether this copy can install it in place (`installable`: Windows, macOS and the Linux AppImage, not `.deb`/`.rpm`). The UI then installs through the Tauri updater plugin, which reads `latest.json` from the latest release, verifies the download against the public key in `tauri.conf.json`, installs it and restarts through the process plugin. Otherwise it links to the release page.
 
 ## Data flow of a scan
 

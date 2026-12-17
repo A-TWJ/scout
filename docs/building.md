@@ -81,6 +81,12 @@ The installers end up in `src-tauri/target/release/bundle/`:
 | macOS | `dmg/Scout_<version>_<arch>.dmg`, `macos/Scout.app` |
 | Linux | `appimage/Scout_<version>_amd64.AppImage`, `deb/Scout_<version>_amd64.deb`, `rpm/Scout-<version>-1.x86_64.rpm` |
 
+Because `bundle.createUpdaterArtifacts` is on, the build also writes signed update bundles (`.sig` files, and `macos/Scout.app.tar.gz` on macOS), which needs the release signing key in `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). Without it, skip them:
+
+```sh
+npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
+```
+
 Build one format only with `--bundles`, for example `npm run tauri build -- --bundles deb`. For a specific macOS architecture use `npm run tauri build -- --target aarch64-apple-darwin` (or `x86_64-apple-darwin`); the output is then under `src-tauri/target/<target>/release/bundle/`.
 
 ## Continuous integration
@@ -103,15 +109,31 @@ The Rust job creates a placeholder `dist/` folder because Tauri embeds the front
    git push origin v0.1.0
    ```
 
-4. [`.github/workflows/release.yml`](../.github/workflows/release.yml) checks that the tag matches the three version numbers, builds on macOS (Apple Silicon and Intel), Linux and Windows, and attaches the installers to a **draft** release named "Scout vX.Y.Z", with their SHA-256 checksums in the notes.
-5. Review the draft on GitHub, paste the changelog section into the notes if you like, and publish it.
+4. [`.github/workflows/release.yml`](../.github/workflows/release.yml) checks that the tag matches the three version numbers, builds on macOS (Apple Silicon and Intel), Linux and Windows, and attaches the installers to a **draft** release named "Scout vX.Y.Z", with their SHA-256 checksums in the notes. It also attaches the signed update bundles and `latest.json`, the manifest the in-app updater reads.
+5. Review the draft on GitHub, paste the changelog section into the notes if you like, and publish it. Installed copies see the update only once the release is published, because they read `releases/latest/download/latest.json`.
+
+### Update signing
+
+In-app updates are verified with a [minisign](https://jedisct1.github.io/minisign/) key pair. The public key is `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`; the private key and its password are the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. A tag build fails right away if the key secret is missing; a manual run without it builds without the update bundles.
+
+The update bundles per platform, and their keys in `latest.json`:
+
+| Key | File |
+| --- | ---- |
+| `windows-x86_64` | `Scout_<version>_x64-setup.exe` (NSIS) |
+| `windows-x86_64-msi` | `Scout_<version>_x64_en-US.msi`, for copies installed from the `.msi` |
+| `darwin-aarch64`, `darwin-x86_64` | `Scout_<version>_aarch64.app.tar.gz`, `Scout_<version>_x64.app.tar.gz` (renamed from `Scout.app.tar.gz`) |
+| `linux-x86_64` | `Scout_<version>_amd64.AppImage` |
+
+Keep the private key safe: if it is lost, installed copies can't accept updates signed with a new key and every user has to install the next version by hand.
 
 You can also start the release workflow by hand from the Actions tab ("Run workflow"). That builds every platform and keeps the installers as downloadable workflow artifacts for 14 days, without creating a release. It's a good way to test a build before tagging.
 
 ### How the release workflow is secured
 
 - The build jobs run third-party code (npm and Cargo build scripts), so they get a read-only token, start from a clean machine and use no shared caches.
-- Only the final publish job can write to the repository. It runs no third-party code: it downloads the built installers and creates the draft release with the GitHub CLI.
+- Only the final publish job can write to the repository. It runs no third-party code: it downloads the built installers, writes `latest.json` with `jq` and creates the draft release with the GitHub CLI.
+- The update signing key is passed only to the build step, which needs it to sign the update bundles.
 - Every action in both workflows is pinned to a full commit SHA, and Dependabot keeps those pins up to date. The repository also requires SHA pinning.
 - `main` and release tags (`v*`) are protected against force-pushes and deletion, so a published release can't be silently replaced.
 
@@ -135,7 +157,9 @@ The repository slug `A-TWJ/scout` appears in these places. Change them all when 
 | `SECURITY.md` | private vulnerability reporting link |
 | `.github/ISSUE_TEMPLATE/config.yml` | security advisory and Discussions links |
 | `src-tauri/Cargo.toml` | `repository` |
-| `src-tauri/src/core/app.rs` | `REPO_URL`, used by the update check and in links |
+| `src-tauri/src/core/app.rs` | `REPO_URL`, used in links and the User-Agent |
+| `src-tauri/src/core/updates.rs` | `REPO_SLUG`, used by the update check |
+| `src-tauri/tauri.conf.json` | `plugins.updater.endpoints`; also replace `plugins.updater.pubkey` with your own key (`npx tauri signer generate`) |
 | `src-tauri/src/sources/util.rs`, `src-tauri/src/notify/http.rs`, `src-tauri/src/ai/http.rs` | the HTTP User-Agent `Scout/<version> (+https://github.com/A-TWJ/scout)` |
 | `src-tauri/src/ai/openai.rs` | the `HTTP-Referer` header sent to OpenRouter |
 | `src-tauri/src/notify/render.rs` | the link in test notifications |

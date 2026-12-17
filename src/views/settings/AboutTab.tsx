@@ -1,8 +1,9 @@
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
-import { ExternalLink, FolderOpen, CodeXml, KeyRound, HardDrive, Send } from "lucide-react";
+import { Download, ExternalLink, FolderOpen, CodeXml, KeyRound, HardDrive, Send } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Logo } from "../../components/forms/brand";
+import { showUpdate } from "../../components/layout/UpdateDialog";
 import { Group, Row } from "../../components/forms/layout";
 import { Badge, Button } from "../../components/ui";
 import { api, errMsg } from "../../lib/api";
@@ -85,7 +86,8 @@ function UpdateRow() {
     try {
       const u = await api.checkUpdates();
       setInfo(u);
-      if (!u.available) toast.success(`You're on the latest version (${u.current})`);
+      if (u.available) showUpdate(u);
+      else toast.success(`You're on the latest version (${u.current})`);
     } catch (e) {
       toast.error(`Couldn't check for updates: ${errMsg(e)}`);
     } finally {
@@ -108,9 +110,9 @@ function UpdateRow() {
         )
       }
     >
-      {info?.available && info.url && (
-        <Button variant="primary" icon={<ExternalLink size={13} />} onClick={() => open(info.url)}>
-          Get {info.latest}
+      {info?.available && (
+        <Button variant="primary" icon={<Download size={13} />} onClick={() => showUpdate(info)}>
+          Update to {info.latest}
         </Button>
       )}
       <Button loading={checking} onClick={check}>

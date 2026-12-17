@@ -3,10 +3,10 @@ import * as RTooltip from "@radix-ui/react-tooltip";
 import { useEffect, useRef } from "react";
 import { Toaster, toast } from "sonner";
 import { AppShell } from "./components/layout/AppShell";
+import { UpdateDialog, showUpdate } from "./components/layout/UpdateDialog";
 import { useBackendEvents } from "./hooks/useBackendEvents";
 import { useGlobalHotkeys } from "./hooks/useHotkeys";
 import { useTheme } from "./hooks/useTheme";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errMsg } from "./lib/api";
 import { useApp } from "./lib/store";
 import InboxView from "./views/inbox/InboxView";
@@ -32,6 +32,7 @@ export default function App() {
           {route.name === "inbox" && <InboxView />}
         </AppShell>
       )}
+      <UpdateDialog />
       <Toaster
         theme={theme}
         position="bottom-right"
@@ -74,7 +75,7 @@ function useInitialLoad() {
                 toast(`Scout ${u.latest} is available`, {
                   description: `You have ${u.current}.`,
                   duration: 15000,
-                  action: { label: "Download", onClick: () => void openUrl(u.url).catch(() => {}) },
+                  action: { label: "Update", onClick: () => showUpdate(u) },
                 });
             })
             .catch(() => {});

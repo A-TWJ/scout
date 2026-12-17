@@ -28,6 +28,7 @@ Scout is a desktop app that keeps up with a field so you don't have to. Describe
 - **Cost under control.** A usage meter per topic, model and day, and a monthly budget warning.
 - **Private by design.** Keys in the OS keychain, data in a local SQLite database, no account, no server, no telemetry.
 - **Always on, never in the way.** Runs in the tray, starts with your computer if you like, scans on a schedule, and has a headless CLI for cron jobs.
+- **One-click updates.** Scout tells you when a new version is out, shows what changed, and downloads, verifies and installs it for you.
 
 ## Screenshots
 
@@ -111,6 +112,14 @@ sudo dnf install ./Scout-*.x86_64.rpm
 
 Scout stores keys through the Secret Service API, so a keyring such as GNOME Keyring or KWallet should be running (it is on most desktops).
 
+### Updating
+
+When a new version is out, Scout shows a notice on start (turn it off in **Settings → General → Check for updates**), and **Settings → About → Check now** looks on demand. Click **Update**, read what changed, then **Download and install**: Scout downloads the new version, checks its signature, installs it and restarts. Nothing is installed without that click.
+
+- **Windows** and **macOS**: updates install in place, from the `.exe`, `.msi` or `.dmg` install alike.
+- **Linux**: the AppImage updates itself. The `.deb` and `.rpm` packages can't, so Scout links to the release page instead; install the new package the same way as the first one.
+- **Coming from 0.2.x?** Versions before 0.3.0 can only link to the release page. Install 0.3.0 by hand once (over your current install; your data is kept), and later updates are one click.
+
 ## Quick start
 
 1. **Connect your AI.** On first launch, pick a provider and paste your API key, or point Scout at a local Ollama or LM Studio server. Press **Test**.
@@ -179,7 +188,7 @@ Setup, model choice and cost estimates: [docs/ai-providers.md](docs/ai-providers
 
 ## Privacy
 
-Scout has no server and collects nothing. Your topics, items, analyses and documents stay in a local database on your computer; API keys and channel secrets are kept in the operating system's keychain. Scout only talks to the sources you enabled, the AI provider you chose, the notification channels you set up, and GitHub for the optional update check. With a local model, even the AI step stays on your machine. Details: [docs/privacy.md](docs/privacy.md).
+Scout has no server and collects nothing. Your topics, items, analyses and documents stay in a local database on your computer; API keys and channel secrets are kept in the operating system's keychain. Scout only talks to the sources you enabled, the AI provider you chose, the notification channels you set up, and GitHub for the optional update check and the updates you choose to install. With a local model, even the AI step stays on your machine. Details: [docs/privacy.md](docs/privacy.md).
 
 ## Command line
 
@@ -202,6 +211,8 @@ npm install
 npm run tauri dev      # run in development
 npm run tauri build    # build installers into src-tauri/target/release/bundle/
 ```
+
+Release builds also produce signed update bundles. Without the release signing key, build with `npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'` (see [docs/building.md](docs/building.md#build-installers)).
 
 Full instructions, including the Linux packages and how releases are made: [docs/building.md](docs/building.md). How the code fits together: [docs/architecture.md](docs/architecture.md).
 
