@@ -470,7 +470,13 @@ mod tests {
         assert_eq!(names, vec!["Lovelace", "Turing"]);
         let it = Item { authors: "Ada Lovelace, Alan Turing, et al.".into(), ..it };
         assert_eq!(creators(&it, "journalArticle").len(), 2);
-        assert!(creators(&Item { authors: String::new(), ..it }, "journalArticle").is_empty());
+        assert!(creators(&Item { authors: String::new(), ..it.clone() }, "journalArticle").is_empty());
+        // A feed's lone "Last, First" author is one person.
+        let it = Item { authors: "Doe, John".into(), ..it };
+        assert_eq!(
+            creators(&it, "blogPost"),
+            vec![json!({"creatorType": "author", "firstName": "John", "lastName": "Doe"})]
+        );
     }
 
     #[test]
