@@ -6,11 +6,11 @@ import { Minus, Plus, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button, Dialog, Tip, cx } from "../../components/ui";
+import { useAiReady } from "../../hooks/useAiReady";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../lib/store";
 import type { Topic, TopicSuggestion } from "../../lib/types";
 import type { TopicPatch } from "./topicMeta";
-import { useAiReady } from "./useAiReady";
 
 /** Matches MIN_FEEDBACK_FOR_SUGGESTIONS in core/topic_ops.rs. */
 const MIN_REACTIONS = 5;

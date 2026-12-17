@@ -7,6 +7,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   Channel,
   ChannelInfo,
+  ChatMessage,
   ExportFormat,
   Feedback,
   Item,
@@ -73,6 +74,11 @@ export const api = {
   analyzeItems: (ids: ItemId[]) => invoke<void>("analyze_items", { ids }),
   /** Download the document if needed, then open it with the OS viewer. Returns the path. */
   openDocument: (id: ItemId) => invoke<string>("open_document", { id }),
+  /** The questions and answers about an item, oldest first. */
+  itemChat: (itemId: ItemId) => invoke<ChatMessage[]>("item_chat", { itemId }),
+  /** Asks the deep model a question about the item's document; resolves with the whole conversation. */
+  askItem: (itemId: ItemId, question: string) => invoke<ChatMessage[]>("ask_item", { itemId, question }),
+  clearItemChat: (itemId: ItemId) => invoke<void>("clear_item_chat", { itemId }),
   /** Mark every item of a topic (or all topics) read. */
   markAllRead: (topicId: TopicId | null) => invoke<void>("mark_all_read", { topicId }),
   /** Writes the export file and returns its path. */

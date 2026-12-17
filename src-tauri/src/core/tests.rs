@@ -86,3 +86,16 @@ async fn scan_without_sources_finishes_and_sets_last_scan() {
     assert_ne!(copy.id, t.id);
     let _ = core.db.call(|c| items::list(c, &ItemFilter::default())).await.unwrap();
 }
+
+#[tokio::test]
+async fn failed_question_stores_nothing() {
+    let (core, _) = core();
+    let t = topic_ops::save(&core, Topic { name: "T".into(), ..Default::default() }).await.unwrap();
+    let item = NewItem { external_id: "arxiv:1".into(), title: "A study of caches".into(), ..Default::default() };
+    let id = core.db.call(move |c| Ok(items::insert_new(c, t.id, &[item], 1)?.new[0])).await.unwrap();
+    // The seeded provider has no key, so the question fails before any network call.
+    let err = super::ask::ask(&core, id, "Is the code public?").await.unwrap_err();
+    assert!(err.to_string().contains("API key"), "{err}");
+    assert!(super::ask::ask(&core, id, "  ").await.is_err());
+    assert!(super::ask::history(&core, id).await.unwrap().is_empty());
+}

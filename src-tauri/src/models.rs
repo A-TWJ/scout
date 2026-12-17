@@ -479,6 +479,32 @@ pub struct Analysis {
     pub usage: Usage,
 }
 
+/// One message of the conversation about an item ("Ask about this").
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChatMessage {
+    pub id: i64,
+    pub item_id: ItemId,
+    /// "user" | "assistant"
+    pub role: String,
+    /// The question, or the answer as Markdown.
+    pub content: String,
+    /// On answers, what the model read: "full-document" | "extracted-text" | "abstract".
+    pub based_on: Option<String>,
+    /// Unix seconds.
+    pub created_at: i64,
+}
+
+/// The answer to one question about an item. Not sent to the UI as is.
+#[derive(Debug, Clone, Default)]
+pub struct ItemAnswer {
+    /// Markdown.
+    pub text: String,
+    /// "full-document" | "extracted-text" | "abstract"
+    pub based_on: String,
+    pub usage: Usage,
+}
+
 // ------------------------------------------------------------------ AI providers
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]

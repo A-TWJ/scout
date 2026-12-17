@@ -112,6 +112,14 @@ Reactions calibrate future triage of the same topic. When new items are triaged,
 
 Views: all, unread, starred, must-read, analyzed, not analyzed, liked, disliked, archived. You can filter by minimum Value and maximum Risk, search (every word must match the title, authors, venue, source, tags or summaries) and sort by publication date, fetch date, Value or Risk. The same paper or story reported by several sources is shown once, with an **Also on** line listing the other sources (see [Same story from several sources](sources.md#same-story-from-several-sources)). Items can be starred, rated with a thumbs up or down (see [Teaching Scout your taste](#teaching-scout-your-taste)), marked read, archived or deleted, and exported as Markdown, BibTeX, CSV or JSON.
 
+## Asking about an item
+
+The reader has an **Ask about this** panel below the summary. Type a question about the item ("Is the dataset public?", "What hardware did they test on?", "How does this compare to TAGE?") and press Enter (Shift+Enter starts a new line). The deep model answers from the item itself: the full document when Scout has it (downloaded first if needed, read the same way as for deep analysis, natively as a PDF on Anthropic with native PDF on, otherwise as extracted text cut to the same length), the earlier deep analysis if there is one, and the item's metadata and abstract. If the document doesn't contain the answer, the answer says so; anything from outside the item is labeled as such. When no document can be found, Scout answers from the abstract and marks the answer **From the abstract only**.
+
+The conversation is saved with the item, so you can come back to it, and follow-up questions see the recent earlier questions and answers (the last 6 exchanges, fewer on local models). Scout keeps the last 30 exchanges per item. **Clear conversation** deletes it; deleting the item deletes it too.
+
+Each question is one deep-model call, counted in the usage meter under the topic. Every question resends the document, so on Anthropic it is placed in a cached prompt block: follow-up questions within a few minutes are charged at the much lower cache-read price. OpenAI and other providers with automatic prompt caching benefit the same way. The panel is disabled until an AI provider with a key is set up.
+
 ## Sharing topics
 
 **Export** writes a topic as JSON: description, profile, keywords, sources, scoring, automation and notification rules. It contains no API keys or channel secrets. **Import** reads such a file into a new topic, so you can share good setups with colleagues or across machines.

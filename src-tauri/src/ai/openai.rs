@@ -5,7 +5,7 @@ use std::time::Duration;
 use reqwest::Method;
 use serde_json::{json, Value};
 
-use super::call::{api_key, trim_base, ToolCall, ToolOutput};
+use super::call::{api_key, chat_output, trim_base, ChatCall, ChatOutput, ToolCall, ToolOutput};
 use super::error::AiError;
 use super::http::JsonRequest;
 use super::parse;
@@ -185,6 +185,77 @@ pub fn parse_response(resp: &Value, requested_model: &str) -> Result<ToolOutput,
     }
 }
 
+/// The context opens the first user message. Servers with automatic prefix caching
+/// (OpenAI and others) then reuse it for follow-up questions.
+fn chat_body(call: &ChatCall<'_>, tokens: TokenParam) -> Value {
+    let mut messages = vec![json!({ "role": "system", "content": call.system })];
+    for (i, turn) in call.turns().into_iter().enumerate() {
+        let text = if i == 0 {
+            format!(
+                "{}
+
+{}",
+                call.context, turn.text
+            )
+        } else {
+            turn.text
+        };
+        messages.push(json!({ "role": if turn.assistant { "assistant" } else { "user" }, "content": text }));
+    }
+    let mut body = json!({ "model": call.model, "messages": messages });
+    body[tokens.key()] = json!(call.max_tokens);
+    body
+}
+
+pub async fn call_chat(c: &AiClient, call: &ChatCall<'_>) -> Result<ChatOutput, AiError> {
+    let mut tokens =
+        if base(c).contains("api.openai.com") { TokenParam::MaxCompletionTokens } else { TokenParam::MaxTokens };
+    for _ in 0..2 {
+        let body = chat_body(call, tokens);
+        let result = JsonRequest {
+            http: &c.http,
+            method: Method::POST,
+            url: format!("{}/chat/completions", base(c)),
+            headers: headers(c)?,
+            body: Some(&body),
+            timeout: call.timeout,
+            model: Some(call.model),
+        }
+        .send()
+        .await;
+        match result {
+            Ok(resp) => return parse_chat_response(&resp, call.model),
+            Err(AiError::BadRequest(m)) if m.contains("max_tokens") || m.contains("max_completion_tokens") => {
+                tokens = match tokens {
+                    TokenParam::MaxTokens => TokenParam::MaxCompletionTokens,
+                    TokenParam::MaxCompletionTokens => TokenParam::MaxTokens,
+                };
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(AiError::BadRequest("the server rejected both max_tokens and max_completion_tokens".into()))
+}
+
+pub fn parse_chat_response(resp: &Value, requested_model: &str) -> Result<ChatOutput, AiError> {
+    if let Some(err) = resp.get("error").filter(|e| !e.is_null()) {
+        let msg = err.get("message").and_then(Value::as_str).or(err.as_str()).unwrap_or("unknown error");
+        return Err(AiError::BadResponse(msg.to_string()));
+    }
+    let usage = resp.get("usage");
+    let tok = |k: &str| usage.and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);
+    let model = resp.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()).unwrap_or(requested_model);
+    let choice = resp.pointer("/choices/0").ok_or_else(|| AiError::BadResponse("no choices".into()))?;
+    let text = choice.pointer("/message/content").and_then(content_text).unwrap_or_default();
+    chat_output(
+        text,
+        choice.get("finish_reason").and_then(Value::as_str),
+        model.to_string(),
+        tok("prompt_tokens"),
+        tok("completion_tokens"),
+    )
+}
+
 /// Message content is a string, or an array of parts with `text`.
 fn content_text(v: &Value) -> Option<String> {
     match v {
@@ -272,7 +343,7 @@ pub async fn ping(c: &AiClient, model: &str) -> Result<String, AiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::call::{Effort, ToolSpec};
+    use crate::ai::call::{Effort, ToolSpec, Turn};
 
     fn call(tool: &ToolSpec) -> ToolCall<'_> {
         ToolCall {
@@ -336,6 +407,52 @@ mod tests {
         assert!(matches!(parse_response(&resp, "m"), Err(AiError::NoStructuredOutput)));
         let resp = json!({"error": {"message": "nope"}});
         assert!(matches!(parse_response(&resp, "m"), Err(AiError::BadResponse(_))));
+    }
+
+    #[test]
+    fn chat_body_puts_context_first() {
+        let call = ChatCall {
+            model: "m",
+            system: "sys",
+            context: "<item>x</item>".into(),
+            pdf: None,
+            history: vec![Turn { assistant: false, text: "q1".into() }, Turn { assistant: true, text: "a1".into() }],
+            question: "q2".into(),
+            max_tokens: 50,
+            effort: Effort::Medium,
+            timeout: Duration::from_secs(1),
+        };
+        let b = chat_body(&call, TokenParam::MaxCompletionTokens);
+        let m = b["messages"].as_array().unwrap();
+        assert_eq!(m.len(), 4);
+        assert_eq!(m[0]["content"], "sys");
+        assert_eq!(
+            m[1]["content"],
+            "<item>x</item>
+
+q1"
+        );
+        assert_eq!((m[2]["role"].as_str(), m[3]["content"].as_str()), (Some("assistant"), Some("q2")));
+        assert_eq!(b["max_completion_tokens"], 50);
+        assert!(b.get("tools").is_none());
+    }
+
+    #[test]
+    fn parses_chat_answers() {
+        let resp = json!({
+            "model": "gpt-x",
+            "choices": [{"finish_reason": "stop", "message": {"content": "It is **public**."}}],
+            "usage": {"prompt_tokens": 12, "completion_tokens": 3}
+        });
+        let out = parse_chat_response(&resp, "m").unwrap();
+        assert_eq!((out.text.as_str(), out.model.as_str(), out.truncated), ("It is **public**.", "gpt-x", false));
+        assert_eq!((out.input_tokens, out.output_tokens), (12, 3));
+        let resp = json!({"choices": [{"finish_reason": "length", "message": {"content": [{"text": "Part"}]}}]});
+        assert!(parse_chat_response(&resp, "m").unwrap().truncated);
+        let resp = json!({"choices": [{"finish_reason": "content_filter", "message": {"content": null}}]});
+        assert!(matches!(parse_chat_response(&resp, "m"), Err(AiError::Refused)));
+        let resp = json!({"error": {"message": "nope"}});
+        assert!(matches!(parse_chat_response(&resp, "m"), Err(AiError::BadResponse(_))));
     }
 
     #[test]

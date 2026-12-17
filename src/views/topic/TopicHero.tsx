@@ -7,11 +7,11 @@ import { toast } from "sonner";
 import { RadarSweep } from "../../components/forms/brand";
 import { Note } from "../../components/forms/layout";
 import { Button, Kbd, Spinner, cx } from "../../components/ui";
+import { useAiReady } from "../../hooks/useAiReady";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../lib/store";
 import type { Topic } from "../../lib/types";
 import { EXAMPLE_TOPICS } from "./topicMeta";
-import { useAiReady } from "./useAiReady";
 
 const MOD_KEY = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 

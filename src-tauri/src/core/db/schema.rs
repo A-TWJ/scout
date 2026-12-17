@@ -136,6 +136,18 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE items ADD COLUMN duplicate_of INTEGER REFERENCES items(id) ON DELETE CASCADE;
     CREATE INDEX items_duplicate_of ON items(duplicate_of);
     "#,
+    // 4: questions and answers about one item ("Ask about this")
+    r#"
+    CREATE TABLE item_chat (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_id     INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        role        TEXT NOT NULL,
+        content     TEXT NOT NULL,
+        based_on    TEXT,
+        created_at  INTEGER NOT NULL
+    );
+    CREATE INDEX item_chat_item ON item_chat(item_id, id);
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {

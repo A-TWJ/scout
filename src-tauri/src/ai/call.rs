@@ -68,6 +68,87 @@ pub async fn call_tool(c: &AiClient, call: &ToolCall<'_>) -> Result<ToolOutput, 
     }
 }
 
+/// One earlier message of a conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Turn {
+    pub assistant: bool,
+    pub text: String,
+}
+
+/// A conversation whose answer is free (Markdown) text rather than a tool call.
+pub struct ChatCall<'a> {
+    pub model: &'a str,
+    pub system: &'a str,
+    /// Sent once, at the start of the first user message: the item and its document.
+    /// It does not change between questions, so providers can cache it.
+    pub context: String,
+    /// Raw PDF bytes, sent as a document block by providers that support it.
+    pub pdf: Option<&'a [u8]>,
+    /// Earlier turns, oldest first: alternating, starting with the user and ending with the assistant.
+    pub history: Vec<Turn>,
+    pub question: String,
+    pub max_tokens: u32,
+    pub effort: Effort,
+    pub timeout: Duration,
+}
+
+impl ChatCall<'_> {
+    /// The user and assistant messages in order: the history, then the question.
+    pub fn turns(&self) -> Vec<Turn> {
+        let mut t = self.history.clone();
+        t.push(Turn { assistant: false, text: self.question.clone() });
+        t
+    }
+}
+
+#[derive(Debug)]
+pub struct ChatOutput {
+    pub text: String,
+    pub model: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// The answer hit the token limit and is cut off.
+    pub truncated: bool,
+}
+
+impl ChatOutput {
+    pub fn usage(&self, c: &AiClient) -> Usage {
+        Usage {
+            provider: c.config.name.clone(),
+            model: self.model.clone(),
+            input_tokens: self.input_tokens,
+            output_tokens: self.output_tokens,
+        }
+    }
+}
+
+pub async fn call_chat(c: &AiClient, call: &ChatCall<'_>) -> Result<ChatOutput, AiError> {
+    match c.config.kind {
+        ProviderKind::Anthropic => anthropic::call_chat(c, call).await,
+        ProviderKind::OpenaiCompatible => openai::call_chat(c, call).await,
+    }
+}
+
+/// The answer text, or the error for an empty one.
+pub fn chat_output(
+    text: String,
+    stop: Option<&str>,
+    model: String,
+    input_tokens: u64,
+    output_tokens: u64,
+) -> Result<ChatOutput, AiError> {
+    let text = text.trim().to_string();
+    let truncated = matches!(stop, Some("max_tokens" | "length"));
+    if text.is_empty() {
+        return Err(match stop {
+            Some("max_tokens" | "length") => AiError::Truncated,
+            Some("refusal" | "content_filter") => AiError::Refused,
+            _ => AiError::BadResponse("the answer was empty".into()),
+        });
+    }
+    Ok(ChatOutput { text, model, input_tokens, output_tokens, truncated })
+}
+
 /// The key to send, or an error when the provider requires one.
 pub fn api_key(c: &AiClient) -> Result<Option<&str>, AiError> {
     match c.api_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {

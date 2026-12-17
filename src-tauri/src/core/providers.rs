@@ -181,7 +181,7 @@ pub fn cost(p: &ProviderConfig, usage: &Usage, deep: bool) -> f64 {
     }
 }
 
-/// Records a call. `kind`: "triage" | "analyze" | "generate" | "suggest".
+/// Records a call. `kind`: "triage" | "analyze" | "ask" | "generate" | "suggest".
 pub async fn record_usage(
     core: &Arc<Core>,
     topic_id: Option<TopicId>,
