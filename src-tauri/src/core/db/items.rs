@@ -16,7 +16,8 @@ const MAX_LIMIT: u32 = 5000;
 
 const ITEM_COLS: &str = "id, topic_id, external_id, source_kind, source_label, title, authors, abstract, \
      venue, url, pdf_url, published, fetched_at, doc_path, status, starred, triage_json, analysis_json, \
-     value, risk, relevance, priority, analyzed_at, error, feedback, duplicate_of";
+     value, risk, relevance, priority, analyzed_at, error, feedback, duplicate_of, \
+     (SELECT z.item_key FROM zotero_items z WHERE z.item_id = items.id)";
 
 /// Caps on the feedback examples given to triage, to keep the prompt small.
 pub const FEEDBACK_TITLE_CHARS: usize = 120;
@@ -83,6 +84,7 @@ fn item_from_row(r: &Row) -> rusqlite::Result<Item> {
         error: r.get(23)?,
         duplicate_of: r.get(25)?,
         also_on: vec![],
+        zotero_key: r.get(26)?,
     })
 }
 
@@ -332,6 +334,7 @@ fn row_from_item(it: Item, also_on: Vec<String>) -> ItemRow {
         analyzed,
         error: it.error,
         also_on,
+        in_zotero: it.zotero_key.is_some(),
     }
 }
 
@@ -391,7 +394,7 @@ pub fn list(c: &Connection, f: &ItemFilter) -> Result<Vec<ItemRow>> {
     );
     let mut st = c.prepare(&sql)?;
     let rows = st
-        .query_map(params_from_iter(args), |r| Ok((item_from_row(r)?, r.get::<_, Option<String>>(26)?)))?
+        .query_map(params_from_iter(args), |r| Ok((item_from_row(r)?, r.get::<_, Option<String>>(27)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows
         .into_iter()

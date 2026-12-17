@@ -165,6 +165,8 @@ export interface Item {
   duplicateOf: ItemId | null;
   /** Copies of this item reported by other sources, oldest first. */
   alsoOn: ItemCopy[];
+  /** Key of the Zotero item it was last sent as. */
+  zoteroKey: string | null;
 }
 
 /** Another source's report of the same work or story. */
@@ -205,6 +207,8 @@ export interface ItemRow {
   error: string | null;
   /** Source labels of this item's copies. */
   alsoOn: string[];
+  /** Sent to Zotero before. */
+  inZotero: boolean;
 }
 
 export interface ItemFilter {
@@ -332,6 +336,45 @@ export interface Settings {
   checkUpdates: boolean;
   monthlyBudgetUsd: number;
   onboardingDone: boolean;
+  zotero: ZoteroSettings;
+}
+
+/** Where and how items are sent to Zotero. The API key itself is in the keychain. */
+export interface ZoteroSettings {
+  /** Zotero user id of the stored key. 0 = not set up. */
+  userId: number;
+  username: string;
+  /** Target collection key. Empty = library root. */
+  collectionKey: string;
+  collectionName: string;
+  includeTags: boolean;
+  attachNote: boolean;
+}
+
+export interface ZoteroAccount {
+  userId: number;
+  username: string;
+}
+
+export interface ZoteroCollection {
+  key: string;
+  /** Full path, e.g. "Reading / Hardware". */
+  name: string;
+}
+
+export interface ZoteroSendResult {
+  sent: number;
+  /** Already in Zotero and not sent again. */
+  skipped: number;
+  failed: ZoteroFailure[];
+  /** Child notes that could not be created. */
+  notesFailed: number;
+}
+
+export interface ZoteroFailure {
+  itemId: ItemId;
+  title: string;
+  message: string;
 }
 
 export interface ScanStatus {

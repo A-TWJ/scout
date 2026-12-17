@@ -1,10 +1,11 @@
 import * as CM from "@radix-ui/react-context-menu";
-import { Archive, ArchiveRestore, ChevronRight, Circle, CircleDot, ExternalLink, FileText, Gauge, Sparkles, Star, StarOff, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronRight, Circle, CircleDot, ExternalLink, FileText, Gauge, LibraryBig, Sparkles, Star, StarOff, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
+import { useApp } from "../../lib/store";
 import type { ItemRow } from "../../lib/types";
 import { menuContent, menuItem, menuItemDanger, menuSeparator, menuShortcut } from "../layout/menu";
 import { cx } from "../ui";
-import { EXPORT_FORMATS, analyzeItems, deleteItems, exportItems, openDocument, openLink, setFeedback, setStarred, setStatus, triageItems } from "./actions";
+import { EXPORT_FORMATS, analyzeItems, deleteItems, exportItems, openDocument, openLink, sendToZotero, setFeedback, setStarred, setStatus, triageItems } from "./actions";
 
 /**
  * Right-click menu for the item list. `targets` are the rows the menu acts on
@@ -29,6 +30,9 @@ export function ItemContextMenu({
   const allDisliked = targets.length > 0 && targets.every((r) => r.feedback === "down");
   const n = targets.length;
   const suffix = n > 1 ? ` ${n} items` : "";
+  const zoteroReady = useApp((s) => (s.settings?.zotero.userId ?? 0) > 0);
+  // Items already in Zotero are skipped, unless every target is: then the reader asked to send again.
+  const allInZotero = targets.length > 0 && targets.every((r) => r.inZotero);
 
   return (
     <CM.Root>
@@ -96,6 +100,15 @@ export function ItemContextMenu({
               </CM.SubContent>
             </CM.Portal>
           </CM.Sub>
+          <CM.Item
+            className={menuItem}
+            disabled={!zoteroReady}
+            title={zoteroReady ? undefined : "Add your Zotero key in Settings > Integrations"}
+            onSelect={() => void sendToZotero(ids, allInZotero)}
+          >
+            <LibraryBig size={14} /> {allInZotero ? "Send to Zotero again" : "Send to Zotero"}
+            {suffix}
+          </CM.Item>
           <CM.Separator className={menuSeparator} />
           <CM.Item className={cx(menuItem, menuItemDanger)} onSelect={() => void deleteItems(ids)}>
             <Trash2 size={14} /> Delete{suffix}

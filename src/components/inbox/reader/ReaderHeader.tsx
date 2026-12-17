@@ -5,6 +5,7 @@ import { analyzeItems, openDocument, openLink, setFeedback, setStarred, setStatu
 import { ExportMenu } from "../ExportMenu";
 import { hostOf, itemDate, longDate } from "../format";
 import { FollowMenu, isFollowable } from "./FollowMenu";
+import { ZoteroButton } from "./ZoteroButton";
 
 export function ReaderHeader({ item, busy, costHint }: { item: Item; busy: boolean; costHint: string | null }) {
   const date = itemDate(item.published, item.fetchedAt);
@@ -132,6 +133,7 @@ export function ReaderHeader({ item, busy, costHint }: { item: Item; busy: boole
           </button>
         </Tip>
         {isFollowable(item) && <FollowMenu item={item} />}
+        <ZoteroButton item={item} />
         <ExportMenu ids={[item.id]}>
           <button className="flex h-7 items-center gap-1 rounded-md px-2 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg data-[state=open]:bg-hover">
             Export <ChevronDown size={12} />

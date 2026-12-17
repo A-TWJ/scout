@@ -324,6 +324,8 @@ pub struct Item {
     pub duplicate_of: Option<ItemId>,
     /// The copies of this item reported by other sources, oldest first.
     pub also_on: Vec<ItemCopy>,
+    /// Key of the Zotero item it was last sent as, if any.
+    pub zotero_key: Option<String>,
 }
 
 /// Another source's report of the same work or story.
@@ -370,6 +372,8 @@ pub struct ItemRow {
     pub error: Option<String>,
     /// Source labels of this item's copies ("Hacker News", "r/hardware", ...).
     pub also_on: Vec<String>,
+    /// Sent to Zotero before.
+    pub in_zotero: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -740,6 +744,7 @@ pub struct Settings {
     /// Monthly AI spend warning in USD. 0 = off.
     pub monthly_budget_usd: f64,
     pub onboarding_done: bool,
+    pub zotero: ZoteroSettings,
 }
 
 impl Default for Settings {
@@ -759,8 +764,74 @@ impl Default for Settings {
             check_updates: true,
             monthly_budget_usd: 0.0,
             onboarding_done: false,
+            zotero: ZoteroSettings::default(),
         }
     }
+}
+
+/// Where and how items are sent to Zotero. The API key itself is in the keychain.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ZoteroSettings {
+    /// Zotero user id of the stored key. 0 = not set up.
+    pub user_id: u64,
+    pub username: String,
+    /// Target collection key. Empty = library root.
+    pub collection_key: String,
+    pub collection_name: String,
+    /// Add Scout's tags and the Value/Risk scores as Zotero tags.
+    pub include_tags: bool,
+    /// Attach the TL;DR as a child note.
+    pub attach_note: bool,
+}
+
+impl Default for ZoteroSettings {
+    fn default() -> Self {
+        Self {
+            user_id: 0,
+            username: String::new(),
+            collection_key: String::new(),
+            collection_name: String::new(),
+            include_tags: true,
+            attach_note: true,
+        }
+    }
+}
+
+/// The Zotero account behind an API key.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ZoteroAccount {
+    pub user_id: u64,
+    pub username: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ZoteroCollection {
+    pub key: String,
+    /// Full path, e.g. "Reading / Hardware".
+    pub name: String,
+}
+
+/// Outcome of sending items to Zotero.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ZoteroSendResult {
+    pub sent: u32,
+    /// Already in Zotero and not sent again.
+    pub skipped: u32,
+    pub failed: Vec<ZoteroFailure>,
+    /// Child notes that could not be created (the items themselves were).
+    pub notes_failed: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ZoteroFailure {
+    pub item_id: ItemId,
+    pub title: String,
+    pub message: String,
 }
 
 // ------------------------------------------------------------------ status, logs, usage

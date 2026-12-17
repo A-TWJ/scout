@@ -1,4 +1,4 @@
-//! App core: storage, secrets, scan pipeline, scheduler, AI jobs, item questions, notification dispatch, export.
+//! App core: storage, secrets, scan pipeline, scheduler, AI jobs, item questions, notification dispatch, export, Zotero.
 
 mod app;
 pub mod ask;
@@ -22,6 +22,7 @@ pub mod source_keys;
 pub mod status;
 pub mod topic_ops;
 pub mod updates;
+pub mod zotero;
 
 pub use app::{new_http, now, user_agent, Core, REPO_URL};
 

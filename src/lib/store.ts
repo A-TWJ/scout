@@ -7,7 +7,7 @@ import type { ItemFilter, ItemId, ScanStatus, Settings, Topic, TopicId, TopicSta
 /** Which main screen is shown. */
 export type Route =
   | { name: "inbox" }
-  | { name: "settings"; tab?: "general" | "ai" | "notifications" | "usage" | "about" }
+  | { name: "settings"; tab?: "general" | "ai" | "notifications" | "integrations" | "usage" | "about" }
   | { name: "topic-editor"; topicId: TopicId | null } // null = create new
   | { name: "onboarding" };
 

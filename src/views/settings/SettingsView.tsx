@@ -1,4 +1,4 @@
-import { Bell, Cpu, Info, SlidersHorizontal, ChartColumn } from "lucide-react";
+import { Bell, Cpu, Info, SlidersHorizontal, ChartColumn, Plug } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { BackToInbox } from "../../components/forms/layout";
@@ -7,16 +7,18 @@ import { errMsg } from "../../lib/api";
 import { useApp } from "../../lib/store";
 import AboutTab from "./AboutTab";
 import GeneralTab from "./GeneralTab";
+import IntegrationsTab from "./IntegrationsTab";
 import ProvidersTab from "./ai/ProvidersTab";
 import NotificationsTab from "./notifications/NotificationsTab";
 import UsageTab from "./usage/UsageTab";
 
-export type SettingsTab = "general" | "ai" | "notifications" | "usage" | "about";
+export type SettingsTab = "general" | "ai" | "notifications" | "integrations" | "usage" | "about";
 
 const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
   { id: "general", label: "General", icon: <SlidersHorizontal size={15} /> },
   { id: "ai", label: "AI providers", icon: <Cpu size={15} /> },
   { id: "notifications", label: "Notifications", icon: <Bell size={15} /> },
+  { id: "integrations", label: "Integrations", icon: <Plug size={15} /> },
   { id: "usage", label: "Usage", icon: <ChartColumn size={15} /> },
   { id: "about", label: "About", icon: <Info size={15} /> },
 ];
@@ -72,6 +74,7 @@ export default function SettingsView({ initialTab }: { initialTab?: SettingsTab 
               {tab === "general" && <GeneralTab />}
               {tab === "ai" && <ProvidersTab />}
               {tab === "notifications" && <NotificationsTab />}
+              {tab === "integrations" && <IntegrationsTab />}
               {tab === "usage" && <UsageTab />}
               {tab === "about" && <AboutTab />}
             </>

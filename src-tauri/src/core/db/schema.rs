@@ -157,6 +157,15 @@ const MIGRATIONS: &[&str] = &[
         created_at  INTEGER NOT NULL
     );
     "#,
+    // 6: items sent to Zotero, with the key of the Zotero item they became
+    r#"
+    CREATE TABLE zotero_items (
+        item_id   INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+        user_id   INTEGER NOT NULL,
+        item_key  TEXT NOT NULL,
+        sent_at   INTEGER NOT NULL
+    );
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {

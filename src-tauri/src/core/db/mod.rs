@@ -10,6 +10,7 @@ pub mod notifyq;
 mod schema;
 pub mod topics;
 pub mod usage;
+pub mod zotero;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};

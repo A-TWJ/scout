@@ -25,6 +25,7 @@ Scout is a desktop app that keeps up with a field so you don't have to. Describe
 - **Ask about any item.** Ask your own questions in the reader ("Is the dataset public?") and get answers grounded in the item's full text, which say when the document doesn't cover it. Conversations are saved per item.
 - **Learns your taste.** Thumbs up or down on any item. Triage uses a topic's recent reactions as calibration, and **Suggest improvements** proposes a better reader profile and keywords from them, shown as a diff you can apply or dismiss.
 - **A real inbox.** Filters, search, stars, read and archived states, sorting by Value or Risk, export to Markdown, BibTeX, CSV and JSON.
+- **Send to Zotero.** Send papers and articles to your Zotero library, with authors, DOI or arXiv id, Scout's tags and scores, and its summary as a note. Scout remembers what it sent.
 - **One story, one item.** The same paper from arXiv, OpenAlex and Crossref, or the Hacker News and Reddit posts linking to it, are grouped under one item with an "Also on" line, and triaged only once.
 - **Cost under control.** A usage meter per topic, model and day, and a monthly budget warning.
 - **Private by design.** Keys in the OS keychain, data in a local SQLite database, no account, no server, no telemetry.
@@ -191,7 +192,7 @@ Setup, model choice and cost estimates: [docs/ai-providers.md](docs/ai-providers
 
 ## Privacy
 
-Scout has no server and collects nothing. Your topics, items, analyses and documents stay in a local database on your computer; API keys and channel secrets are kept in the operating system's keychain. Scout only talks to the sources you enabled, the AI provider you chose, the notification channels you set up, and GitHub for the optional update check and the updates you choose to install. With a local model, even the AI step stays on your machine. Details: [docs/privacy.md](docs/privacy.md).
+Scout has no server and collects nothing. Your topics, items, analyses and documents stay in a local database on your computer; API keys and channel secrets are kept in the operating system's keychain. Scout only talks to the sources you enabled, the AI provider you chose, the notification channels you set up, Zotero if you send items there, and GitHub for the optional update check and the updates you choose to install. With a local model, even the AI step stays on your machine. Details: [docs/privacy.md](docs/privacy.md).
 
 ## Command line
 
@@ -226,6 +227,7 @@ Full instructions, including the Linux packages and how releases are made: [docs
 [Sources](docs/sources.md) ·
 [AI providers](docs/ai-providers.md) ·
 [Notifications](docs/notifications.md) ·
+[Zotero](docs/zotero.md) ·
 [CLI](docs/cli.md) ·
 [Privacy](docs/privacy.md) ·
 [FAQ](docs/faq.md) ·

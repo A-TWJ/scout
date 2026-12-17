@@ -33,7 +33,7 @@ mod pubmed;
 mod reddit;
 mod rss;
 mod semantic_scholar;
-mod util;
+pub(crate) mod util;
 mod youtube;
 
 pub struct FetchCtx {
