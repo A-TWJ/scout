@@ -59,6 +59,7 @@ An `AiClient` wraps one `ProviderConfig` (kind, base URL, triage and deep models
 
 - `triage` reads the title, abstract and metadata of one item and returns relevance, Value, Risk, a one-line summary, a short reason and tags. It uses the cheaper triage model. When the reader has rated items of the topic, up to 8 liked and 8 disliked examples (short title and summary lines, from that topic only) are appended to the system prompt as calibration.
 - `analyze` reads the full document when one is available (native PDF input on Anthropic when enabled, extracted text otherwise, the abstract as a last resort) and returns the full `Analysis`. It uses the deep model.
+- `ask` answers a free-text question about one item from the same document input as `analyze`, plus the earlier analysis and the last few questions and answers. The answer is Markdown, not a tool call. On Anthropic the item and document sit in a cached block at the start of the conversation, so follow-up questions read them from the prompt cache. Conversations are stored per item (`item_chat` table, deleted with the item).
 - `generate_topic` turns one sentence into a complete draft `Topic` using the list of available sources.
 - `suggest_topic` proposes a new reader profile, keywords and excluded keywords from the topic's liked and disliked items (`TopicSuggestion`). Nothing is saved: the editor applies it to the draft.
 - `test` and `list_models` back the provider settings screen.

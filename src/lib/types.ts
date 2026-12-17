@@ -112,6 +112,18 @@ export interface Analysis {
   usage: Usage;
 }
 
+/** One message of the conversation about an item ("Ask about this"). */
+export interface ChatMessage {
+  id: number;
+  itemId: ItemId;
+  role: "user" | "assistant" | string;
+  /** The question, or the answer as Markdown. */
+  content: string;
+  /** On answers, what the model read. */
+  basedOn: "full-document" | "extracted-text" | "abstract" | string | null;
+  createdAt: number;
+}
+
 export interface Item {
   id: ItemId;
   topicId: TopicId;

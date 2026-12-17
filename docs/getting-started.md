@@ -44,7 +44,7 @@ Press **Scan now**. Scout collects new items from every source, removes duplicat
 
 ## 5. Read your inbox
 
-Items arrive with a **Value** score (how useful it is to you) and a **Risk** score (how much you should doubt it). Sort by Value, filter to unread or must-read, and open an item to see its summary. Press **Analyze** to have the full document read and get key points, claims, red flags, a risk breakdown and questions to verify.
+Items arrive with a **Value** score (how useful it is to you) and a **Risk** score (how much you should doubt it). Sort by Value, filter to unread or must-read, and open an item to see its summary. Press **Analyze** to have the full document read and get key points, claims, red flags, a risk breakdown and questions to verify. Use **Ask about this** below the summary to ask your own questions about the item; the answers come from its full text.
 
 ## 6. Get notified
 

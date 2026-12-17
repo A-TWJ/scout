@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { api } from "../../lib/api";
-import { useApp } from "../../lib/store";
+import { api } from "../lib/api";
+import { useApp } from "../lib/store";
 
 /** "checking" until known; "ready" when the active provider can make calls. */
 export type AiReadiness = "checking" | "ready" | "no-provider" | "no-key";

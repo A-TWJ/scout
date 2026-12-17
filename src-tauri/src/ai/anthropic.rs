@@ -6,7 +6,7 @@ use base64::Engine;
 use reqwest::Method;
 use serde_json::{json, Value};
 
-use super::call::{api_key, trim_base, ToolCall, ToolOutput};
+use super::call::{api_key, chat_output, trim_base, ChatCall, ChatOutput, ToolCall, ToolOutput};
 use super::error::AiError;
 use super::http::JsonRequest;
 use super::parse;
@@ -58,14 +58,7 @@ fn supports_effort(model: &str) -> bool {
 fn body(call: &ToolCall<'_>, forced: bool, with_pdf: bool) -> Value {
     let mut content = Vec::new();
     if let (true, Some(pdf)) = (with_pdf, call.pdf) {
-        content.push(json!({
-            "type": "document",
-            "source": {
-                "type": "base64",
-                "media_type": "application/pdf",
-                "data": base64::engine::general_purpose::STANDARD.encode(pdf),
-            }
-        }));
+        content.push(pdf_block(pdf));
     }
     content.push(json!({ "type": "text", "text": call.user }));
 
@@ -152,6 +145,87 @@ pub fn parse_response(resp: &Value, tool: &str, requested_model: &str) -> Result
     }
 }
 
+fn pdf_block(pdf: &[u8]) -> Value {
+    json!({
+        "type": "document",
+        "source": {
+            "type": "base64",
+            "media_type": "application/pdf",
+            "data": base64::engine::general_purpose::STANDARD.encode(pdf),
+        }
+    })
+}
+
+/// The document and item context open the first user message and end in a cache breakpoint,
+/// so follow-up questions about the same item read them from the prompt cache.
+fn chat_body(call: &ChatCall<'_>, with_pdf: bool) -> Value {
+    let mut messages = Vec::new();
+    for (i, turn) in call.turns().into_iter().enumerate() {
+        let content = if i == 0 {
+            let mut blocks = Vec::new();
+            if let (true, Some(pdf)) = (with_pdf, call.pdf) {
+                blocks.push(pdf_block(pdf));
+            }
+            blocks.push(json!({ "type": "text", "text": call.context, "cache_control": { "type": "ephemeral" } }));
+            blocks.push(json!({ "type": "text", "text": turn.text }));
+            json!(blocks)
+        } else {
+            json!(turn.text)
+        };
+        messages.push(json!({ "role": if turn.assistant { "assistant" } else { "user" }, "content": content }));
+    }
+    let mut body = json!({
+        "model": call.model,
+        "max_tokens": call.max_tokens,
+        "system": [{ "type": "text", "text": call.system, "cache_control": { "type": "ephemeral" } }],
+        "messages": messages,
+    });
+    if supports_effort(call.model) {
+        body["output_config"] = json!({ "effort": call.effort.as_str() });
+    }
+    body
+}
+
+pub async fn call_chat(c: &AiClient, call: &ChatCall<'_>) -> Result<ChatOutput, AiError> {
+    let body = chat_body(call, call.pdf.is_some());
+    let resp = JsonRequest {
+        http: &c.http,
+        method: Method::POST,
+        url: format!("{}/v1/messages", base(c)),
+        headers: headers(c)?,
+        body: Some(&body),
+        timeout: call.timeout,
+        model: Some(call.model),
+    }
+    .send()
+    .await?;
+    parse_chat_response(&resp, call.model)
+}
+
+pub fn parse_chat_response(resp: &Value, requested_model: &str) -> Result<ChatOutput, AiError> {
+    let usage = resp.get("usage");
+    let tok = |k: &str| usage.and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);
+    let input_tokens = tok("input_tokens") + tok("cache_creation_input_tokens") + tok("cache_read_input_tokens");
+    let model = resp.get("model").and_then(Value::as_str).unwrap_or(requested_model).to_string();
+    let text = resp
+        .get("content")
+        .and_then(Value::as_array)
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|b| b.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join(
+                    "
+
+",
+                )
+        })
+        .unwrap_or_default();
+    chat_output(text, resp.get("stop_reason").and_then(Value::as_str), model, input_tokens, tok("output_tokens"))
+}
+
 pub async fn list_models(c: &AiClient) -> Result<Vec<String>, AiError> {
     let resp = JsonRequest {
         http: &c.http,
@@ -198,7 +272,7 @@ pub async fn ping(c: &AiClient, model: &str) -> Result<String, AiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::call::{Effort, ToolSpec};
+    use crate::ai::call::{Effort, ToolSpec, Turn};
 
     #[test]
     fn model_capabilities() {
@@ -257,6 +331,63 @@ mod tests {
         assert_eq!(out.input["relevance"], 5);
         assert_eq!((out.input_tokens, out.output_tokens), (1000, 20));
         assert_eq!(out.model, "claude-haiku-5-5");
+    }
+
+    fn chat(pdf: Option<&[u8]>, history: Vec<Turn>) -> ChatCall<'_> {
+        ChatCall {
+            model: "claude-sonnet-5-5",
+            system: "sys",
+            context: "<item>x</item>".into(),
+            pdf,
+            history,
+            question: "Is the dataset public?".into(),
+            max_tokens: 100,
+            effort: Effort::Medium,
+            timeout: Duration::from_secs(1),
+        }
+    }
+
+    #[test]
+    fn chat_body_caches_the_document_and_keeps_turn_order() {
+        let pdf = b"%PDF-1.4".to_vec();
+        let b = chat_body(&chat(Some(&pdf), vec![]), true);
+        assert!(b.get("tools").is_none());
+        let first = &b["messages"][0]["content"];
+        assert_eq!(first[0]["type"], "document");
+        assert_eq!(first[1]["text"], "<item>x</item>");
+        assert_eq!(first[1]["cache_control"]["type"], "ephemeral");
+        assert_eq!(first[2]["text"], "Is the dataset public?");
+        assert_eq!(b["output_config"]["effort"], "medium");
+
+        let history = vec![Turn { assistant: false, text: "q1".into() }, Turn { assistant: true, text: "a1".into() }];
+        let b = chat_body(&chat(Some(&pdf), history), false);
+        let m = b["messages"].as_array().unwrap();
+        assert_eq!(m.len(), 3);
+        assert_eq!(m[0]["content"].as_array().unwrap().len(), 2);
+        assert_eq!(m[0]["content"][1]["text"], "q1");
+        assert_eq!((m[1]["role"].as_str(), m[1]["content"].as_str()), (Some("assistant"), Some("a1")));
+        assert_eq!((m[2]["role"].as_str(), m[2]["content"].as_str()), (Some("user"), Some("Is the dataset public?")));
+    }
+
+    #[test]
+    fn parses_chat_answers() {
+        let resp = json!({
+            "model": "claude-sonnet-5-5",
+            "stop_reason": "end_turn",
+            "content": [{"type": "text", "text": " Yes, see section 4. "}],
+            "usage": {"input_tokens": 10, "cache_read_input_tokens": 5000, "output_tokens": 30}
+        });
+        let out = parse_chat_response(&resp, "m").unwrap();
+        assert_eq!(out.text, "Yes, see section 4.");
+        assert_eq!((out.input_tokens, out.output_tokens, out.truncated), (5010, 30, false));
+        let resp = json!({"content": [{"type": "text", "text": "Partly"}], "stop_reason": "max_tokens"});
+        assert!(parse_chat_response(&resp, "m").unwrap().truncated);
+        let resp = json!({"content": [], "stop_reason": "max_tokens"});
+        assert!(matches!(parse_chat_response(&resp, "m"), Err(AiError::Truncated)));
+        let resp = json!({"content": [], "stop_reason": "refusal"});
+        assert!(matches!(parse_chat_response(&resp, "m"), Err(AiError::Refused)));
+        let resp = json!({"content": [{"type": "text", "text": "  "}], "stop_reason": "end_turn"});
+        assert!(matches!(parse_chat_response(&resp, "m"), Err(AiError::BadResponse(_))));
     }
 
     #[test]

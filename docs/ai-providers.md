@@ -99,6 +99,7 @@ Rough sizes, to estimate your own costs:
 | ---- | ----- | ------ | --------- |
 | Triage | about 1,000-2,500 tokens (prompt, profile, title, abstract) | a few hundred tokens | once per new item |
 | Deep analysis | about 10,000-60,000 tokens for a typical paper (more with native PDF) | about 1,500-3,000 tokens | only for items you analyze |
+| Question about an item | about the same input as a deep analysis, plus recent earlier questions; cached on Anthropic for follow-ups | a few hundred to 4,000 tokens | each question you ask in the reader |
 | Draft topic | a few thousand tokens | a few thousand tokens | when you create a topic |
 
 Cost per call = input tokens × input price / 1,000,000 + output tokens × output price / 1,000,000.
@@ -116,4 +117,4 @@ Prices shown in Scout are estimates. Your provider's billing page is authoritati
 
 ## What is sent
 
-For triage: the topic description, reader profile, scoring criteria, and the item's title, authors, venue, date, source and abstract, plus the names of other sources that reported the same item (see [sources.md](sources.md#same-story-from-several-sources)). For deep analysis: the same plus the document (PDF or extracted text). For drafting a topic: your one-sentence description and the list of available sources. Nothing else, and never your other keys. See [privacy.md](privacy.md).
+For triage: the topic description, reader profile, scoring criteria, and the item's title, authors, venue, date, source and abstract, plus the names of other sources that reported the same item (see [sources.md](sources.md#same-story-from-several-sources)). For deep analysis: the same plus the document (PDF or extracted text). For a question about an item: the topic description and reader profile, the item's metadata, abstract, deep analysis and document, your question and the recent earlier questions and answers about that item. For drafting a topic: your one-sentence description and the list of available sources. Nothing else, and never your other keys. See [privacy.md](privacy.md).

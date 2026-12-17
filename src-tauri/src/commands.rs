@@ -11,7 +11,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::core::db::{config, items, logs, topics};
 use crate::core::item_ops::DocTarget;
 use crate::core::jobs::{self, JobKind};
-use crate::core::{channel_ops, item_ops, providers, scheduler, source_keys, topic_ops, updates, Core};
+use crate::core::{ask, channel_ops, item_ops, providers, scheduler, source_keys, topic_ops, updates, Core};
 use crate::models::*;
 use crate::{ai, notify, sources};
 
@@ -225,6 +225,23 @@ pub async fn open_document(app: AppHandle, core: St<'_>, id: ItemId) -> Res<Stri
             Ok(u)
         }
     }
+}
+
+/// The conversation about an item, oldest first.
+#[tauri::command]
+pub async fn item_chat(core: St<'_>, item_id: ItemId) -> Res<Vec<ChatMessage>> {
+    ask::history(&core, item_id).await.map_err(err)
+}
+
+/// Asks a question about an item; returns the conversation including the answer.
+#[tauri::command]
+pub async fn ask_item(core: St<'_>, item_id: ItemId, question: String) -> Res<Vec<ChatMessage>> {
+    ask::ask(&core, item_id, &question).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn clear_item_chat(core: St<'_>, item_id: ItemId) -> Res<()> {
+    ask::clear(&core, item_id).await.map_err(err)
 }
 
 #[tauri::command]

@@ -1,6 +1,7 @@
-//! App core: storage, secrets, scan pipeline, scheduler, AI jobs, notification dispatch, export.
+//! App core: storage, secrets, scan pipeline, scheduler, AI jobs, item questions, notification dispatch, export.
 
 mod app;
+pub mod ask;
 pub mod channel_ops;
 pub mod console;
 pub mod db;

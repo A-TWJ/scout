@@ -4,6 +4,7 @@
 //!   default_providers() -> Vec<ProviderConfig>
 //!   triage(&AiClient, &Topic, &[FeedbackExample], &Item) -> Result<Triage>
 //!   analyze(&AiClient, &Topic, &Item, Option<&Path>) -> Result<Analysis>
+//!   ask(&AiClient, &Topic, &Item, Option<&Path>, &[ChatMessage], question) -> Result<ItemAnswer>
 //!   generate_topic(&AiClient, description, &[SourceInfo]) -> Result<(Topic, Usage)>
 //!   suggest_topic(&AiClient, &Topic, &[FeedbackExample]) -> Result<(TopicSuggestion, Usage)>
 //!   test(&AiClient) -> Result<String>
@@ -33,9 +34,10 @@ use anyhow::Result;
 pub use error::AiError;
 
 use crate::models::{
-    Analysis, FeedbackExample, Item, ProviderConfig, ProviderKind, SourceInfo, Topic, TopicSuggestion, Triage, Usage,
+    Analysis, ChatMessage, FeedbackExample, Item, ItemAnswer, ProviderConfig, ProviderKind, SourceInfo, Topic,
+    TopicSuggestion, Triage, Usage,
 };
-use call::{call_tool, is_local, provider_name, Effort, ToolCall};
+use call::{call_chat, call_tool, is_local, provider_name, ChatCall, ChatOutput, Effort, ToolCall};
 use pdf::Document;
 use prompts::DocBody;
 
@@ -109,41 +111,115 @@ pub async fn analyze(c: &AiClient, topic: &Topic, item: &Item, doc: Option<&Path
         timeout: c.timeout(600),
     };
 
-    let document = match doc {
-        Some(p) => pdf::load(p).await,
-        None => None,
-    };
+    let document = load_document(doc).await;
 
     // 1. Native PDF, when the provider reads PDFs itself.
-    if let Some(Document::Pdf(bytes)) = &document {
-        let native = c.config.native_pdf && c.config.kind == ProviderKind::Anthropic;
-        if native && (bytes.len() as u64) < pdf::MAX_NATIVE_PDF_BYTES {
-            let call = ToolCall {
-                pdf: Some(bytes.as_slice()),
-                ..base_call(prompts::analysis_user(item, &DocBody::NativePdf))
-            };
-            match call_tool(c, &call).await {
-                Ok(out) => return finish(c, &out, kind, "full-document"),
-                // The API rejected the PDF (encrypted, too many pages, too large...): use extracted text.
-                Err(AiError::BadRequest(_) | AiError::TooLarge(_)) => {}
-                Err(e) => return Err(e.into()),
-            }
+    if let Some(bytes) = native_pdf(c, &document) {
+        let call = ToolCall { pdf: Some(bytes), ..base_call(prompts::analysis_user(item, &DocBody::NativePdf)) };
+        match call_tool(c, &call).await {
+            Ok(out) => return finish(c, &out, kind, "full-document"),
+            // The API rejected the PDF (encrypted, too many pages, too large...): use extracted text.
+            Err(AiError::BadRequest(_) | AiError::TooLarge(_)) => {}
+            Err(e) => return Err(e.into()),
         }
     }
 
     // 2. Extracted text, else 3. the abstract alone.
-    let text = match document {
-        Some(Document::Pdf(bytes)) => pdf::extract_text(bytes).await,
-        Some(Document::Text(t)) => Some(t),
-        None => None,
-    };
-    let limit = if local { pdf::TEXT_LIMIT_LOCAL } else { pdf::TEXT_LIMIT_CLOUD };
-    let (user, based_on) = match text.map(|t| pdf::truncate(&t, limit)) {
+    let (user, based_on) = match document_text(c, document).await {
         Some(t) => (prompts::analysis_user(item, &DocBody::Text(&t)), "extracted-text"),
         None => (prompts::analysis_user(item, &DocBody::AbstractOnly), "abstract"),
     };
     let out = call_tool(c, &base_call(user)).await?;
     finish(c, &out, kind, based_on)
+}
+
+async fn load_document(doc: Option<&Path>) -> Option<Document> {
+    match doc {
+        Some(p) => pdf::load(p).await,
+        None => None,
+    }
+}
+
+/// The PDF bytes to attach, when the provider reads PDFs itself and the file is small enough.
+fn native_pdf<'a>(c: &AiClient, document: &'a Option<Document>) -> Option<&'a [u8]> {
+    let native = c.config.native_pdf && c.config.kind == ProviderKind::Anthropic;
+    match document {
+        Some(Document::Pdf(bytes)) if native && (bytes.len() as u64) < pdf::MAX_NATIVE_PDF_BYTES => {
+            Some(bytes.as_slice())
+        }
+        _ => None,
+    }
+}
+
+/// The document's text, cut to what the model's context comfortably holds.
+async fn document_text(c: &AiClient, document: Option<Document>) -> Option<String> {
+    let text = match document {
+        Some(Document::Pdf(bytes)) => pdf::extract_text(bytes).await,
+        Some(Document::Text(t)) => Some(t),
+        None => None,
+    };
+    let limit = if is_local(c) { pdf::TEXT_LIMIT_LOCAL } else { pdf::TEXT_LIMIT_CLOUD };
+    text.map(|t| pdf::truncate(&t, limit))
+}
+
+/// Earlier messages resent with each question (cloud, local) and the characters kept of each.
+const ASK_HISTORY_CLOUD: (usize, usize) = (12, 6000);
+const ASK_HISTORY_LOCAL: (usize, usize) = (4, 1500);
+
+/// Answers a question about one item from its document, read like `analyze` reads it.
+/// `history`: the item's earlier messages, oldest first; only the most recent are resent.
+pub async fn ask(
+    c: &AiClient,
+    topic: &Topic,
+    item: &Item,
+    doc: Option<&Path>,
+    history: &[ChatMessage],
+    question: &str,
+) -> Result<ItemAnswer> {
+    let system = prompts::ask_system(topic);
+    let model = c.deep_model()?;
+    let local = is_local(c);
+    let (max_messages, max_chars) = if local { ASK_HISTORY_LOCAL } else { ASK_HISTORY_CLOUD };
+    let history = prompts::ask_history(history, max_messages, max_chars);
+    let analysis = item.analysis.as_ref();
+    let base_call = |context: String| ChatCall {
+        model,
+        system: &system,
+        context,
+        pdf: None,
+        history: history.clone(),
+        question: question.trim().to_string(),
+        max_tokens: if local { 2000 } else { 4000 },
+        effort: Effort::Medium,
+        timeout: c.timeout(300),
+    };
+
+    let document = load_document(doc).await;
+    if let Some(bytes) = native_pdf(c, &document) {
+        let call =
+            ChatCall { pdf: Some(bytes), ..base_call(prompts::ask_context(item, &DocBody::NativePdf, analysis)) };
+        match call_chat(c, &call).await {
+            Ok(out) => return Ok(answer(c, out, "full-document")),
+            Err(AiError::BadRequest(_) | AiError::TooLarge(_)) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let (context, based_on) = match document_text(c, document).await {
+        Some(t) => (prompts::ask_context(item, &DocBody::Text(&t), analysis), "extracted-text"),
+        None => (prompts::ask_context(item, &DocBody::AbstractOnly, analysis), "abstract"),
+    };
+    let out = call_chat(c, &base_call(context)).await?;
+    Ok(answer(c, out, based_on))
+}
+
+fn answer(c: &AiClient, out: ChatOutput, based_on: &str) -> ItemAnswer {
+    let usage = out.usage(c);
+    let text = if out.truncated {
+        format!("{}\n\n*[The answer was cut off at the length limit.]*", out.text)
+    } else {
+        out.text
+    };
+    ItemAnswer { text, based_on: based_on.to_string(), usage }
 }
 
 fn finish(c: &AiClient, out: &call::ToolOutput, kind: &str, based_on: &str) -> Result<Analysis> {
@@ -250,6 +326,23 @@ mod tests {
         let c = client(default_providers().remove(0));
         let err = triage(&c, &Topic::default(), &[], &Item::default()).await.unwrap_err();
         assert!(err.to_string().starts_with("Missing API key for Anthropic"));
+        let err = ask(&c, &Topic::default(), &Item::default(), None, &[], "Why?").await.unwrap_err();
+        assert!(err.to_string().starts_with("Missing API key for Anthropic"));
+    }
+
+    #[test]
+    fn cut_off_answers_are_marked() {
+        let c = client(default_providers().remove(0));
+        let out = |truncated| ChatOutput {
+            text: "Partly.".into(),
+            model: "m".into(),
+            input_tokens: 1,
+            output_tokens: 2,
+            truncated,
+        };
+        let a = answer(&c, out(false), "abstract");
+        assert_eq!((a.text.as_str(), a.based_on.as_str(), a.usage.output_tokens), ("Partly.", "abstract", 2));
+        assert!(answer(&c, out(true), "abstract").text.ends_with("cut off at the length limit.]*"));
     }
 
     #[test]
