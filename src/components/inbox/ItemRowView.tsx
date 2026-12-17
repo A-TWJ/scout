@@ -1,4 +1,4 @@
-import { AlertCircle, Layers, Star, ThumbsDown, ThumbsUp } from "lucide-react";
+import { AlertCircle, Layers, LibraryBig, Star, ThumbsDown, ThumbsUp } from "lucide-react";
 import { memo, type MouseEvent } from "react";
 import type { ItemRow } from "../../lib/types";
 import { ScorePill, Spinner, cx } from "../ui";
@@ -80,6 +80,11 @@ export const ItemRowView = memo(function ItemRowView({ row, focused, selected, b
             <span className="shrink-0 rounded-[4px] bg-fg px-1 py-px text-[10px] font-semibold leading-3 text-bg">Must-read</span>
           )}
           <div className="flex-1" />
+          {row.inZotero && (
+            <span title="In Zotero" className="shrink-0">
+              <LibraryBig size={11} className="text-faint" aria-label="In Zotero" />
+            </span>
+          )}
           {row.feedback === "up" && <ThumbsUp size={11} className="shrink-0 text-good" aria-label="Liked" />}
           {row.feedback === "down" && <ThumbsDown size={11} className="shrink-0 text-bad" aria-label="Not relevant" />}
           <button

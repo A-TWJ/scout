@@ -1,10 +1,10 @@
 import * as RDialog from "@radix-ui/react-dialog";
-import { Contrast, Inbox, Plus, RefreshCw, Search, Settings, SquareTerminal } from "lucide-react";
+import { Contrast, Inbox, LibraryBig, Plus, RefreshCw, Search, Settings, SquareTerminal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MOD } from "../../hooks/useHotkeys";
 import { focusSearch, useUi } from "../../hooks/useUi";
 import { useApp } from "../../lib/store";
-import { scanNow, toggleTheme } from "../inbox/actions";
+import { scanNow, sendStarredToZotero, toggleTheme } from "../inbox/actions";
 import { cx } from "../ui";
 
 interface Command {
@@ -126,6 +126,7 @@ export function CommandPalette() {
 function useCommands(q: string): Command[] {
   const topics = useApp((s) => s.topics);
   const selectedTopicId = useApp((s) => s.selectedTopicId);
+  const zoteroReady = useApp((s) => (s.settings?.zotero.userId ?? 0) > 0);
 
   return useMemo(() => {
     const app = () => useApp.getState();
@@ -164,6 +165,18 @@ function useCommands(q: string): Command[] {
               icon: <RefreshCw size={14} />,
               keywords: "refresh fetch update",
               run: () => void scanNow(null),
+            },
+          ]
+        : []),
+      ...(zoteroReady
+        ? [
+            {
+              id: "zotero-starred",
+              group: "Actions",
+              label: current ? `Send starred items of ${current.name} to Zotero` : "Send starred items to Zotero",
+              icon: <LibraryBig size={14} />,
+              keywords: "zotero library export citations",
+              run: () => void sendStarredToZotero(current?.id ?? null),
             },
           ]
         : []),
@@ -223,5 +236,5 @@ function useCommands(q: string): Command[] {
       });
     }
     return list;
-  }, [q, topics, selectedTopicId]);
+  }, [q, topics, selectedTopicId, zoteroReady]);
 }

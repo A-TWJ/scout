@@ -13,7 +13,7 @@ Scout is local-first. There is no Scout account, no Scout server, no analytics a
   | Linux | `~/.local/share/Scout` (or `$XDG_DATA_HOME/Scout`) |
 
   Settings shows the exact path. Set the `SCOUT_HOME` environment variable to use a different folder, and change the download folder for documents in Settings.
-- **Secrets**: AI API keys, source API keys and secret channel fields (bot tokens, passwords, webhook URLs marked secret) are stored in your operating system's keychain: Windows Credential Manager, macOS Keychain, or the Secret Service (GNOME Keyring, KWallet) on Linux. They are never written to the logs or any export.
+- **Secrets**: AI API keys, source API keys, the Zotero API key and secret channel fields (bot tokens, passwords, webhook URLs marked secret) are stored in your operating system's keychain: Windows Credential Manager, macOS Keychain, or the Secret Service (GNOME Keyring, KWallet) on Linux. They are never written to the logs or any export.
 
   If no keychain is available (for example on a headless Linux machine without a Secret Service), Scout falls back to storing secrets in its local database and logs a warning once. They then sit unencrypted in `scout.db`, protected only by your file permissions, so prefer a system with a working keychain.
 
@@ -25,6 +25,7 @@ Scout is local-first. There is no Scout account, no Scout server, no analytics a
 | **Document hosts** | A request for the PDF or page of an item. | When a document is downloaded (per the topic's download policy, or when you open or analyze an item). |
 | **Your AI provider** | Topic description, reader profile, scoring criteria and item metadata and abstracts; for deep analysis, the document itself; for questions about an item, your question, the recent earlier questions and answers about that item, its deep analysis and its document; for drafting a topic, your description; for a digest briefing, the topic description and reader profile and, for up to 30 items of the digest, their title, source, scores, read priority, TL;DR or one-liner, tags and up to two red flags. | Triage, deep analysis, questions you ask in the reader, topic drafts, digest briefings (only for topics where you turned them on), Test and List models. |
 | **Your notification channels** | The rendered message: topic name, item titles, scores, summaries and links, and the digest briefing when one was written. | When items qualify for notification, and when you press Test. |
+| **Zotero** (`api.zotero.org`) | Your Zotero API key; for each item you send, its title, authors, abstract, URL, publication and found dates, venue, DOI or arXiv id, and, if enabled, Scout's tags, Value and Risk scores and the TL;DR as a note; the target collection. When you check the key or open Settings > Integrations, a request for the key's account and your collection names. | Only when you send items, check the key or load collections. Nothing is sent if no key is stored. |
 | **GitHub** | A request for the latest Scout release and its update manifest (`latest.json`); then the download of the new version. | Update check, if enabled in Settings or when you press Check now; the download only when you click Download and install. |
 
 With a **local model** (Ollama, LM Studio) the AI step never leaves your machine.
@@ -39,4 +40,4 @@ Each third-party service handles what it receives under its own privacy policy. 
 
 ## Exports
 
-Topic exports (JSON) and item exports (Markdown, BibTeX, CSV, JSON) contain no secrets. Item exports do contain summaries and scores, so treat them like any document you share.
+Topic exports (JSON) and item exports (Markdown, BibTeX, CSV, JSON) contain no secrets. Item exports do contain summaries and scores, so treat them like any document you share. The same goes for items sent to Zotero: they follow your Zotero library's sharing settings.

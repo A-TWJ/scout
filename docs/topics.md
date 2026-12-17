@@ -111,7 +111,7 @@ Reactions calibrate future triage of the same topic. When new items are triaged,
 
 ## The inbox
 
-Views: all, unread, starred, must-read, analyzed, not analyzed, liked, disliked, archived. You can filter by minimum Value and maximum Risk, search (every word must match the title, authors, venue, source, tags or summaries) and sort by publication date, fetch date, Value or Risk. The same paper or story reported by several sources is shown once, with an **Also on** line listing the other sources (see [Same story from several sources](sources.md#same-story-from-several-sources)). Items can be starred, rated with a thumbs up or down (see [Teaching Scout your taste](#teaching-scout-your-taste)), marked read, archived or deleted, and exported as Markdown, BibTeX, CSV or JSON.
+Views: all, unread, starred, must-read, analyzed, not analyzed, liked, disliked, archived. You can filter by minimum Value and maximum Risk, search (every word must match the title, authors, venue, source, tags or summaries) and sort by publication date, fetch date, Value or Risk. The same paper or story reported by several sources is shown once, with an **Also on** line listing the other sources (see [Same story from several sources](sources.md#same-story-from-several-sources)). Items can be starred, rated with a thumbs up or down (see [Teaching Scout your taste](#teaching-scout-your-taste)), marked read, archived or deleted, exported as Markdown, BibTeX, CSV or JSON, and sent to Zotero (see [zotero.md](zotero.md)).
 
 ## Asking about an item
 

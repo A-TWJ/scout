@@ -1,13 +1,13 @@
 import * as DM from "@radix-ui/react-dropdown-menu";
 import * as Popover from "@radix-ui/react-popover";
-import { ArrowDownWideNarrow, Check, CheckCheck, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowDownWideNarrow, Check, CheckCheck, LibraryBig, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { SEARCH_INPUT_ID } from "../../hooks/useUi";
 import { useApp } from "../../lib/store";
 import type { ItemSort, ItemView } from "../../lib/types";
 import { menuContent, menuItem, menuLabel, popoverContent } from "../layout/menu";
 import { Spinner, Tip, cx } from "../ui";
-import { markAllRead, scanNow } from "./actions";
+import { markAllRead, scanNow, sendStarredToZotero } from "./actions";
 
 export const VIEW_TABS: { view: ItemView; label: string }[] = [
   { view: "all", label: "All" },
@@ -37,6 +37,7 @@ export function FilterBar({ count }: { count: number }) {
   const filter = useApp((s) => s.filter);
   const setFilter = useApp((s) => s.setFilter);
   const scan = useApp((s) => s.scan);
+  const zoteroReady = useApp((s) => (s.settings?.zotero.userId ?? 0) > 0);
   const topic = topics.find((t) => t.id === topicId);
   const title = topic ? topic.name : VIEW_TABS.find((v) => v.view === filter.view && v.view !== "all")?.label ?? "All items";
   const scanningThis = !!scan?.running && (topicId == null || scan.topicId === topicId);
@@ -58,6 +59,13 @@ export function FilterBar({ count }: { count: number }) {
             <CheckCheck size={15} />
           </button>
         </Tip>
+        {zoteroReady && filter.view === "starred" && (
+          <Tip label="Send starred items not yet in Zotero">
+            <button aria-label="Send starred to Zotero" className={iconBtn} onClick={() => void sendStarredToZotero(topicId)}>
+              <LibraryBig size={15} />
+            </button>
+          </Tip>
+        )}
         <SortMenu sort={filter.sort} onChange={(sort) => setFilter({ sort })} />
         <ScoreFilter />
       </div>

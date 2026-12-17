@@ -113,6 +113,15 @@ pub async fn send_bytes(what: &str, req: RequestBuilder) -> Result<Vec<u8>> {
     read_capped(resp, MAX_BODY_BYTES).await.map_err(|e| anyhow!("{what}: {e}"))
 }
 
+/// Like [`send_bytes`], but also returns the response headers (for services that send
+/// pacing hints such as `Backoff` with successful answers).
+pub async fn send_with_headers(what: &str, req: RequestBuilder) -> Result<(reqwest::header::HeaderMap, Vec<u8>)> {
+    let resp = send_checked(what, req).await?;
+    let headers = resp.headers().clone();
+    let body = read_capped(resp, MAX_BODY_BYTES).await.map_err(|e| anyhow!("{what}: {e}"))?;
+    Ok((headers, body))
+}
+
 /// A body kept with the validators the server sent for it.
 struct Cached {
     etag: Option<String>,

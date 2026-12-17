@@ -22,6 +22,9 @@ pub fn source_key(kind: &str) -> String {
     format!("source/{kind}/api_key")
 }
 
+/// The Zotero Web API key.
+pub const ZOTERO_KEY: &str = "integration/zotero/api_key";
+
 pub fn channel_key(id: &str, field: &str) -> String {
     format!("channel/{id}/{field}")
 }

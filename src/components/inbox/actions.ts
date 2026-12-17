@@ -6,7 +6,7 @@ import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../lib/store";
-import type { ExportFormat, Feedback, FollowKind, ItemId, ItemStatus, TopicId } from "../../lib/types";
+import type { ExportFormat, Feedback, FollowKind, ItemId, ItemStatus, TopicId, ZoteroSendResult } from "../../lib/types";
 
 async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
   try {
@@ -120,6 +120,66 @@ export async function exportItems(ids: ItemId[], format: ExportFormat) {
     description: written,
     action: { label: "Show", onClick: () => void attempt(() => revealItemInDir(written)) },
   });
+}
+
+// ---------------------------------------------------------------- Zotero
+
+/** True when a Zotero key is stored and checked. */
+export function zoteroReady(): boolean {
+  return (useApp.getState().settings?.zotero.userId ?? 0) > 0;
+}
+
+function reportZotero(res: ZoteroSendResult, resendIds: ItemId[]) {
+  refreshItems();
+  const notes = res.notesFailed > 0 ? ` ${plural(res.notesFailed, "summary note")} could not be added.` : "";
+  if (res.failed.length > 0) {
+    const first = res.failed[0];
+    const more = res.failed.length > 1 ? ` (and ${res.failed.length - 1} more, see the activity log)` : "";
+    toast.error(`Sent ${plural(res.sent, "item")}, ${res.failed.length} failed: ${first.message}${more}`, {
+      description: `${first.title}.${notes}`,
+    });
+    return;
+  }
+  if (res.sent === 0 && res.skipped > 0) {
+    toast(res.skipped === 1 ? "Already in Zotero" : `All ${res.skipped} items are already in Zotero`, {
+      description: "Send again to add another copy.",
+      action: { label: "Send again", onClick: () => void sendToZotero(resendIds, true) },
+    });
+    return;
+  }
+  const skipped = res.skipped > 0 ? ` ${res.skipped} already there.` : "";
+  if (notes) toast.warning(`Sent ${plural(res.sent, "item")} to Zotero`, { description: `${skipped}${notes}`.trim() });
+  else toast.success(`Sent ${plural(res.sent, "item")} to Zotero`, skipped ? { description: skipped.trim() } : undefined);
+}
+
+/** Sends items to Zotero. Items sent before are skipped unless `resend` is set. */
+export async function sendToZotero(ids: ItemId[], resend = false) {
+  if (!ids.length) return;
+  const t = toast.loading(`Sending ${plural(ids.length, "item")} to Zotero…`);
+  try {
+    const res = await api.sendToZotero(ids, resend);
+    toast.dismiss(t);
+    reportZotero(res, ids);
+  } catch (e) {
+    toast.error(errMsg(e), { id: t });
+  }
+}
+
+/** Sends the starred items of a topic (or of all topics) that are not in Zotero yet. */
+export async function sendStarredToZotero(topicId: TopicId | null) {
+  const t = toast.loading("Sending starred items to Zotero…");
+  try {
+    const res = await api.sendStarredToZotero(topicId);
+    toast.dismiss(t);
+    if (res.sent === 0 && res.skipped > 0 && res.failed.length === 0) {
+      refreshItems();
+      toast("All starred items are already in Zotero");
+    } else {
+      reportZotero(res, []);
+    }
+  } catch (e) {
+    toast.error(errMsg(e), { id: t });
+  }
 }
 
 // ---------------------------------------------------------------- topics & scanning

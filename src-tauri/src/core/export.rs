@@ -30,7 +30,7 @@ pub fn render(format: &str, items: &[Item], topic_names: &HashMap<TopicId, Strin
 
 // ------------------------------------------------------------------ markdown
 
-fn tldr(it: &Item) -> Option<&str> {
+pub(crate) fn tldr(it: &Item) -> Option<&str> {
     it.analysis
         .as_ref()
         .map(|a| a.tldr.as_str())
@@ -38,7 +38,7 @@ fn tldr(it: &Item) -> Option<&str> {
         .or_else(|| it.triage.as_ref().map(|t| t.one_liner.as_str()).filter(|s| !s.is_empty()))
 }
 
-fn tags(it: &Item) -> Vec<String> {
+pub(crate) fn tags(it: &Item) -> Vec<String> {
     match (&it.analysis, &it.triage) {
         (Some(a), _) if !a.tags.is_empty() => a.tags.clone(),
         (_, Some(t)) => t.tags.clone(),
@@ -165,7 +165,7 @@ fn bib_escape(s: &str) -> String {
     out
 }
 
-fn authors_list(s: &str) -> Vec<String> {
+pub(crate) fn authors_list(s: &str) -> Vec<String> {
     let sep = if s.contains(';') { ';' } else { ',' };
     s.split(sep).map(|a| a.trim().to_string()).filter(|a| !a.is_empty() && a != "et al.").collect()
 }

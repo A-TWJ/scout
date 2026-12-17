@@ -11,7 +11,9 @@ use tauri_plugin_opener::OpenerExt;
 use crate::core::db::{briefings, config, items, logs, topics};
 use crate::core::item_ops::DocTarget;
 use crate::core::jobs::{self, JobKind};
-use crate::core::{ask, channel_ops, follow, item_ops, providers, scheduler, source_keys, topic_ops, updates, Core};
+use crate::core::{
+    ask, channel_ops, follow, item_ops, providers, scheduler, source_keys, topic_ops, updates, zotero, Core,
+};
 use crate::models::*;
 use crate::{ai, notify, sources};
 
@@ -291,6 +293,34 @@ pub async fn mark_all_read(core: St<'_>, topic_id: Option<TopicId>) -> Res<()> {
 #[tauri::command]
 pub async fn export_items(core: St<'_>, ids: Vec<ItemId>, format: String, path: String) -> Res<String> {
     item_ops::export_items(&core, ids, &format, &path).await.map_err(err)
+}
+
+// ------------------------------------------------------------------ Zotero
+
+/// Checks and stores the Zotero API key (empty removes it); returns the saved settings.
+#[tauri::command]
+pub async fn set_zotero_key(core: St<'_>, key: String) -> Res<Settings> {
+    zotero::set_key(&core, key).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn check_zotero(core: St<'_>) -> Res<ZoteroAccount> {
+    zotero::check(&core).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn zotero_collections(core: St<'_>) -> Res<Vec<ZoteroCollection>> {
+    zotero::collections(&core).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn send_to_zotero(core: St<'_>, ids: Vec<ItemId>, resend: bool) -> Res<ZoteroSendResult> {
+    zotero::send(&core, ids, resend).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn send_starred_to_zotero(core: St<'_>, topic_id: Option<TopicId>) -> Res<ZoteroSendResult> {
+    zotero::send_starred(&core, topic_id).await.map_err(err)
 }
 
 // ------------------------------------------------------------------ scanning

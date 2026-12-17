@@ -38,7 +38,7 @@ Scout is a single desktop process built with [Tauri 2](https://v2.tauri.app). A 
 | `src-tauri/src/models.rs` | All shared data types, serialized as camelCase JSON. |
 | `src-tauri/src/events.rs` | The `EventSink` trait used to report progress to the UI or to stdout. |
 | `src-tauri/src/commands.rs` | The Tauri commands behind `api.ts`. |
-| `src-tauri/src/core/` | Database, keychain access, scan pipeline, scheduler, notification dispatch, tray, CLI, export. |
+| `src-tauri/src/core/` | Database, keychain access, scan pipeline, scheduler, notification dispatch, tray, CLI, export, Zotero. |
 | `src-tauri/src/sources/` | One module per source kind, plus the registry and document downloads. |
 | `src-tauri/src/ai/` | AI providers (Anthropic and OpenAI-compatible), prompts and response parsing. |
 | `src-tauri/src/notify/` | One module per notification channel, plus rule checks and message rendering. |
@@ -83,6 +83,7 @@ Each channel kind is described by a `ChannelInfo` with its fields and Markdown s
 - **Dispatch**: groups qualifying items per topic and mode, applies quiet hours and the hourly rate limit, and sends to the topic's channels.
 - **Tray, autostart, single instance**: Scout keeps running in the tray when the window is closed (if enabled) and only one instance runs at a time.
 - **CLI**: `scout scan` and `scout topics` reuse the same pipeline with an `EventSink` that prints to stdout.
+- **Zotero** (`core/zotero/`): `map.rs` turns an `Item` into a Zotero Web API item (type per source, creators, DOI or arXiv id, tags, child note) and parses Zotero's write answers; `api.rs` checks keys, lists collections and creates items in batches of 50 with a write token, paced and honouring `Backoff` and `Retry-After`. The key is in the keychain, the options in `Settings.zotero`, and the `zotero_items` table remembers the Zotero key of each item sent (deleted with the item).
 - **Updates**: `check_updates` asks the GitHub releases API for the latest version and whether this copy can install it in place (`installable`: Windows, macOS and the Linux AppImage, not `.deb`/`.rpm`). The UI then installs through the Tauri updater plugin, which reads `latest.json` from the latest release, verifies the download against the public key in `tauri.conf.json`, installs it and restarts through the process plugin. Otherwise it links to the release page.
 
 ## Data flow of a scan

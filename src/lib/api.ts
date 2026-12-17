@@ -32,6 +32,9 @@ import type {
   NewItemPreview,
   UpdateInfo,
   UsageSummary,
+  ZoteroAccount,
+  ZoteroCollection,
+  ZoteroSendResult,
 } from "./types";
 
 export const api = {
@@ -101,6 +104,15 @@ export const api = {
   /** Writes the export file and returns its path. */
   exportItems: (ids: ItemId[], format: ExportFormat, path: string) =>
     invoke<string>("export_items", { ids, format, path }),
+
+  // ---- Zotero
+  /** Checks and stores the Zotero API key (empty removes it); returns the saved settings. */
+  setZoteroKey: (key: string) => invoke<Settings>("set_zotero_key", { key }),
+  checkZotero: () => invoke<ZoteroAccount>("check_zotero"),
+  zoteroCollections: () => invoke<ZoteroCollection[]>("zotero_collections"),
+  /** Items sent before are skipped unless `resend` is set. */
+  sendToZotero: (ids: ItemId[], resend: boolean) => invoke<ZoteroSendResult>("send_to_zotero", { ids, resend }),
+  sendStarredToZotero: (topicId: TopicId | null) => invoke<ZoteroSendResult>("send_starred_to_zotero", { topicId }),
 
   // ---- scanning
   scanNow: (topicId: TopicId | null) => invoke<void>("scan_now", { topicId }),

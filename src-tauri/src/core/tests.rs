@@ -232,3 +232,19 @@ async fn digest_opens_with_briefing_and_records_it() {
         .unwrap();
     assert_eq!(kinds, vec![("briefing".to_string(), tid)]);
 }
+
+#[tokio::test]
+async fn zotero_needs_setup_and_settings_round_trip() {
+    let (core, _) = core();
+    let err = super::zotero::send(&core, vec![1], false).await.unwrap_err().to_string();
+    assert!(err.contains("not set up"), "{err}");
+    assert!(super::zotero::collections(&core).await.is_err());
+    assert!(super::zotero::send_starred(&core, None).await.unwrap_err().to_string().contains("no starred"));
+    // Removing a key that was never stored clears the account and keeps the options.
+    let mut s = core.settings();
+    s.zotero = ZoteroSettings { user_id: 5, username: "ada".into(), include_tags: false, ..Default::default() };
+    core.save_settings(s).unwrap();
+    let saved = super::zotero::set_key(&core, " ".into()).await.unwrap();
+    assert_eq!(saved.zotero.user_id, 0);
+    assert!(saved.zotero.username.is_empty() && !saved.zotero.include_tags);
+}
