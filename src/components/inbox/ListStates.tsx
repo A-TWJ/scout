@@ -1,4 +1,5 @@
-import { AlertTriangle, Plus, RefreshCw, SearchX } from "lucide-react";
+import { AlertTriangle, FileSearch, Plus, RefreshCw, SearchX } from "lucide-react";
+import { useUi } from "../../hooks/useUi";
 import { useApp } from "../../lib/store";
 import type { ItemView } from "../../lib/types";
 import { Button, EmptyState } from "../ui";
@@ -81,9 +82,16 @@ export function ListEmpty() {
         icon={<SearchX size={22} />}
         title="No items match"
         action={
-          <Button size="sm" variant="outline" onClick={() => setFilter({ search: null, minValue: null, maxRisk: null })}>
-            Clear search and filters
-          </Button>
+          <div className="flex flex-wrap justify-center gap-2">
+            {filter.search && (
+              <Button size="sm" variant="outline" icon={<FileSearch size={13} />} onClick={() => useUi.getState().setFindPaper(filter.search ?? "")}>
+                Search online for “{filter.search.length > 40 ? `${filter.search.slice(0, 40)}…` : filter.search}”
+              </Button>
+            )}
+            <Button size="sm" variant="outline" onClick={() => setFilter({ search: null, minValue: null, maxRisk: null })}>
+              Clear search and filters
+            </Button>
+          </div>
         }
       >
         {filter.search ? <>Nothing matches “{filter.search}” here.</> : "No items pass the current score filter."}

@@ -1,5 +1,5 @@
 import * as RDialog from "@radix-ui/react-dialog";
-import { Contrast, Inbox, LibraryBig, Plus, RefreshCw, Search, Settings, SquareTerminal } from "lucide-react";
+import { Contrast, FileSearch, Inbox, LibraryBig, Plus, RefreshCw, Search, Settings, SquareTerminal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MOD } from "../../hooks/useHotkeys";
 import { focusSearch, useUi } from "../../hooks/useUi";
@@ -144,6 +144,13 @@ function useCommands(q: string): Command[] {
           requestAnimationFrame(focusSearch);
         },
       });
+      list.push({
+        id: "find-paper",
+        group: "Search",
+        label: `Find paper “${query}” online`,
+        icon: <FileSearch size={14} />,
+        run: () => useUi.getState().setFindPaper(query),
+      });
     }
     const current = topics.find((t) => t.id === selectedTopicId);
     list.push(
@@ -180,6 +187,14 @@ function useCommands(q: string): Command[] {
             },
           ]
         : []),
+      {
+        id: "find-paper-empty",
+        group: "Actions",
+        label: "Find a paper online",
+        icon: <FileSearch size={14} />,
+        keywords: "search doi arxiv openalex add",
+        run: () => useUi.getState().setFindPaper(""),
+      },
       {
         id: "new-topic",
         group: "Actions",

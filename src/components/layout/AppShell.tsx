@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { usePersistedNumber } from "../../hooks/usePersistedNumber";
+import { FindPaperDialog } from "../inbox/FindPaperDialog";
 import { useApp } from "../../lib/store";
 import { CommandPalette } from "./CommandPalette";
 import { LogPanel } from "./LogPanel";
@@ -32,6 +33,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <LogPanel />
       <StatusBar />
       <CommandPalette />
+      <FindPaperDialog />
     </div>
   );
 }

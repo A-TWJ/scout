@@ -14,6 +14,8 @@ interface UiState {
   selection: ItemId[];
   /** Anchor for shift-click ranges. */
   anchor: ItemId | null;
+  /** "Find a paper" dialog: open with this query (may be empty), or closed. */
+  findPaper: string | null;
 
   setPaletteOpen: (open: boolean) => void;
   setLogOpen: (open: boolean) => void;
@@ -21,6 +23,7 @@ interface UiState {
   pushLog: (e: LogEntry) => void;
   clearLogs: () => void;
   setSelection: (ids: ItemId[], anchor?: ItemId | null) => void;
+  setFindPaper: (query: string | null) => void;
 }
 
 export const useUi = create<UiState>((set, get) => ({
@@ -29,6 +32,7 @@ export const useUi = create<UiState>((set, get) => ({
   logs: [],
   selection: [],
   anchor: null,
+  findPaper: null,
 
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   setLogOpen: (logOpen) => set({ logOpen }),
@@ -41,6 +45,7 @@ export const useUi = create<UiState>((set, get) => ({
   },
   clearLogs: () => set({ logs: [] }),
   setSelection: (selection, anchor) => set(anchor === undefined ? { selection } : { selection, anchor }),
+  setFindPaper: (findPaper) => set({ findPaper }),
 }));
 
 /** Focus the item search box (used by "/" and the command palette). */

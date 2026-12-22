@@ -4,9 +4,10 @@
 import { save } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
+import { useUi } from "../../hooks/useUi";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../lib/store";
-import type { ExportFormat, Feedback, FollowKind, ItemId, ItemStatus, TopicId, ZoteroSendResult } from "../../lib/types";
+import type { ExportFormat, Feedback, FollowKind, ItemId, ItemStatus, Paper, TopicId, ZoteroSendResult } from "../../lib/types";
 
 async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
   try {
@@ -202,6 +203,26 @@ export async function followSource(topicId: TopicId, kind: FollowKind, id: strin
   } else {
     toast(`Already following ${what}`, { description: `${res.topic.name} has this source already.` });
   }
+  return true;
+}
+
+/** Shows an item in its topic, clearing search and filters that could hide it. */
+export function showItem(topicId: TopicId, itemId: ItemId) {
+  const s = useApp.getState();
+  s.selectTopic(topicId);
+  s.setFilter({ view: "all", search: null, minValue: null, maxRisk: null });
+  s.selectItem(itemId);
+  useUi.getState().setSelection([itemId], itemId);
+}
+
+/** Adds a found paper to a topic and shows it there. Resolves true on success. */
+export async function addPaper(topicId: TopicId, paper: Paper): Promise<boolean> {
+  const id = await attempt(() => api.addPaper(topicId, paper));
+  if (id === undefined) return false;
+  const topic = useApp.getState().topics.find((t) => t.id === topicId);
+  refreshItems();
+  showItem(topicId, id);
+  toast.success(topic ? `Added to ${topic.name}` : "Paper added", { description: paper.title });
   return true;
 }
 
