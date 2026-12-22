@@ -9,19 +9,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **My papers**: work with papers without setting up a topic. Find a paper or drop a PDF, click **Save to My papers**, and read, triage, analyze, ask about, export or send it to Zotero and explore its citations like any item. My papers sits in the sidebar, is never scanned and sends no notifications. With no topic to match, its papers are scored on their own merits, for an expert in the paper's own field, and show no Relevance score.
-- **Score for** in a citation graph, next to Depth: **Topic** scores each paper for the topic as before, **This paper** scores it in relation to the paper the graph starts from, whatever the topic: what it is worth to someone working from that paper, with a reason that says how the two relate. Graphs opened from My papers are always scored this way. Scores against a paper are kept per paper and are not carried over to items.
-- **Retry all** for failed triage and analysis: while items have a failed triage or deep analysis, a line above the item list says how many, **Show** lists them in a **Failed** view, and **Retry all** runs again whatever failed on each. Also **Retry N failed items** in the command palette.
-- **Score N unscored** in a citation graph's status line scores the papers a stopped or failed run left without a score.
-- The inbox search box also finds a certain paper: paste a DOI, an arXiv or OpenAlex id, or a link to one, and the list shows the paper if Scout has it, whichever source reported it. Press **Enter** or click **Find online** to look the same text up on OpenAlex; **Find "…" online** also appears under the search results.
-- **Open a PDF from this computer** and **Go to My papers** in the command palette. A DOI, arXiv id or link typed there offers **Find paper online** first.
-- **Get beta versions** in **Settings → General**: also offers beta versions, to try new features before everyone else and help find problems. Turning it on checks for one right away. Betas are GitHub pre-releases and update like any other version; with the setting off, Scout offers regular releases only.
+- **My papers**: work with papers without setting up a topic. Find a paper or drop a PDF, click **Save to My papers**, and read, triage, analyze, ask about, export or send it to Zotero and explore its citations like any item. My papers sits in the sidebar, is never scanned and sends no notifications. With no topic to match, its papers are scored in general, in relation to the subject each one addresses, and show no Relevance score. **Settings → General → My papers** takes an optional note about you, which Value then takes into account, and can run the deep analysis as soon as a paper is saved.
+- **Score for** in a citation graph, next to Depth: **Topic** scores each paper for the topic as before, **Starting paper** scores it in relation to the paper the graph starts from, whatever the topic: what it is worth to someone working from that paper, with a reason that says how the two relate. Graphs opened from My papers are always scored this way. Scores against a paper are kept per paper and are not carried over to items.
+- **Retry all** for unfinished items: items whose triage or deep analysis failed, and items never scored (no AI provider at the time, a stopped scan). A line above the item list says how many and what went wrong most often, **Show** lists them in an **Unfinished** view, and **Retry all** runs again whatever each one needs, asking first before ten or more deep analyses. Without a working AI provider it leads to the AI settings. Also **Run N unfinished items again** in the command palette.
+- A topic's scans try again, on their own, the items earlier scans left unscored and those that failed for a passing reason, until an item has failed three times in a row.
+- **Move to**: move items between topics and My papers from the right-click menu or the selection bar, with their document, analysis, questions and stars. They are triaged again for their new place.
+- **Attach a PDF** to any item, for papers whose PDF Scout can't download (sites that only serve browsers, paywalls) or that have no PDF link. An analysis based on the abstract now says why there was no document and offers **Attach the PDF…**.
+- The inbox search box also finds a certain paper: paste a DOI, an arXiv, PubMed or OpenAlex id, or a link to one (a publisher's page that carries the DOI included), and the list shows the paper if Scout has it, whichever source reported it. **Find online** in the box looks the same text up on OpenAlex; Enter does too when the text is an id or a link, or found nothing here. **Find "…" online** also appears under the search results.
+- Find a paper: PubMed ids and links, several ids or links pasted together, **More results** for title searches, several PDFs at once (dropped or picked), and scanned PDFs without a text layer, which are saved under their file name.
+- **Explore from here** in a citation graph keeps what the graph scores for, and **Back** returns to the graph you came from. **Score the other N** in the status line scores the papers a stopped or failed run left without a score.
+- **Open a PDF…** and **Go to My papers** in the command palette. A DOI, an id or a link typed there offers **Find paper online** first.
+- **Get beta versions** in **Settings → General**: also offers beta versions, to try new features before everyone else and help find problems. Turning it on checks for one right away. Betas are GitHub pre-releases and update like any other version; with the setting off, Scout offers regular releases only. Beta updates can reach you from this version on. **Report a problem** in **Settings → About** opens a new issue on GitHub.
 
 ### Changed
 
-- In Find a paper, one click adds the paper where you are: the topic you came from (or your only topic), otherwise My papers. The arrow next to the button lists the other places.
-- With no topics yet, the empty inbox offers **Find a paper** and **Open a PDF…** next to **New topic**, and the setup guide says the topic step can be skipped.
-- From a paper in My papers, the reader's **Follow** menu offers **New topic from this paper** and following its citations in a topic you pick.
+- In Find a paper, one click adds the paper where you clearly are: the topic you came from (or your only topic), or My papers when you came from there or have no topic. The arrow next to the button lists the other places; with several topics and none in view the button asks. With several results the list stays open after adding one.
+- With no topics yet, the empty inbox offers **Find a paper** and **Open a PDF…** next to **New topic**, the scan buttons are hidden, and the setup guide says the topic step can be skipped.
+- From a paper in My papers, the reader's **Follow** menu offers **New topic from this paper** and following its citations or its authors in a topic you pick.
+- A PDF saved without a match on OpenAlex can be explored and followed like any paper: **Citations** shows the references read from it, and Scout asks OpenAlex about it again each time.
+- The update window shows what changed: release notes now carry the changelog of the version.
+- A triage that succeeds no longer clears the error of a failed deep analysis.
+
+### Fixed
+
+- Items stored without a PDF link were analyzed from the abstract even after their source started to give one. Scout now works the PDF link out from the item's page where the two go together (arXiv, IACR ePrint, bioRxiv and medRxiv, OpenReview, the ACL Anthology), and a later scan fills in a link the feed has started to give.
+- Links to bioRxiv and medRxiv pages, and publisher links ending in `/full`, `.pdf` and the like, now find their paper.
+- From My papers, **Send starred items to Zotero** in the command palette sent the starred items of every topic.
 
 ## [0.4.0] - 2026-12-22
 

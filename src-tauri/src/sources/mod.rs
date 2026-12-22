@@ -75,7 +75,7 @@ pub use follow::{
     arxiv_doi, doi_in_link, followed_key, item_work_ref, parse_work_ref, source_config as follow_source, WorkRef,
 };
 pub use openalex::{WorkRecord, IDS_PER_REQUEST};
-pub use util::known_id_from_url;
+pub use util::{known_id_from_url, pdf_url_for};
 
 /// Source kinds that follow one paper or author rather than searching.
 pub const FOLLOW_KINDS: [&str; 2] = [follow::CITATIONS, follow::AUTHOR];
@@ -146,9 +146,9 @@ pub async fn search_authors(ctx: &FetchCtx, query: &str) -> Result<Vec<FollowAut
 // scan's OpenAlex sources.
 
 /// Works matching words of a title or abstract, most relevant first, at most `n`.
-pub async fn search_works(ctx: &FetchCtx, query: &str, n: usize) -> Result<Vec<WorkRecord>> {
+pub async fn search_works(ctx: &FetchCtx, query: &str, n: usize, page: u32) -> Result<Vec<WorkRecord>> {
     let _one_at_a_time = kind_lock("openalex").lock_owned().await;
-    openalex::search_works(ctx, query, n).await
+    openalex::search_works(ctx, query, n, page).await
 }
 
 /// The work an id names (OpenAlex id or DOI; arXiv ids as their DOI). A title is searched
@@ -156,10 +156,10 @@ pub async fn search_works(ctx: &FetchCtx, query: &str, n: usize) -> Result<Vec<W
 pub async fn lookup_work(ctx: &FetchCtx, work: &WorkRef) -> Result<Option<WorkRecord>> {
     let _one_at_a_time = kind_lock("openalex").lock_owned().await;
     match work {
-        WorkRef::OpenAlex(id) | WorkRef::Doi(id) => openalex::get_work(ctx, id).await,
+        WorkRef::OpenAlex(id) | WorkRef::Doi(id) | WorkRef::Pmid(id) => openalex::get_work(ctx, id).await,
         WorkRef::Title(title) => {
             let want = follow::title_key(title);
-            let found = openalex::search_works(ctx, title, 10).await?;
+            let found = openalex::search_works(ctx, title, 10, 1).await?;
             Ok(found.into_iter().find(|w| !want.is_empty() && follow::title_key(&w.item.title) == want))
         }
     }

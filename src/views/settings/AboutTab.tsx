@@ -1,5 +1,5 @@
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
-import { Download, ExternalLink, FolderOpen, CodeXml, KeyRound, HardDrive, Send } from "lucide-react";
+import { Bug, Download, ExternalLink, FolderOpen, CodeXml, KeyRound, HardDrive, Send } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Logo } from "../../components/forms/brand";
@@ -7,6 +7,7 @@ import { showUpdate } from "../../components/layout/UpdateDialog";
 import { Group, Row } from "../../components/forms/layout";
 import { Badge, Button } from "../../components/ui";
 import { api, errMsg } from "../../lib/api";
+import { useApp } from "../../lib/store";
 import type { UpdateInfo } from "../../lib/types";
 
 export const REPO_URL = "https://github.com/A-TWJ/scout";
@@ -41,6 +42,11 @@ export default function AboutTab() {
         <Row label="Source code" help="Scout is open source. Issues and contributions are welcome.">
           <Button icon={<CodeXml size={14} />} onClick={() => open(REPO_URL)}>
             GitHub
+          </Button>
+        </Row>
+        <Row label="Report a problem" help="Found a bug, or something in a beta that isn't right? Open an issue on GitHub; say which version you have.">
+          <Button variant="ghost" icon={<Bug size={13} />} onClick={() => open(`${REPO_URL}/issues/new`)}>
+            Report
           </Button>
         </Row>
         <Row label="License" help="Apache License 2.0">
@@ -80,6 +86,7 @@ export default function AboutTab() {
 function UpdateRow() {
   const [checking, setChecking] = useState(false);
   const [info, setInfo] = useState<UpdateInfo | null>(null);
+  const beta = useApp((s) => !!s.settings?.betaUpdates);
 
   const check = async () => {
     setChecking(true);
@@ -106,7 +113,7 @@ function UpdateRow() {
         ) : info ? (
           `Up to date (${info.current}).`
         ) : (
-          "Scout checks GitHub releases. Nothing else is sent."
+          beta ? "Scout checks GitHub releases, beta versions included. Nothing else is sent." : "Scout checks GitHub releases. Nothing else is sent."
         )
       }
     >

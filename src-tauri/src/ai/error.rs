@@ -50,6 +50,25 @@ impl AiError {
         matches!(self, AiError::RateLimited(_) | AiError::Overloaded | AiError::Server(..) | AiError::Network(_))
     }
 
+    /// What a failure kept on an item means for running it again: 0 = it may pass on a retry
+    /// (overload, network, a bad answer), 1 = the user has to fix a setting first (key, model,
+    /// credit, address), 2 = this item can't be processed (too large, declined).
+    pub fn failure_kind(&self) -> u8 {
+        match self {
+            AiError::TooLarge(_) | AiError::Refused => 2,
+            AiError::MissingKey(_)
+            | AiError::NoModel(_)
+            | AiError::InvalidKey
+            | AiError::Forbidden(_)
+            | AiError::ModelNotFound(_)
+            | AiError::EndpointNotFound(_)
+            | AiError::Quota(_)
+            | AiError::BadRequest(_)
+            | AiError::Connect(_) => 1,
+            _ => 0,
+        }
+    }
+
     /// Classify a non-success HTTP response. `model` is the model the request named, if any.
     pub fn from_status(status: StatusCode, body: &str, model: Option<&str>) -> Self {
         let msg = error_message(body);
@@ -182,6 +201,7 @@ mod tests {
 
         let e = AiError::from_status(StatusCode::from_u16(529).unwrap(), "", None);
         assert!(matches!(e, AiError::Overloaded));
+        assert_eq!((e.failure_kind(), AiError::InvalidKey.failure_kind(), AiError::Refused.failure_kind()), (0, 1, 2));
 
         let e =
             AiError::from_status(StatusCode::BAD_REQUEST, r#"{"error":"model 'llama9' not found"}"#, Some("llama9"));

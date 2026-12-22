@@ -1,10 +1,10 @@
-// Dropping a PDF anywhere on the window opens "Find a paper" on it.
+// Dropping PDFs anywhere on the window opens "Find a paper" on them.
 
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { openPdfs } from "../components/inbox/actions";
 import { useApp } from "../lib/store";
-import { useUi } from "./useUi";
 
 const isPdf = (path: string) => /\.pdf$/i.test(path);
 
@@ -29,8 +29,7 @@ export function useFileDrop(): boolean {
             toast("Scout can only read PDFs.");
             return;
           }
-          if (pdfs.length > 1) toast("Scout opened the first PDF; drop the others one at a time.");
-          useUi.getState().setFindPaperFile(pdfs[0]);
+          openPdfs(pdfs);
         }
       })
       .then((un) => (disposed ? un() : (unlisten = un)))

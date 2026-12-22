@@ -11,6 +11,9 @@ import type {
   ChatMessage,
   CitationGraph,
   GraphBasis,
+  LibrarySettings,
+  MoveResult,
+  UnfinishedRun,
   ExportFormat,
   Feedback,
   FollowAuthor,
@@ -51,6 +54,8 @@ export const api = {
   listTopics: () => invoke<Topic[]>("list_topics"),
   /** My papers: where papers saved without a topic are kept. */
   getLibrary: () => invoke<Topic>("get_library"),
+  /** Sets the reader profile of My papers and whether saved papers are analyzed right away. */
+  saveLibrary: (settings: LibrarySettings) => invoke<Topic>("save_library", { settings }),
   getTopic: (id: TopicId) => invoke<Topic>("get_topic", { id }),
   /** Insert (id 0) or update. Returns the saved topic. */
   saveTopic: (topic: Topic) => invoke<Topic>("save_topic", { topic }),
@@ -90,7 +95,7 @@ export const api = {
   followSource: (topicId: TopicId, kind: FollowKind, id: string, name: string) =>
     invoke<FollowResult>("follow_source", { topicId, kind, id, name }),
   /** Papers on OpenAlex matching a DOI, arXiv id, link or title words, marked when already in the inbox. */
-  searchPapers: (query: string) => invoke<Paper[]>("search_papers", { query }),
+  searchPapers: (query: string, page = 1) => invoke<Paper[]>("search_papers", { query, page }),
   /** Adds a found paper to a topic (or returns the item it already is there). */
   addPaper: (topicId: TopicId, paper: Paper, localPath: string | null = null) =>
     invoke<ItemId>("add_paper", { topicId, paper, localPath }),
@@ -120,8 +125,14 @@ export const api = {
   triageItems: (ids: ItemId[]) => invoke<void>("triage_items", { ids }),
   /** Queue deep analysis for these items. */
   analyzeItems: (ids: ItemId[]) => invoke<void>("analyze_items", { ids }),
-  /** Runs triage or analysis again for every item it failed on, in a topic or everywhere. Returns how many. */
-  retryFailedItems: (topicId: TopicId | null) => invoke<number>("retry_failed_items", { topicId }),
+  /** Runs the unfinished items of a topic (or of everything) again: what failed, and a triage for
+   *  what was never scored. With `dryRun` nothing starts; the answer says how many there are. */
+  runUnfinishedItems: (topicId: TopicId | null, dryRun: boolean) =>
+    invoke<UnfinishedRun>("run_unfinished_items", { topicId, dryRun }),
+  /** Moves items to another topic or to My papers. */
+  moveItems: (ids: ItemId[], topicId: TopicId) => invoke<MoveResult>("move_items", { ids, topicId }),
+  /** Makes a PDF on this computer the item's document. */
+  attachDocument: (id: ItemId, path: string) => invoke<void>("attach_document", { id, path }),
   /** Download the document if needed, then open it with the OS viewer. Returns the path. */
   openDocument: (id: ItemId) => invoke<string>("open_document", { id }),
   /** The questions and answers about an item, oldest first. */

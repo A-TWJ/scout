@@ -442,40 +442,136 @@ async fn graph_papers_show_item_and_cached_scores_and_keep_them_when_added() {
 }
 
 #[tokio::test]
-async fn failed_items_are_listed_counted_and_retried() {
+async fn unfinished_items_are_listed_counted_and_run_again() {
     let (core, _) = core();
-    let automation = Automation { auto_triage: false, ..Default::default() };
-    let t = topic_ops::save(&core, Topic { name: "F".into(), automation, ..Default::default() }).await.unwrap();
+    let t = topic_ops::save(&core, Topic { name: "F".into(), ..Default::default() }).await.unwrap();
+    // A topic that doesn't score what comes in: its unscored items are not unfinished.
+    let manual = Automation { auto_triage: false, ..Default::default() };
+    let m = topic_ops::save(&core, Topic { name: "M".into(), automation: manual, ..Default::default() }).await.unwrap();
     let new = |n: u8| NewItem {
         external_id: format!("x{n}"),
-        title: format!("Failed item number {n}"),
+        title: format!("Unfinished item number {n}"),
         ..Default::default()
     };
-    let tid = t.id;
-    let ids =
-        core.db.call(move |c| items::insert_new(c, tid, &[new(1), new(2), new(3), new(4)], 10)).await.unwrap().new;
-    let (a, b, c3) = (ids[0], ids[1], ids[2]);
+    let (tid, mid) = (t.id, m.id);
+    let ids = core
+        .db
+        .call(move |c| {
+            items::insert_new(c, mid, &[new(9)], 10)?;
+            items::insert_new(c, tid, &[new(1), new(2), new(3), new(4), new(5)], 10)
+        })
+        .await
+        .unwrap()
+        .new;
+    let (a, b, c3, d, e) = (ids[0], ids[1], ids[2], ids[3], ids[4]);
     core.db
         .call(move |c| {
-            items::set_error(c, a, Some("Triage failed: no answer within 180 s"))?;
-            items::set_error(c, b, Some("Analysis failed: HTTP 529"))?;
-            items::set_error(c, c3, Some("Analysis failed: HTTP 529"))?;
-            items::set_status(c, &[c3], ItemStatus::Archived)
+            items::set_error(c, a, "Triage failed: no answer within 180 s", 0)?;
+            items::set_error(c, b, "Analysis failed: HTTP 529", 0)?;
+            items::set_error(c, b, "Analysis failed: HTTP 529", 0)?;
+            items::set_error(c, c3, "Analysis failed: HTTP 529", 0)?;
+            items::set_status(c, &[c3], ItemStatus::Archived)?;
+            // d can't be done at all; e was never scored.
+            items::set_error(c, d, "Analysis failed: Request too large: 900 pages", 2)
         })
         .await
         .unwrap();
-    let failed = core.db.call(move |c| items::failed(c, Some(tid))).await.unwrap();
-    assert_eq!(failed.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [a, b]);
-    assert!(core.db.call(|c| items::failed(c, Some(9999))).await.unwrap().is_empty());
-    assert_eq!(core.db.call(|c| items::failed(c, None)).await.unwrap().len(), 2);
-    let view = ItemFilter { view: "failed".into(), ..Default::default() };
-    assert_eq!(core.db.call(move |c| items::list(c, &view)).await.unwrap().len(), 2);
+    let db = &core.db;
+    let list = |topic, auto| async move {
+        let found = db.call(move |c| items::unfinished(c, topic, auto)).await.unwrap();
+        found.into_iter().map(|(id, _)| id).collect::<Vec<_>>()
+    };
+    assert_eq!(list(Some(tid), None).await, [a, b, e]);
+    assert!(list(Some(mid), None).await.is_empty() && list(Some(9999), None).await.is_empty());
+    assert_eq!(list(None, None).await.len(), 3);
+    // A scan tries again only what failed fewer times than its limit, a few at a time.
+    assert_eq!(list(Some(tid), Some((2, 50))).await, [a, e]);
+    assert_eq!(list(Some(tid), Some((3, 1))).await, [a]);
+    let view = ItemFilter { view: "unfinished".into(), topic_id: Some(tid), ..Default::default() };
+    assert_eq!(core.db.call(move |c| items::list(c, &view)).await.unwrap().len(), 4);
     let stats = core.db.call(|c| super::db::topics::stats(c)).await.unwrap();
-    assert_eq!(stats[0].failed, 2);
-    // Without a usable AI provider the retry says so instead of doing nothing.
-    assert!(super::jobs::retry_failed(&core, Some(tid)).await.is_err());
-    // A triage that works clears the error.
-    core.db.call(move |c| items::save_triage(c, a, &Triage::default())).await.unwrap();
-    assert_eq!(core.db.call(|c| items::failed(c, None)).await.unwrap().len(), 1);
-    assert_eq!(super::jobs::retry_failed(&core, Some(9999)).await.unwrap(), 0);
+    let of = |id| stats.iter().find(|s| s.topic_id == id).unwrap();
+    assert_eq!((of(tid).failed, of(tid).unscored, of(mid).failed, of(mid).unscored), (2, 1, 0, 0));
+    assert!(of(tid)
+        .failed_error
+        .as_deref()
+        .is_some_and(|e| e.ends_with("failed: HTTP 529") || e.starts_with("Triage")));
+
+    let dry = super::jobs::run_unfinished(&core, Some(tid), true).await.unwrap();
+    assert_eq!(dry, UnfinishedRun { triage: 2, analyze: 1 });
+    // Without a usable AI provider running them says so instead of doing nothing.
+    assert!(super::jobs::run_unfinished(&core, Some(tid), false).await.is_err());
+    assert_eq!(super::jobs::run_unfinished(&core, Some(9999), false).await.unwrap(), UnfinishedRun::default());
+
+    // A triage that works clears a triage error, but leaves a failed analysis standing.
+    core.db
+        .call(move |c| {
+            items::save_triage(c, a, &Triage::default())?;
+            items::save_triage(c, b, &Triage::default())
+        })
+        .await
+        .unwrap();
+    assert_eq!(list(Some(tid), None).await, [b, e]);
+    core.db.call(move |c| items::save_analysis(c, b, &Analysis::default(), 20)).await.unwrap();
+    assert_eq!(list(Some(tid), None).await, [e]);
+}
+
+#[tokio::test]
+async fn items_move_between_places_with_their_copies() {
+    let (core, _) = core();
+    let manual = Automation { auto_triage: false, ..Default::default() };
+    let topic = |name: &str| Topic { name: name.into(), automation: manual.clone(), ..Default::default() };
+    let a = topic_ops::save(&core, topic("A")).await.unwrap().id;
+    let b = topic_ops::save(&core, topic("B")).await.unwrap().id;
+    let lib = topic_ops::library(&core).await.unwrap().id;
+    let item = |ext: &str, kind: &str, title: &str| NewItem {
+        external_id: ext.into(),
+        source_kind: kind.into(),
+        source_label: kind.into(),
+        title: title.into(),
+        published: Some("2026-01-02".into()),
+        ..Default::default()
+    };
+    let (one, two) = core
+        .db
+        .call(move |c| {
+            let first =
+                items::insert_new(c, lib, &[item("doi:10.1/one", "openalex", "A paper about moving items")], 1)?;
+            // The same story from another source: a copy shown under the first.
+            let copy = items::insert_new(c, lib, &[item("hn:1", "hackernews", "A paper about moving items")], 2)?;
+            assert_eq!((copy.new.len(), copy.linked), (0, 1));
+            let second = items::insert_new(c, lib, &[item("doi:10.1/two", "openalex", "Another paper that stays")], 3)?;
+            items::insert_new(c, b, &[item("doi:10.1/two", "openalex", "Another paper that stays")], 4)?;
+            Ok((first.new[0], second.new[0]))
+        })
+        .await
+        .unwrap();
+    // The second is already in B: it stays in My papers.
+    let res = super::item_ops::move_items(&core, vec![one, two], b).await.unwrap();
+    assert_eq!(res, MoveResult { moved: 1, already_there: 1 });
+    let db = &core.db;
+    let in_place = |topic| async move {
+        let f = ItemFilter { topic_id: Some(topic), ..Default::default() };
+        db.call(move |c| items::list(c, &f)).await.unwrap()
+    };
+    assert_eq!(in_place(lib).await.iter().map(|r| r.id).collect::<Vec<_>>(), [two]);
+    let moved = in_place(b).await;
+    let row = moved.iter().find(|r| r.id == one).unwrap();
+    assert_eq!((moved.len(), row.also_on.len()), (2, 1));
+    // Moving to where it is, or something that is gone, does nothing.
+    let none = super::item_ops::move_items(&core, vec![one, 9999], b).await.unwrap();
+    assert_eq!(none, MoveResult::default());
+    assert!(super::item_ops::move_items(&core, vec![one], 9999).await.is_err());
+    assert_eq!(super::item_ops::move_items(&core, vec![one], a).await.unwrap().moved, 1);
+}
+
+#[tokio::test]
+async fn my_papers_takes_a_profile_and_analysis_on_save() {
+    let (core, _) = core();
+    let lib = topic_ops::library(&core).await.unwrap();
+    assert!(lib.profile.is_empty() && !lib.automation.auto_analyze);
+    let settings = LibrarySettings { profile: "  I build compilers.  ".into(), auto_analyze: true };
+    let saved = topic_ops::update_library(&core, settings).await.unwrap();
+    assert_eq!((saved.id, saved.profile.as_str(), saved.automation.auto_analyze), (lib.id, "I build compilers.", true));
+    assert!(saved.is_library() && saved.name == LIBRARY_NAME && !saved.enabled);
 }

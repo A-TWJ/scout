@@ -295,6 +295,7 @@ pub fn analysis(raw: &Value, kind: &str) -> Result<Analysis, AiError> {
         actionable_ideas: list(v, "actionable_ideas"),
         questions_to_verify: list(v, "questions_to_verify"),
         based_on: String::new(),
+        doc_note: None,
         usage: Default::default(),
     })
 }

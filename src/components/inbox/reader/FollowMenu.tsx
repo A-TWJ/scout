@@ -1,5 +1,5 @@
 import * as DM from "@radix-ui/react-dropdown-menu";
-import { Check, ChevronDown, FilePlus2, Quote, RefreshCw, UserPlus } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, FilePlus2, Quote, RefreshCw, UserPlus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, errMsg } from "../../../lib/api";
 import { useApp } from "../../../lib/store";
@@ -8,12 +8,16 @@ import { menuContent, menuItem, menuLabel, menuSeparator } from "../../layout/me
 import { Spinner } from "../../ui";
 import { followSource, newTopicFromPaper } from "../actions";
 
-/** Ids that name a paper (DOI, arXiv, OpenAlex, PubMed, Semantic Scholar). */
-const PAPER_ID = /^(doi|arxiv|openalex|pubmed|s2):/;
+/** Ids that name a paper (DOI, arXiv, OpenAlex, PubMed, Semantic Scholar), or a PDF saved as it
+ *  was ("file:"), which is looked up by its title. */
+const PAPER_ID = /^(doi|arxiv|openalex|pubmed|s2|file):/;
 
 export function isFollowable(item: Item): boolean {
   return PAPER_ID.test(item.externalId);
 }
+
+/** The PDF to take along when a topic is started from an item the reader saved from a file. */
+const ownPdf = (item: Item) => (item.sourceLabel === "Your files" ? item.docPath : null);
 
 /** "Follow" dropdown on research items: the paper's new citations, or an author's new work.
  *  New items arrive with a topic's scans, so a paper in My papers is followed in a topic the
@@ -75,7 +79,7 @@ export function FollowMenu({ item }: { item: Item }) {
     </>
   );
   const newTopic = (
-    <DM.Item className={menuItem} onSelect={() => void newTopicFromPaper({ kind: "item", id: item.id })}>
+    <DM.Item className={menuItem} onSelect={() => void newTopicFromPaper({ kind: "item", id: item.id }, ownPdf(item))}>
       <FilePlus2 size={13} /> New topic from this paper
     </DM.Item>
   );
@@ -107,6 +111,30 @@ export function FollowMenu({ item }: { item: Item }) {
                       <span className="truncate">{t.name}</span>
                     </DM.Item>
                   ))}
+                {targets && targets.authors.length > 0 && (
+                  <>
+                    <DM.Separator className={menuSeparator} />
+                    <DM.Label className={menuLabel}>Follow an author's new work in a topic</DM.Label>
+                    {targets.authors.map((a) => (
+                      <DM.Sub key={a.id}>
+                        <DM.SubTrigger className={`${menuItem} data-[state=open]:bg-hover`}>
+                          <UserPlus size={13} />
+                          <span className="truncate">{a.name}</span>
+                          <ChevronRight size={13} className="ml-auto shrink-0" />
+                        </DM.SubTrigger>
+                        <DM.Portal>
+                          <DM.SubContent sideOffset={4} className={`${menuContent} max-w-[260px]`}>
+                            {topics.map((t) => (
+                              <DM.Item key={t.id} className={menuItem} onSelect={() => void followSource(t.id, "author", a.id, a.name)}>
+                                <span className="truncate">{t.name}</span>
+                              </DM.Item>
+                            ))}
+                          </DM.SubContent>
+                        </DM.Portal>
+                      </DM.Sub>
+                    ))}
+                  </>
+                )}
               </>
             )}
           </DM.Content>

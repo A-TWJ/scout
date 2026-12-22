@@ -108,7 +108,8 @@ export function UpdateDialog() {
   };
 
   if (!info) return null;
-  const notes = (step.name === "ready" && step.update.body) || info.notes;
+  // The release's own notes say what changed; the update manifest only points to them.
+  const notes = info.notes || (step.name === "ready" && step.update.body) || "";
   const pct = step.name === "downloading" && step.total ? Math.min(100, Math.round((step.done / step.total) * 100)) : null;
 
   return (

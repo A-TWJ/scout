@@ -7,10 +7,10 @@ import { CommitNumber, Segmented } from "../../components/forms/controls";
 import { SourceKeysGroup } from "./SourceKeysGroup";
 import { Group, PageHeader, Row } from "../../components/forms/layout";
 import { announceUpdate } from "../../components/layout/UpdateDialog";
-import { Button, Input, Switch } from "../../components/ui";
+import { Button, Input, Switch, Textarea } from "../../components/ui";
 import { api, errMsg } from "../../lib/api";
 import { applyTheme, useApp } from "../../lib/store";
-import type { Settings } from "../../lib/types";
+import type { LibrarySettings, Settings } from "../../lib/types";
 import { useSettingsPatch } from "./useSettingsPatch";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -24,7 +24,7 @@ export default function GeneralTab() {
     if (!(await patch({ betaUpdates })) || !betaUpdates) return;
     api
       .checkUpdates()
-      .then((u) => (u.available ? announceUpdate(u) : toast.success(`No newer version than ${u.current} yet`)))
+      .then((u) => (u.available ? announceUpdate(u) : toast(`You're up to date (${u.current})`, { description: "Scout will offer the next beta when it's out." })))
       .catch((e) => toast.error(`Couldn't check for updates: ${errMsg(e)}`));
   };
 
@@ -70,6 +70,8 @@ export default function GeneralTab() {
 
       <SourceKeysGroup />
 
+      <LibraryGroup />
+
       <Group title="AI">
         <Row label="Parallel AI requests" help="How many items are scored at once. Lower it if your provider rate-limits you.">
           <CommitNumber value={settings.aiConcurrency} min={1} max={16} onCommit={(aiConcurrency) => patch({ aiConcurrency })} className="w-24" />
@@ -91,12 +93,50 @@ export default function GeneralTab() {
         </Row>
         <Row
           label="Get beta versions"
-          help="Try new features before everyone else and help find problems. Betas may have bugs. When you turn this off, you keep the beta you have until a regular release is newer."
+          help={`Also offer beta versions, with new features early. They may have bugs. Turning this off keeps your beta until a newer regular release.${
+            settings.checkUpdates ? "" : " With the check above off, look for one in About → Check now."
+          }`}
         >
           <Switch checked={settings.betaUpdates} onChange={(v) => void setBeta(v)} />
         </Row>
       </Group>
     </>
+  );
+}
+
+/** The two things that can be set for My papers, which otherwise needs no setup. */
+function LibraryGroup() {
+  const library = useApp((s) => s.library);
+  const saveLibrary = useApp((s) => s.saveLibrary);
+  const profile = library?.profile ?? "";
+  const [draft, setDraft] = useState(profile);
+  useEffect(() => setDraft(profile), [profile]);
+  if (!library) return null;
+
+  const save = (patch: Partial<LibrarySettings>) =>
+    saveLibrary({ profile: library.profile, autoAnalyze: library.automation.autoAnalyze, ...patch }).catch((e) =>
+      toast.error(`Couldn't save: ${errMsg(e)}`),
+    );
+
+  return (
+    <Group title="My papers">
+      <Row
+        stacked
+        label="About you"
+        help="Optional. Who you are and what you look for in a paper. The Value of the papers you save then takes it into account; without it, each paper is judged as an expert in its own field would."
+      >
+        <Textarea
+          value={draft}
+          rows={3}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => draft.trim() !== library.profile && void save({ profile: draft })}
+          placeholder="For example: an engineer who builds measurement tools and cares about results that were tested on real data."
+        />
+      </Row>
+      <Row label="Analyze papers when I save them" help="Runs the deep analysis of the full document right away, with your deep analysis model, instead of the quick triage.">
+        <Switch checked={library.automation.autoAnalyze} onChange={(v) => void save({ autoAnalyze: v })} />
+      </Row>
+    </Group>
   );
 }
 

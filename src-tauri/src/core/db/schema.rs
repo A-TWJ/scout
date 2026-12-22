@@ -188,6 +188,12 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (seed_id, work_id)
     );
     "#,
+    // 9: what kind of failure an item's error is (0 = may pass on a retry, 1 = needs the user to
+    //    fix a setting first, 2 = this item can't be done), and how many times it failed in a row
+    r#"
+    ALTER TABLE items ADD COLUMN error_kind INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE items ADD COLUMN error_tries INTEGER NOT NULL DEFAULT 0;
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {

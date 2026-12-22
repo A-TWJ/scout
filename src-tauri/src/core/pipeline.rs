@@ -16,6 +16,10 @@ use crate::sources::{self, FetchCtx};
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(180);
 const DOWNLOAD_CONCURRENCY: usize = 3;
+/// A scan tries an item's failed scoring again while it has failed fewer times than this in a row.
+const AUTO_RETRIES: u32 = 3;
+/// Unfinished items of earlier scans one scan takes on.
+const AUTO_RETRY_ITEMS: u32 = 50;
 
 #[derive(Debug, Default, Clone)]
 pub struct ScanReport {
@@ -149,12 +153,24 @@ async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
     report.new_items = new_ids.len();
     report.linked = inserted.linked;
     core.sink.items_changed(Some(tid));
-    if new_ids.is_empty() {
+
+    // Items earlier scans left unscored, or whose scoring failed for a passing reason, get
+    // another go with this scan, a few times at most.
+    let auto = &topic.automation;
+    let again = core.db.call(move |c| items::unfinished(c, Some(tid), Some((AUTO_RETRIES, AUTO_RETRY_ITEMS)))).await;
+    let again: Vec<_> = again.unwrap_or_default().into_iter().filter(|(id, _)| !new_ids.contains(id)).collect();
+    let failed_analysis = |e: &Option<String>| e.as_deref().is_some_and(items::is_analysis_error);
+    let ids_where = |analysis: bool, on: bool| -> Vec<ItemId> {
+        again.iter().filter(|(_, e)| on && failed_analysis(e) == analysis).map(|(id, _)| *id).collect()
+    };
+    let (retry_triage, retry_analysis) = (ids_where(false, auto.auto_triage), ids_where(true, auto.auto_analyze));
+    if new_ids.is_empty() && retry_triage.is_empty() && retry_analysis.is_empty() {
         return Ok(report);
     }
+    // New items and the ones scored late go on together: download, analysis, notification.
+    let scored: Vec<ItemId> = new_ids.iter().chain(&retry_triage).copied().collect();
 
     // ---- AI client (only if needed)
-    let auto = &topic.automation;
     let client = if auto.auto_triage || auto.auto_analyze {
         match providers::active_client(core).await {
             Ok(c) => Some(c),
@@ -175,14 +191,17 @@ async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
         // Loaded once per scan so every item sees the same examples (and the prompt stays cacheable).
         let feedback = feedback_examples(core, tid).await;
         let feedback = &feedback;
-        report.triaged = ai_phase(core, topic, &new_ids, "triaging", |id| async move {
+        if !retry_triage.is_empty() {
+            core.info(Some(tid), format!("Scoring {} item(s) that earlier scans left unscored.", retry_triage.len()));
+        }
+        report.triaged = ai_phase(core, topic, &scored, "triaging", |id| async move {
             triage_one(core, client, topic, feedback, id).await.is_ok()
         })
         .await;
     }
 
     // ---- download
-    let mut fresh = load(core, &new_ids).await?;
+    let mut fresh = load(core, &scored).await?;
     let to_download: Vec<Item> = fresh
         .iter()
         .filter(|it| it.pdf_url.is_some() && it.doc_path.is_none())
@@ -217,15 +236,17 @@ async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
             .count()
             .await;
         core.sink.items_changed(Some(tid));
-        fresh = load(core, &new_ids).await?;
+        fresh = load(core, &scored).await?;
     }
 
     // ---- deep analysis
     if let (true, Some(client)) = (auto.auto_analyze, &client) {
         let candidates: Vec<ItemId> = fresh
             .iter()
+            .filter(|it| it.analysis.is_none())
             .filter(|it| it.triage.as_ref().map(|t| t.value >= auto.analyze_min_value).unwrap_or(false))
             .map(|it| it.id)
+            .chain(retry_analysis.iter().copied())
             .collect();
         if !candidates.is_empty() && !cancelled(core, &mut report) {
             let fetch_doc = auto.download_policy != DownloadPolicy::Manual;
@@ -241,7 +262,7 @@ async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
         return Ok(report);
     }
     core.status.scan_phase(tid, &topic.name, "notifying", 0);
-    dispatch::after_scan(core, topic, &new_ids).await;
+    dispatch::after_scan(core, topic, &scored).await;
     Ok(report)
 }
 

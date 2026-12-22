@@ -1,12 +1,14 @@
-import { BookOpen, CircleDot, Flame, Inbox, Plus, RefreshCw, Search, Settings, Star } from "lucide-react";
+import * as CM from "@radix-ui/react-context-menu";
+import { CheckCheck, CircleDot, FileSearch, FileUp, Flame, Inbox, Plus, RefreshCw, Search, Settings, Star } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { MOD } from "../../hooks/useHotkeys";
 import { useUi } from "../../hooks/useUi";
 import { useApp } from "../../lib/store";
 import type { ItemView } from "../../lib/types";
-import { scanNow } from "../inbox/actions";
+import { markAllRead, pickPdf, scanNow } from "../inbox/actions";
 import { Kbd, Spinner, Tip, cx } from "../ui";
 import { Logo } from "./Logo";
+import { menuContent, menuItem, menuSeparator } from "./menu";
 import { TopicRow } from "./TopicRow";
 
 const SMART_VIEWS: { view: ItemView; label: string; icon: ReactNode; count: "total" | "unread" | "starred" | "mustRead" }[] = [
@@ -100,27 +102,48 @@ export function Sidebar() {
 
       {library && (
         <div className="mt-3 px-2">
-          <div
-            className={cx(
-              "flex h-7 items-center rounded-md pr-1 text-[13px] transition-colors",
-              inLibrary ? "bg-hover font-medium text-fg" : "text-muted hover:bg-hover/60 hover:text-fg",
-            )}
-          >
-            <button onClick={() => selectTopic(library.id)} className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md pl-2 text-left">
-              <BookOpen size={15} className={cx("shrink-0", inLibrary ? "text-fg" : "text-faint")} />
-              <span className="flex-1 truncate">{library.name}</span>
-              {libraryUnread > 0 && <span className="pr-1 font-mono text-[11px] font-normal tabular-nums text-faint">{libraryUnread > 999 ? "999+" : libraryUnread}</span>}
-            </button>
-            <Tip label="Find a paper or open a PDF">
-              <button
-                aria-label="Find a paper"
-                onClick={() => setFindPaper("", library.id)}
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-faint transition-colors hover:bg-hover hover:text-fg"
+          <CM.Root>
+            <CM.Trigger asChild>
+              <div
+                className={cx(
+                  "flex h-7 items-center rounded-md pr-1 text-[13px] transition-colors",
+                  inLibrary ? "bg-hover font-medium text-fg" : "text-muted hover:bg-hover/60 hover:text-fg",
+                )}
               >
-                <Plus size={14} />
-              </button>
-            </Tip>
-          </div>
+                <button onClick={() => selectTopic(library.id)} className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md pl-2 text-left">
+                  <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[13px] leading-none">{library.icon}</span>
+                  <span className="flex-1 truncate">{library.name}</span>
+                  {libraryUnread > 0 && <span className="pr-1 font-mono text-[11px] font-normal tabular-nums text-faint">{libraryUnread > 999 ? "999+" : libraryUnread}</span>}
+                </button>
+                <Tip label="Find a paper or open a PDF">
+                  <button
+                    aria-label="Find a paper"
+                    onClick={() => setFindPaper("", library.id)}
+                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-faint transition-colors hover:bg-hover hover:text-fg"
+                  >
+                    <FileSearch size={13} />
+                  </button>
+                </Tip>
+              </div>
+            </CM.Trigger>
+            <CM.Portal>
+              <CM.Content className={menuContent}>
+                <CM.Item className={menuItem} onSelect={() => setFindPaper("", library.id)}>
+                  <FileSearch size={14} /> Find a paper…
+                </CM.Item>
+                <CM.Item className={menuItem} onSelect={() => void pickPdf()}>
+                  <FileUp size={14} /> Open PDFs…
+                </CM.Item>
+                <CM.Item className={menuItem} disabled={libraryUnread === 0} onSelect={() => void markAllRead(library.id)}>
+                  <CheckCheck size={14} /> Mark all read
+                </CM.Item>
+                <CM.Separator className={menuSeparator} />
+                <CM.Item className={menuItem} onSelect={() => navigate({ name: "settings", tab: "general" })}>
+                  <Settings size={14} /> My papers settings
+                </CM.Item>
+              </CM.Content>
+            </CM.Portal>
+          </CM.Root>
         </div>
       )}
 

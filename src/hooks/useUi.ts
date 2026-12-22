@@ -14,9 +14,9 @@ interface UiState {
   selection: ItemId[];
   /** Anchor for shift-click ranges. */
   anchor: ItemId | null;
-  /** "Find a paper" dialog: open with a query (may be empty) or a PDF to read, or closed.
+  /** "Find a paper" dialog: open with a query (may be empty) or PDFs to read, or closed.
    *  `target` is where the paper should go when the dialog was opened from that place. */
-  findPaper: (({ query: string } | { file: string }) & { target?: TopicId }) | null;
+  findPaper: (({ query: string } | { files: string[] }) & { target?: TopicId }) | null;
   /** The open topic editor has unsaved changes. */
   editorDirty: boolean;
 
@@ -27,8 +27,8 @@ interface UiState {
   clearLogs: () => void;
   setSelection: (ids: ItemId[], anchor?: ItemId | null) => void;
   setFindPaper: (query: string | null, target?: TopicId) => void;
-  /** Opens "Find a paper" on a PDF from the user's computer. */
-  setFindPaperFile: (path: string) => void;
+  /** Opens "Find a paper" on PDFs from the user's computer. */
+  setFindPaperFiles: (paths: string[]) => void;
   setEditorDirty: (dirty: boolean) => void;
 }
 
@@ -54,7 +54,7 @@ export const useUi = create<UiState>((set, get) => ({
   setSelection: (selection, anchor) => set(anchor === undefined ? { selection } : { selection, anchor }),
   setFindPaper: (query, target) => set({ findPaper: query === null ? null : { query, target } }),
   // Picking a PDF inside the open dialog keeps where the paper should go.
-  setFindPaperFile: (file) => set({ findPaper: { file, target: get().findPaper?.target } }),
+  setFindPaperFiles: (files) => set({ findPaper: { files, target: get().findPaper?.target } }),
   setEditorDirty: (editorDirty) => set({ editorDirty }),
 }));
 

@@ -10,7 +10,7 @@ export type ItemStatus = "new" | "read" | "archived";
 export type Feedback = "up" | "down";
 export type ProviderKind = "anthropic" | "openai-compatible";
 export type FieldKind = "text" | "textarea" | "password" | "number" | "bool" | "select" | "list" | "url";
-export type ItemView = "all" | "unread" | "starred" | "must-read" | "analyzed" | "not-analyzed" | "liked" | "disliked" | "failed" | "archived";
+export type ItemView = "all" | "unread" | "starred" | "must-read" | "analyzed" | "not-analyzed" | "liked" | "disliked" | "unfinished" | "archived";
 export type ItemSort = "published" | "fetched" | "value" | "risk";
 
 export interface SourceConfig {
@@ -113,6 +113,8 @@ export interface Analysis {
   actionableIdeas: string[];
   questionsToVerify: string[];
   basedOn: "full-document" | "extracted-text" | "abstract" | string;
+  /** Why there was no document to read, when the analysis is based on the abstract. */
+  docNote: string | null;
   usage: Usage;
 }
 
@@ -232,8 +234,33 @@ export interface TopicStats {
   mustRead: number;
   liked: number;
   disliked: number;
-  /** Items whose last triage or analysis failed (archived ones aside). */
+  /** Items whose last triage or analysis failed and can be run again (archived ones aside). */
   failed: number;
+  /** Items never scored although their topic scores what comes in. */
+  unscored: number;
+  /** The most common error among the failed items. */
+  failedError: string | null;
+}
+
+/** What running the unfinished items again starts, or would start on a dry run. */
+export interface UnfinishedRun {
+  triage: number;
+  analyze: number;
+}
+
+/** What moving items to another topic (or to My papers) did. */
+export interface MoveResult {
+  moved: number;
+  /** Left where they were: the destination already has the same paper or story. */
+  alreadyThere: number;
+}
+
+/** The few things that can be set for My papers. */
+export interface LibrarySettings {
+  /** Who the reader is and what matters to them. Empty = an expert in each paper's own field. */
+  profile: string;
+  /** Run the deep analysis as soon as a paper is saved. */
+  autoAnalyze: boolean;
 }
 
 /** Proposed profile and keywords learned from the reader's reactions (models.rs TopicSuggestion). */
@@ -473,6 +500,8 @@ export interface LocalPaper {
   pdfTitle: string;
   /** Why OpenAlex could not be asked about the paper (offline, rate limit, timeout). */
   lookupError: string | null;
+  /** The PDF has no text Scout can read (a scan): only its file name is known. */
+  noText: boolean;
   /** The reference list as printed in the PDF. */
   references: ParsedRef[];
 }

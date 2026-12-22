@@ -2,6 +2,7 @@ import { FileCheck2, FileText } from "lucide-react";
 import { useApp } from "../../../lib/store";
 import type { Item } from "../../../lib/types";
 import { cx, scoreTone } from "../../ui";
+import { attachPdf } from "../actions";
 
 const toneText = { good: "text-good", warn: "text-warn", bad: "text-bad", neutral: "text-faint" } as const;
 const toneFill = { good: "bg-good", warn: "bg-warn", bad: "bg-bad", neutral: "bg-faint" } as const;
@@ -39,7 +40,17 @@ export function ScoreBoard({ item }: { item: Item }) {
         {a ? (
           a.basedOn === "abstract" ? (
             <>
-              <FileText size={12} /> Based on the abstract only
+              <FileText size={12} className="shrink-0" />
+              <span className="min-w-0 break-words">Based on the abstract only{a.docNote ? `: ${a.docNote}` : ""}.</span>
+              {!item.docPath && (
+                <button
+                  className="shrink-0 font-medium text-muted underline underline-offset-2 hover:text-fg"
+                  title="Pick the paper's PDF on this computer, then analyze again to have it read"
+                  onClick={() => void attachPdf(item.id)}
+                >
+                  Attach the PDF…
+                </button>
+              )}
             </>
           ) : (
             <>

@@ -287,10 +287,26 @@ jobs:
             prerelease=(--prerelease)
             beta_note="**This is a beta version** for trying new features before they reach everyone. It may have bugs. Copies of Scout offer it only with **Settings → General → Get beta versions** turned on."
           fi
+          # What changed: the version's section of the changelog (for a beta, what is still
+          # unreleased), so the release page and Scout's update window say it. Read through
+          # the API, as this job has no checkout.
+          section="${GITHUB_REF_NAME#v}"
+          if [ "${#prerelease[@]}" -gt 0 ]; then section="Unreleased"; fi
+          changes=""
+          changelog="repos/${GITHUB_REPOSITORY}/contents/CHANGELOG.md?ref=${GITHUB_REF_NAME}"
+          if gh api "${changelog}" -H "Accept: application/vnd.github.raw" > CHANGELOG.md; then
+            changes=$(awk -v head="## [${section}]" 'index($0, head) == 1 { on = 1; next } on && /^## \[/ { exit } on' CHANGELOG.md)
+          fi
+          if [ -z "${changes//[[:space:]]/}" ]; then
+            changes="See [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/CHANGELOG.md) for what changed in this release."
+          fi
+          # Copies from before 0.5.0 show the update manifest's notes: give them the same text.
+          jq --arg notes "${changes}" '.notes = $notes' installers/latest.json > latest.json
+          mv latest.json installers/latest.json
           cat > notes.md <<EOF
           ${beta_note}
 
-          See [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/CHANGELOG.md) for what changed in this release.
+          ${changes}
 
           ### Downloads
           - **Windows**: \`.msi\` or \`-setup.exe\`

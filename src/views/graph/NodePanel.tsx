@@ -2,12 +2,12 @@ import { ExternalLink, FilePlus2, Inbox, Network, Plus, Quote, X } from "lucide-
 import { useState } from "react";
 import { toast } from "sonner";
 import { AbstractDisclosure } from "../../components/inbox/reader/AnalysisBody";
-import { addTo, addedTo, exploreCitations, followSource, newTopicFromPaper, openLink, refreshItems, showItem } from "../../components/inbox/actions";
+import { addTo, addedTo, followSource, newTopicFromPaper, openLink, refreshItems, showItem } from "../../components/inbox/actions";
 import { itemDate, longDate } from "../../components/inbox/format";
 import { Button, ScorePill, Spinner } from "../../components/ui";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../lib/store";
-import type { GraphNode, InboxRef, ItemId, Topic } from "../../lib/types";
+import type { GraphNode, InboxRef, ItemId, Paper, Topic } from "../../lib/types";
 import { canExpand } from "./layout";
 
 /** Details and actions for the paper selected on the canvas. */
@@ -15,6 +15,7 @@ export function NodePanel({
   node,
   topic,
   against,
+  onExplore,
   scoring,
   scoreError,
   aiReady,
@@ -25,6 +26,8 @@ export function NodePanel({
   topic: Topic | null;
   /** Title of the paper its scores are measured against, when that is not the topic. */
   against: string | null;
+  /** Opens a new graph starting from a paper of this one. */
+  onExplore: (paper: Paper) => void;
   /** The paper is being scored. */
   scoring: boolean;
   /** Why the paper could not be scored in the latest run. */
@@ -87,7 +90,7 @@ export function NodePanel({
         </div>
         {against && node.value != null && (
           <p className="mt-2 line-clamp-2 text-[12px] text-faint" title={against}>
-            In relation to “{against}”
+            Scored against “{against}”
           </p>
         )}
         {node.value == null && !scoring && (
@@ -129,7 +132,7 @@ export function NodePanel({
             </Button>
           )}
           {node.round > 0 && (
-            <Button size="sm" variant="outline" icon={<Network size={13} />} onClick={() => exploreCitations({ kind: "paper", paper: p }, topic?.id ?? null)}>
+            <Button size="sm" variant="outline" icon={<Network size={13} />} onClick={() => onExplore(p)}>
               Explore from here
             </Button>
           )}

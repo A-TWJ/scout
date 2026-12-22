@@ -1,13 +1,14 @@
 import * as RDialog from "@radix-ui/react-dialog";
-import { BookOpen, Contrast, FileSearch, FileUp, Inbox, LibraryBig, Network, Plus, RefreshCw, RotateCw, Search, Settings, SquareTerminal } from "lucide-react";
+import { Contrast, FileSearch, FileUp, Inbox, LibraryBig, Network, Plus, RefreshCw, RotateCw, Search, Settings, SquareTerminal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MOD } from "../../hooks/useHotkeys";
 import { focusSearch, useUi } from "../../hooks/useUi";
 import { api } from "../../lib/api";
+import { isPaperRef } from "../../lib/paperRef";
 import { useApp } from "../../lib/store";
 import type { Item } from "../../lib/types";
-import { exploreCitations, pickPdf, retryFailed, scanNow, sendStarredToZotero, toggleTheme } from "../inbox/actions";
-import { failedIn } from "../inbox/FailedNotice";
+import { exploreCitations, pickPdf, runUnfinished, scanNow, sendStarredToZotero, toggleTheme } from "../inbox/actions";
+import { failedIn, unscoredIn } from "../inbox/UnfinishedNotice";
 import { isFollowable } from "../inbox/reader/FollowMenu";
 import { cx } from "../ui";
 
@@ -20,9 +21,6 @@ interface Command {
   keywords?: string;
   run: () => void;
 }
-
-/** A DOI, an arXiv id or a link: text that names one paper, not words to search for. */
-const PAPER_REF = /^(https?:\/\/\S+|(doi:\s*)?10\.\d{4,9}\/\S+|(arxiv:\s*)?\d{4}\.\d{4,5}(v\d+)?)$/i;
 
 function matches(cmd: Command, q: string): boolean {
   if (!q) return true;
@@ -136,7 +134,11 @@ function useCommands(q: string, open: boolean): Command[] {
   const selectedTopicId = useApp((s) => s.selectedTopicId);
   const zoteroReady = useApp((s) => (s.settings?.zotero.userId ?? 0) > 0);
   const selectedItem = useSelectedPaper(open);
-  const failed = useApp((s) => failedIn(s.stats, null));
+  // Counted for the place being shown, like the notice above its list.
+  const unfinished = useApp((s) => {
+    const place = s.route.name === "inbox" ? s.selectedTopicId : null;
+    return failedIn(s.stats, place) + unscoredIn(s.stats, place);
+  });
 
   return useMemo(() => {
     const app = () => useApp.getState();
@@ -164,10 +166,12 @@ function useCommands(q: string, open: boolean): Command[] {
         },
       ];
       // A DOI, arXiv id or link names one paper: looking it up comes first.
-      list.push(...(PAPER_REF.test(query) ? search.reverse() : search));
+      list.push(...(isPaperRef(query) ? search.reverse() : search));
     }
-    // My papers is never scanned: with it selected, scanning means every topic.
+    // My papers is never scanned: with it selected, scanning means every topic. Everything
+    // else that is about "here" counts it as a place like any topic.
     const current = topics.find((t) => t.id === selectedTopicId);
+    const here = current ?? (library?.id === selectedTopicId ? library : undefined);
     list.push(
       {
         id: "scan",
@@ -195,22 +199,22 @@ function useCommands(q: string, open: boolean): Command[] {
             {
               id: "zotero-starred",
               group: "Actions",
-              label: current ? `Send starred items of ${current.name} to Zotero` : "Send starred items to Zotero",
+              label: here ? `Send starred items of ${here.name} to Zotero` : "Send starred items to Zotero",
               icon: <LibraryBig size={14} />,
               keywords: "zotero library export citations",
-              run: () => void sendStarredToZotero(current?.id ?? null),
+              run: () => void sendStarredToZotero(here?.id ?? null),
             },
           ]
         : []),
-      ...(failed > 0
+      ...(unfinished > 0
         ? [
             {
-              id: "retry-failed",
+              id: "run-unfinished",
               group: "Actions",
-              label: `Retry ${failed} failed item${failed === 1 ? "" : "s"}`,
+              label: `Run ${unfinished} unfinished item${unfinished === 1 ? "" : "s"} again${here ? ` in ${here.name}` : ""}`,
               icon: <RotateCw size={14} />,
-              keywords: "triage analysis analyze error again rerun",
-              run: () => void retryFailed(null),
+              keywords: "retry failed triage analysis analyze error rerun unscored score",
+              run: () => void runUnfinished(here?.id ?? null),
             },
           ]
         : []),
@@ -237,7 +241,7 @@ function useCommands(q: string, open: boolean): Command[] {
       {
         id: "open-pdf",
         group: "Actions",
-        label: "Open a PDF from this computer",
+        label: "Open a PDF…",
         icon: <FileUp size={14} />,
         keywords: "paper file local read add",
         run: () => void pickPdf(),
@@ -264,7 +268,7 @@ function useCommands(q: string, open: boolean): Command[] {
               id: "library",
               group: "Actions",
               label: `Go to ${library.name}`,
-              icon: <BookOpen size={14} />,
+              icon: <span className="text-[13px] leading-none">{library.icon}</span>,
               keywords: "saved papers library reading list",
               run: () => app().selectTopic(library.id),
             },
@@ -310,7 +314,7 @@ function useCommands(q: string, open: boolean): Command[] {
       });
     }
     return list;
-  }, [q, topics, library, selectedTopicId, zoteroReady, selectedItem, failed]);
+  }, [q, topics, library, selectedTopicId, zoteroReady, selectedItem, unfinished]);
 }
 
 /** The item selected in the inbox while the palette is open, when it is a paper. */

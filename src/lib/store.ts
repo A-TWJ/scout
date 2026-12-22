@@ -3,15 +3,24 @@
 import { useMemo } from "react";
 import { create } from "zustand";
 import { api } from "./api";
-import type { ItemFilter, ItemId, PaperRef, ScanStatus, Settings, Topic, TopicId, TopicStats } from "./types";
+import type { GraphBasis, ItemFilter, ItemId, LibrarySettings, PaperRef, ScanStatus, Settings, Topic, TopicId, TopicStats } from "./types";
 
 /** Which main screen is shown. */
 export type Route =
   | { name: "inbox" }
   | { name: "settings"; tab?: "general" | "ai" | "notifications" | "integrations" | "usage" | "about" }
   | { name: "topic-editor"; topicId: TopicId | null } // null = create new
-  | { name: "graph"; topicId: TopicId | null; seed: PaperRef } // citation graph; null = no topic chosen yet
+  // Citation graph; topicId null = no topic chosen yet. `basis` and `back` carry over from the
+  // graph it was opened from ("Explore from here"): what to score for, and the way back.
+  | { name: "graph"; topicId: TopicId | null; seed: PaperRef; basis?: GraphBasis; back?: GraphBack[] }
   | { name: "onboarding" };
+
+/** A citation graph to go back to, with the title it was shown under. */
+export interface GraphBack {
+  topicId: TopicId | null;
+  seed: PaperRef;
+  title: string;
+}
 
 /** A paper to draft a new topic from, with a PDF from the user's computer to keep as its document. */
 export interface PaperStart {
@@ -51,6 +60,8 @@ interface AppState {
   clearTopicFromPaper: () => void;
 
   loadTopics: () => Promise<void>;
+  /** Sets the reader profile of My papers and whether saved papers are analyzed right away. */
+  saveLibrary: (settings: LibrarySettings) => Promise<void>;
   loadStats: () => Promise<void>;
   loadSettings: () => Promise<void>;
   updateSettings: (patch: Partial<Settings>) => Promise<void>;
@@ -81,6 +92,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ topicFromPaper: { ref, localPath }, route: { name: "topic-editor", topicId: null } }),
   clearTopicFromPaper: () => set({ topicFromPaper: null }),
 
+  saveLibrary: async (settings) => set({ library: await api.saveLibrary(settings) }),
   loadTopics: async () => {
     // My papers is loaded on its own, so the topics show even if it can't be.
     const library = api.getLibrary().catch(() => get().library);

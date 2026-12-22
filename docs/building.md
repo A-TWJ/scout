@@ -109,14 +109,16 @@ The Rust job creates a placeholder `dist/` folder because Tauri embeds the front
    git push origin v0.1.0
    ```
 
-4. [`.github/workflows/release.yml`](../.github/workflows/release.yml) checks that the tag matches the three version numbers, builds on macOS (Apple Silicon and Intel), Linux and Windows, and attaches the installers to a **draft** release named "Scout vX.Y.Z", with their SHA-256 checksums in the notes. It also attaches the signed update bundles and `latest.json`, the manifest the in-app updater reads.
-5. Review the draft on GitHub, paste the changelog section into the notes if you like, and publish it. Installed copies see the update only once the release is published: they find it through the GitHub releases API, which doesn't show drafts, and install from its `latest.json`.
+4. [`.github/workflows/release.yml`](../.github/workflows/release.yml) checks that the tag matches the three version numbers, builds on macOS (Apple Silicon and Intel), Linux and Windows, and attaches the installers to a **draft** release named "Scout vX.Y.Z", with what changed (the version's section of `CHANGELOG.md`) and their SHA-256 checksums in the notes. It also attaches the signed update bundles and `latest.json`, the manifest the in-app updater reads.
+5. Review the draft on GitHub and publish it. Its notes open with the changelog section, which is what the update window shows. Installed copies see the update only once the release is published: they find it through the GitHub releases API, which doesn't show drafts, and install from its `latest.json`.
 
 ### Beta versions
 
 A version with a pre-release part, such as `0.5.0-beta.1`, is released the same way and becomes a GitHub **pre-release**. Only copies with **Settings → General → Get beta versions** turned on offer it; everyone else is offered the latest regular release only. Beta users are offered whichever is newer, so `0.5.0` replaces `0.5.0-beta.3` for them too.
 
-The pre-release part must end in a number (`-beta.1`, `-rc.2`): the `.msi` needs a numeric version, so the workflow builds `0.5.0-beta.2` as MSI version `0.5.0.2`. Leave the changelog's **Unreleased** section as it is for a beta, and date it at the regular release.
+The pre-release part must end in a number (`-beta.1`, `-rc.2`): the `.msi` needs a numeric version, so the workflow builds `0.5.0-beta.2` as MSI version `0.5.0.2`. Leave the changelog's **Unreleased** section as it is for a beta, and date it at the regular release: a beta's release notes carry the **Unreleased** section, so testers see what is new to try.
+
+Beta updates reach copies from 0.5.0 on, the first version with the setting.
 
 ### Update signing
 

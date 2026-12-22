@@ -1,12 +1,12 @@
 import * as CM from "@radix-ui/react-context-menu";
-import { Archive, ArchiveRestore, ChevronRight, Circle, CircleDot, ExternalLink, FileText, Gauge, LibraryBig, Network, Sparkles, Star, StarOff, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronRight, Circle, CircleDot, ExternalLink, FileText, FolderInput, Gauge, LibraryBig, Network, Paperclip, Sparkles, Star, StarOff, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
-import { useApp } from "../../lib/store";
+import { useApp, usePlaces } from "../../lib/store";
 import { useSourceKinds } from "../../views/topic/sources/useSourceKinds";
 import type { ItemRow } from "../../lib/types";
 import { menuContent, menuItem, menuItemDanger, menuSeparator, menuShortcut } from "../layout/menu";
 import { cx } from "../ui";
-import { EXPORT_FORMATS, analyzeItems, deleteItems, exploreCitations, exportItems, openDocument, openLink, sendToZotero, setFeedback, setStarred, setStatus, triageItems } from "./actions";
+import { EXPORT_FORMATS, analyzeItems, attachPdf, deleteItems, exploreCitations, exportItems, openDocument, moveItems, openLink, sendToZotero, setFeedback, setStarred, setStatus, triageItems } from "./actions";
 
 /**
  * Right-click menu for the item list. `targets` are the rows the menu acts on
@@ -35,7 +35,10 @@ export function ItemContextMenu({
   // Items already in Zotero are skipped, unless every target is: then the reader asked to send again.
   const allInZotero = targets.length > 0 && targets.every((r) => r.inZotero);
   const kinds = useSourceKinds();
-  const research = !!single && !!kinds?.some((k) => k.kind === single.sourceKind && k.category === "research");
+  // A PDF saved as it was has no source kind of its own, but is a paper all the same.
+  const research = !!single && (single.sourceKind === "local" || !!kinds?.some((k) => k.kind === single.sourceKind && k.category === "research"));
+  const all = usePlaces();
+  const elsewhere = all.filter((t) => targets.some((r) => r.topicId !== t.id));
 
   return (
     <CM.Root>
@@ -61,6 +64,11 @@ export function ItemContextMenu({
               {research && (
                 <CM.Item className={menuItem} onSelect={() => exploreCitations({ kind: "item", id: single.id }, single.topicId)}>
                   <Network size={14} /> Explore citations
+                </CM.Item>
+              )}
+              {!single.hasDoc && (
+                <CM.Item className={menuItem} onSelect={() => void attachPdf(single.id)}>
+                  <Paperclip size={14} /> Attach a PDF…
                 </CM.Item>
               )}
               <CM.Separator className={menuSeparator} />
@@ -92,6 +100,24 @@ export function ItemContextMenu({
             {allArchived ? <ArchiveRestore size={14} /> : <Archive size={14} />} {allArchived ? "Move to inbox" : "Archive"}
             <span className={menuShortcut}>E</span>
           </CM.Item>
+          {elsewhere.length > 0 && (
+            <CM.Sub>
+              <CM.SubTrigger className={cx(menuItem, "data-[state=open]:bg-hover")}>
+                <FolderInput size={14} /> Move{suffix} to
+                <ChevronRight size={13} className="ml-auto" />
+              </CM.SubTrigger>
+              <CM.Portal>
+                <CM.SubContent sideOffset={4} className={cx(menuContent, "max-w-[280px]")}>
+                  {elsewhere.map((t) => (
+                    <CM.Item key={t.id} className={menuItem} onSelect={() => void moveItems(ids, t.id)}>
+                      <span className="w-3.5 text-center text-[12px] leading-none">{t.icon || "•"}</span>
+                      <span className="truncate">{t.name}</span>
+                    </CM.Item>
+                  ))}
+                </CM.SubContent>
+              </CM.Portal>
+            </CM.Sub>
+          )}
           <CM.Sub>
             <CM.SubTrigger className={cx(menuItem, "data-[state=open]:bg-hover")}>
               <span className="w-3.5" /> Export{suffix}

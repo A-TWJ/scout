@@ -885,6 +885,7 @@ mod tests {
             matched: false,
             pdf_title: "A Local Paper".into(),
             lookup_error: None,
+            no_text: false,
             references: vec![
                 pref(Some("10.1/a"), None, None),
                 pref(None, Some("1706.03762"), None),

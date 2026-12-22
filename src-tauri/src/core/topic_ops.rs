@@ -8,7 +8,8 @@ use super::app::{now, Core};
 use super::db::{config, items, topics};
 use super::{export, follow, papers, providers, scheduler};
 use crate::models::{
-    Paper, PaperRef, SourceInfo, Topic, TopicFromPaper, TopicId, TopicKind, TopicSuggestion, LIBRARY_NAME,
+    LibrarySettings, Paper, PaperRef, SourceInfo, Topic, TopicFromPaper, TopicId, TopicKind, TopicSuggestion,
+    LIBRARY_NAME,
 };
 
 /// Reactions needed before suggesting changes to a topic.
@@ -61,6 +62,14 @@ pub fn normalize(mut t: Topic) -> Result<Topic> {
 /// "My papers", created on first use.
 pub async fn library(core: &Arc<Core>) -> Result<Topic> {
     core.db.call(|c| topics::library(c, now())).await
+}
+
+/// Changes what can be set for "My papers": the reader profile and analyzing on save.
+pub async fn update_library(core: &Arc<Core>, settings: LibrarySettings) -> Result<Topic> {
+    let mut lib = library(core).await?;
+    lib.profile = settings.profile.trim().to_string();
+    lib.automation.auto_analyze = settings.auto_analyze;
+    core.db.call(move |c| topics::update(c, &lib)).await
 }
 
 pub async fn save(core: &Arc<Core>, topic: Topic) -> Result<Topic> {

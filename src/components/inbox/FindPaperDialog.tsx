@@ -1,10 +1,11 @@
 import * as DM from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronDown, ExternalLink, FilePlus2, FileText, FileUp, Inbox, MoreHorizontal, Network, Plus, Quote, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { useUi } from "../../hooks/useUi";
 import { api, errMsg, isRateLimited } from "../../lib/api";
 import { placeLabel, useApp, usePlaces } from "../../lib/store";
-import type { Paper, Topic } from "../../lib/types";
+import type { InboxRef, Paper, Topic } from "../../lib/types";
 import { RadarSweep } from "../forms/brand";
 import { Note } from "../forms/layout";
 import { menuContent, menuItem, menuLabel, menuSeparator } from "../layout/menu";
@@ -13,11 +14,14 @@ import { addPaper, addTo, canLeaveEditor, exploreCitations, followSource, openLi
 
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 
+/** Title search results come this many at a time (papers.rs SEARCH_RESULTS). */
+const PAGE = 10;
+
 /** Settings → General, where the OpenAlex key goes. */
 const openKeySettings = () => useApp.getState().navigate({ name: "settings", tab: "general" });
 
-/** Looks a paper up on OpenAlex by DOI, arXiv id, link or title words, or reads a PDF from
- *  the user's computer, and adds it to a topic. */
+/** Looks papers up on OpenAlex by DOI, arXiv id, link or title words, or reads PDFs from the
+ *  user's computer, and saves them to My papers or adds them to a topic. */
 export function FindPaperDialog() {
   const initial = useUi((s) => s.findPaper);
   const setFindPaper = useUi((s) => s.setFindPaper);
@@ -30,19 +34,27 @@ export function FindPaperDialog() {
   const [loading, setLoading] = useState<string | null>(null);
   /** The PDF from the user's computer that goes with the paper they add. */
   const [file, setFile] = useState<string | null>(null);
-  /** Whether the results are the PDF itself rather than a search. */
+  /** Whether the results are PDFs themselves rather than a search. */
   const [fromFile, setFromFile] = useState(false);
+  /** Pages of title results shown, and whether another one may follow. */
+  const [page, setPage] = useState(1);
+  const [more, setMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const run = useRef(0);
   const retry = useRef<() => void>(() => {});
 
-  const start = async (label: string, fetch: () => Promise<Paper[]>) => {
+  const start = async (label: string, fetch: () => Promise<Paper[]>, onDone?: (found: Paper[]) => void) => {
     const n = ++run.current;
     setLoading(label);
     setError(null);
     setPapers(null);
+    setMore(false);
+    setPage(1);
     try {
       const found = await fetch();
-      if (n === run.current) setPapers(found);
+      if (n !== run.current) return;
+      setPapers(found);
+      onDone?.(found);
     } catch (e) {
       if (n === run.current) setError(errMsg(e));
     } finally {
@@ -56,23 +68,56 @@ export function FindPaperDialog() {
     setSearched(text);
     setFromFile(false);
     retry.current = () => void search(text);
-    void start("Asking OpenAlex…", () => api.searchPapers(text));
+    void start(
+      "Asking OpenAlex…",
+      () => api.searchPapers(text),
+      (found) => setMore(found.length >= PAGE),
+    );
   };
 
-  const readFile = (path: string, online = true) => {
-    setFile(path);
+  const showMore = async () => {
+    const n = run.current;
+    setLoadingMore(true);
+    try {
+      const next = await api.searchPapers(searched, page + 1);
+      if (n !== run.current) return;
+      setPapers((cur) => [...(cur ?? []), ...next.filter((p) => !cur?.some((c) => c.externalId === p.externalId))]);
+      setPage(page + 1);
+      setMore(next.length >= PAGE);
+    } catch (e) {
+      if (n === run.current) toast.error(errMsg(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const readFiles = (paths: string[], online = true) => {
+    setFile(paths.length === 1 ? paths[0] : null);
     setFromFile(true);
-    retry.current = () => readFile(path, online);
-    void start("Reading the PDF…", async () => [await api.readLocalPaper(path, online)]);
+    retry.current = () => readFiles(paths, online);
+    void start(paths.length === 1 ? "Reading the PDF…" : `Reading ${paths.length} PDFs…`, async () => {
+      const read: Paper[] = [];
+      const failed: string[] = [];
+      for (const path of paths) {
+        try {
+          read.push(await api.readLocalPaper(path, online));
+        } catch (e) {
+          failed.push(`${fileName(path)}: ${errMsg(e)}`);
+        }
+      }
+      if (read.length === 0) throw new Error(failed[0] ?? "No PDF could be read.");
+      if (failed.length > 0) toast.warning(`Couldn't read ${failed.length} of ${paths.length} PDFs`, { description: failed[0] });
+      return read;
+    });
   };
 
   useEffect(() => {
     if (initial === null) return;
     setPapers(null);
     setError(null);
-    if ("file" in initial) {
+    if ("files" in initial) {
       setQuery("");
-      readFile(initial.file);
+      readFiles(initial.files);
       return;
     }
     setFile(null);
@@ -95,9 +140,17 @@ export function FindPaperDialog() {
     }
   };
   const rateLimited = isRateLimited(error);
-  const searchTitle = (title: string) => {
+  /** Searches OpenAlex by a PDF's own title, keeping that PDF to go with the paper picked. */
+  const searchTitle = (title: string, path: string | null) => {
+    if (path) setFile(path);
     setQuery(title);
     search(title);
+  };
+  // With one result the reader goes on to read it; with several the list stays to pick more.
+  const single = (papers?.length ?? 0) <= 1;
+  const onAdded = (paper: Paper, ref: InboxRef) => {
+    if (single) close();
+    else setPapers((cur) => cur?.map((p) => (p === paper ? { ...p, inInbox: [...p.inInbox, ref] } : p)) ?? cur);
   };
 
   return (
@@ -106,7 +159,7 @@ export function FindPaperDialog() {
       onOpenChange={(o) => !o && close()}
       width={720}
       title="Find a paper"
-      description="Search OpenAlex or open a PDF. Save the paper to My papers, or add it to a topic."
+      description="Search OpenAlex or open PDFs. Save a paper to My papers, or add it to a topic."
     >
       <form
         className="flex gap-2"
@@ -119,7 +172,7 @@ export function FindPaperDialog() {
           autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="DOI, arXiv id, link or title words — or drop a PDF"
+          placeholder="DOI, arXiv or PubMed id, link or title words — or drop PDFs"
           aria-label="Paper to find"
           className="flex-1"
         />
@@ -127,7 +180,7 @@ export function FindPaperDialog() {
           Search
         </Button>
         <Button type="button" variant="secondary" icon={<FileUp size={13} />} onClick={() => void pickPdf()}>
-          Open a PDF…
+          Open PDFs…
         </Button>
       </form>
 
@@ -140,7 +193,7 @@ export function FindPaperDialog() {
           {!fromFile && (
             <>
               <span className="shrink-0 text-faint">goes with the paper you add ·</span>
-              <button type="button" className="shrink-0 font-medium text-fg underline underline-offset-2" onClick={() => readFile(file, false)}>
+              <button type="button" className="shrink-0 font-medium text-fg underline underline-offset-2" onClick={() => readFiles([file], false)}>
                 Use the PDF as it is
               </button>
             </>
@@ -192,15 +245,24 @@ export function FindPaperDialog() {
           <ul className="-mx-1 divide-y divide-border">
             {papers.map((p) => (
               <PaperRow
-                key={p.externalId}
+                key={p.local?.path ?? p.externalId}
                 paper={p}
                 localPath={p.local?.path ?? file}
-                onAdded={close}
-                onSearchTitle={searchTitle}
+                show={single}
+                onAdded={(ref) => onAdded(p, ref)}
+                onLeave={close}
+                onSearchTitle={(title) => searchTitle(title, p.local?.path ?? null)}
                 onRetry={() => retry.current()}
               />
             ))}
           </ul>
+        )}
+        {papers && more && (
+          <div className="mt-2 flex justify-center">
+            <Button size="sm" variant="ghost" loading={loadingMore} onClick={() => void showMore()}>
+              More results
+            </Button>
+          </div>
         )}
       </div>
     </Dialog>
@@ -210,14 +272,21 @@ export function FindPaperDialog() {
 function PaperRow({
   paper,
   localPath,
+  show,
   onAdded,
+  onLeave,
   onSearchTitle,
   onRetry,
 }: {
   paper: Paper;
   /** A PDF from the user's computer to add with the paper. */
   localPath: string | null;
-  onAdded: () => void;
+  /** Whether adding the paper opens it (the only result) or leaves the list as it is. */
+  show: boolean;
+  /** The paper became an item. */
+  onAdded: (ref: InboxRef) => void;
+  /** Closes the dialog. */
+  onLeave: () => void;
   /** Searches OpenAlex for a title (the PDF's own, for a PDF matched wrongly or not at all). */
   onSearchTitle: (title: string) => void;
   /** Reads the PDF again and looks it up on OpenAlex. */
@@ -261,7 +330,7 @@ function PaperRow({
                     type="button"
                     onClick={async () => {
                       if (!(await canLeaveEditor())) return;
-                      onAdded();
+                      onLeave();
                       openKeySettings();
                     }}
                     className={link}
@@ -271,7 +340,16 @@ function PaperRow({
                 )}
               </span>
             )}
-            {paper.local && !paper.local.matched && !lookupError && (
+            {paper.local && !paper.local.matched && !lookupError && paper.local.noText && (
+              <span className="inline-flex items-start gap-1">
+                <FileText size={12} className="mt-px shrink-0" />
+                <span>
+                  A scanned PDF: Scout can't read its text, so it goes by its file name. A model that reads PDFs can still analyze it. To find its
+                  details, type the title above and search.
+                </span>
+              </span>
+            )}
+            {paper.local && !paper.local.matched && !lookupError && !paper.local.noText && (
               <span className="inline-flex items-center gap-1">
                 <FileText size={12} /> Not found online — using the PDF
                 {pdfTitle && (
@@ -290,7 +368,7 @@ function PaperRow({
                   onClick={async () => {
                     if (!(await canLeaveEditor())) return;
                     showItem(r.topicId, r.itemId);
-                    onAdded();
+                    onLeave();
                   }}
                   className="inline-flex items-center gap-1.5 rounded px-1 text-muted hover:bg-hover hover:text-fg"
                   title="Open in the inbox"
@@ -303,44 +381,74 @@ function PaperRow({
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <AddButton paper={paper} localPath={localPath} onAdded={onAdded} />
-          <MoreMenu paper={paper} localPath={localPath} topics={topics} onLeave={onAdded} />
+          <AddButton paper={paper} localPath={localPath} show={show} onAdded={onAdded} />
+          <MoreMenu paper={paper} localPath={localPath} topics={topics} onLeave={onLeave} />
         </div>
       </div>
     </li>
   );
 }
 
-/** One click adds the paper where the reader is: the place the dialog was opened from, else
- *  the topic being viewed, else the only topic there is, else My papers, which needs no
- *  topic. The arrow lists the other places it isn't in yet. */
+/** One click adds the paper where the reader clearly is: the place the dialog was opened
+ *  from, else the topic being viewed, else the only topic there is, else (with no topic at
+ *  all) My papers. The arrow lists the other places it isn't in yet. With several topics and
+ *  none in view there is no place to guess, so the button asks. */
 function AddButton({
   paper,
   localPath,
+  show,
   onAdded,
 }: {
   paper: Paper;
   localPath: string | null;
-  onAdded: () => void;
+  show: boolean;
+  onAdded: (ref: InboxRef) => void;
 }) {
   const all = usePlaces();
   const target = useUi((s) => s.findPaper?.target);
   const selected = useApp((s) => s.selectedTopicId);
-  const onlyTopic = useApp((s) => (s.topics.length === 1 ? s.topics[0].id : null));
+  const fallback = useApp((s) => (s.topics.length === 1 ? s.topics[0].id : s.topics.length === 0 ? s.library?.id : null));
   const [busy, setBusy] = useState(false);
   const free = all.filter((t) => !paper.inInbox.some((r) => r.topicId === t.id));
   if (free.length === 0) return null;
-  const preferred = target ?? selected ?? onlyTopic;
-  const [first, ...rest] = [...free].sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred));
+  const preferred = target ?? selected ?? fallback;
+  const first = free.find((t) => t.id === preferred);
+  const rest = free.filter((t) => t !== first);
 
   const add = async (t: Topic) => {
-    if (!(await canLeaveEditor())) return;
+    if (show && !(await canLeaveEditor())) return;
     setBusy(true);
-    const ok = await addPaper(t.id, paper, localPath);
+    const id = await addPaper(t.id, paper, localPath, show);
     setBusy(false);
-    if (ok) onAdded();
+    if (id != null) onAdded({ topicId: t.id, itemId: id, value: null, risk: null });
   };
 
+  const places = (
+    <DM.Portal>
+      <DM.Content side="bottom" align="end" sideOffset={4} className={`${menuContent} max-w-[300px]`}>
+        {first && <DM.Label className={menuLabel}>Or put it in</DM.Label>}
+        {rest.map((t) => (
+          <DM.Item key={t.id} className={menuItem} onSelect={() => void add(t)}>
+            <span className="w-3.5 text-center text-[12px] leading-none">{t.icon || "•"}</span>
+            <span className="truncate">{t.name}</span>
+          </DM.Item>
+        ))}
+      </DM.Content>
+    </DM.Portal>
+  );
+
+  if (!first) {
+    return (
+      <DM.Root>
+        <DM.Trigger asChild>
+          <Button size="sm" variant="outline" icon={<Plus size={13} />} loading={busy}>
+            Add to… <ChevronDown size={12} />
+          </Button>
+        </DM.Trigger>
+        {places}
+      </DM.Root>
+    );
+  }
   return (
     <div className="flex items-center">
       <Button
@@ -356,21 +464,11 @@ function AddButton({
       {rest.length > 0 && (
         <DM.Root>
           <DM.Trigger asChild>
-            <Button size="sm" variant="outline" disabled={busy} aria-label="Add somewhere else" className="rounded-l-none border-l-0 !px-1.5">
+            <Button size="sm" variant="outline" disabled={busy} aria-label="Put it somewhere else" className="rounded-l-none border-l-0 !px-1.5">
               <ChevronDown size={12} />
             </Button>
           </DM.Trigger>
-          <DM.Portal>
-            <DM.Content side="bottom" align="end" sideOffset={4} className={`${menuContent} max-w-[300px]`}>
-              <DM.Label className={menuLabel}>Or add it to</DM.Label>
-              {rest.map((t) => (
-                <DM.Item key={t.id} className={menuItem} onSelect={() => void add(t)}>
-                  <span className="w-3.5 text-center text-[12px] leading-none">{t.icon || "•"}</span>
-                  <span className="truncate">{t.name}</span>
-                </DM.Item>
-              ))}
-            </DM.Content>
-          </DM.Portal>
+          {places}
         </DM.Root>
       )}
     </div>

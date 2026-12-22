@@ -12,7 +12,7 @@ use super::app::{now, Core};
 use super::db::{items, topics};
 use super::{dispatch, docs, providers};
 use crate::ai::{self, AiClient};
-use crate::models::{FeedbackExample, Item, ItemId, Topic, TopicId};
+use crate::models::{FeedbackExample, Item, ItemId, Topic, TopicId, UnfinishedRun};
 
 pub(super) const TRIAGE_TIMEOUT: Duration = Duration::from_secs(180);
 /// Most recent liked and disliked items (each) shown to triage as calibration.
@@ -43,8 +43,8 @@ impl JobKind {
     }
 
     /// The work that left this error on an item.
-    fn of_error(error: &str) -> JobKind {
-        if error.starts_with(JobKind::Analyze.noun()) {
+    pub fn of_error(error: &str) -> JobKind {
+        if items::is_analysis_error(error) {
             JobKind::Analyze
         } else {
             JobKind::Triage
@@ -65,7 +65,8 @@ async fn store_error(core: &Arc<Core>, item: &Item, kind: JobKind, err: &anyhow:
     let msg = format!("{} failed: {err:#}", kind.noun());
     let id = item.id;
     let stored = msg.clone();
-    let _ = core.db.call(move |c| items::set_error(c, id, Some(&stored))).await;
+    let failure = err.downcast_ref::<ai::AiError>().map_or(0, ai::AiError::failure_kind);
+    let _ = core.db.call(move |c| items::set_error(c, id, &stored, failure)).await;
     core.error(Some(item.topic_id), format!("{msg} ({})", short_title(item)));
 }
 
@@ -110,11 +111,19 @@ pub async fn analyze_one(
     fetch_doc: bool,
 ) -> Result<Item> {
     let item = core.db.call(move |c| items::require(c, id)).await?;
+    // Why there is no document to read, kept with an analysis made from the abstract.
+    let mut doc_note = None;
     let doc = if fetch_doc {
         match docs::ensure(core, topic, &item).await {
-            Ok(p) => p,
+            Ok(p) => {
+                if p.is_none() && item.pdf_url.as_deref().is_some_and(|u| !u.trim().is_empty()) {
+                    doc_note = Some("its PDF link did not give a PDF".to_string());
+                }
+                p
+            }
             Err(e) => {
                 core.warn(Some(topic.id), format!("Document download failed, analyzing the abstract: {e:#}"));
+                doc_note = Some(format!("the PDF could not be downloaded ({e:#})"));
                 None
             }
         }
@@ -127,8 +136,9 @@ pub async fn analyze_one(
         Err(_) => Err(anyhow::anyhow!("no answer within {} s", ANALYZE_TIMEOUT.as_secs())),
     };
     match res {
-        Ok(a) => {
+        Ok(mut a) => {
             providers::record_usage(core, Some(topic.id), &client.config, "analyze", &a.usage).await;
+            a.doc_note = doc_note.filter(|_| a.based_on == "abstract");
             core.db.call(move |c| items::save_analysis(c, id, &a, now())).await
         }
         Err(e) => {
@@ -166,12 +176,14 @@ impl ChangeThrottle {
     }
 }
 
-/// Queues AI work for these items. Fails fast when no provider is usable.
-pub async fn enqueue(core: &Arc<Core>, kind: JobKind, ids: Vec<ItemId>) -> Result<()> {
+/// Queues AI work for these items and returns how many were not already being worked on.
+/// Fails fast when no provider is usable.
+pub async fn enqueue(core: &Arc<Core>, kind: JobKind, ids: Vec<ItemId>) -> Result<usize> {
     let client = providers::active_client(core).await?;
     let ids = core.status.busy_add(&ids);
+    let queued = ids.len();
     if ids.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
     core.status.jobs_added(kind.phase(), ids.len() as u32);
     let generation = core.jobs_generation();
@@ -179,23 +191,30 @@ pub async fn enqueue(core: &Arc<Core>, kind: JobKind, ids: Vec<ItemId>) -> Resul
     tokio::spawn(async move {
         run_jobs(&core, &client, kind, ids, generation).await;
     });
-    Ok(())
+    Ok(queued)
 }
 
-/// Runs the triage or the analysis again for every item it last failed on (archived ones
-/// aside), in one topic or in all. Returns how many items that is.
-pub async fn retry_failed(core: &Arc<Core>, topic_id: Option<TopicId>) -> Result<usize> {
-    let failed = core.db.call(move |c| items::failed(c, topic_id)).await?;
-    let ids = |kind| -> Vec<ItemId> {
-        failed.iter().filter(|(_, e)| JobKind::of_error(e) == kind).map(|(id, _)| *id).collect()
-    };
-    for kind in [JobKind::Triage, JobKind::Analyze] {
-        let ids = ids(kind);
-        if !ids.is_empty() {
-            enqueue(core, kind, ids).await?;
-        }
+/// The unfinished items of one topic (or of all): what failed and can be run again goes through
+/// the work that failed, and what was never scored is triaged. On a dry run nothing starts;
+/// either way the answer says how many of each there are (not counting, when started, the
+/// items already being worked on).
+pub async fn run_unfinished(core: &Arc<Core>, topic_id: Option<TopicId>, dry_run: bool) -> Result<UnfinishedRun> {
+    let list = core.db.call(move |c| items::unfinished(c, topic_id, None)).await?;
+    let (analyze, triage): (Vec<_>, Vec<_>) =
+        list.into_iter().partition(|(_, e)| e.as_deref().is_some_and(|e| JobKind::of_error(e) == JobKind::Analyze));
+    let ids = |list: Vec<(ItemId, Option<String>)>| list.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+    let (triage, analyze) = (ids(triage), ids(analyze));
+    let mut run = UnfinishedRun { triage: triage.len() as u32, analyze: analyze.len() as u32 };
+    if dry_run {
+        return Ok(run);
     }
-    Ok(failed.len())
+    if !triage.is_empty() {
+        run.triage = enqueue(core, JobKind::Triage, triage).await? as u32;
+    }
+    if !analyze.is_empty() {
+        run.analyze = enqueue(core, JobKind::Analyze, analyze).await? as u32;
+    }
+    Ok(run)
 }
 
 /// Each topic with its feedback examples (empty for analysis).

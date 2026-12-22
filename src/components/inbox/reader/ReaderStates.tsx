@@ -1,4 +1,4 @@
-import { AlertTriangle, RefreshCw } from "lucide-react";
+import { AlertTriangle, RotateCw } from "lucide-react";
 import { MOD } from "../../../hooks/useHotkeys";
 import { Button, Kbd } from "../../ui";
 
@@ -64,7 +64,7 @@ export function ErrorBanner({ message, onRetry, retryLabel = "Retry" }: { messag
         <div className="text-[13px] font-medium text-bad">The last AI run failed</div>
         <div className="selectable mt-0.5 break-words text-[12.5px] leading-snug text-fg/80">{message}</div>
       </div>
-      <Button size="sm" variant="outline" icon={<RefreshCw size={12} />} onClick={onRetry}>
+      <Button size="sm" variant="outline" icon={<RotateCw size={12} />} onClick={onRetry}>
         {retryLabel}
       </Button>
     </div>

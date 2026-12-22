@@ -262,17 +262,22 @@ async fn list(base: &str, ctx: &FetchCtx, query: Vec<(&'static str, String)>) ->
     parse_works(&body)
 }
 
-/// Works matching `query` in title, abstract or full text, most relevant first.
-pub async fn search_works(ctx: &FetchCtx, query: &str, n: usize) -> Result<Vec<WorkRecord>> {
-    search_works_at(API, ctx, query, n).await
+/// Works matching `query` in title, abstract or full text, most relevant first: the `page`th
+/// (from 1) group of `n`.
+pub async fn search_works(ctx: &FetchCtx, query: &str, n: usize, page: u32) -> Result<Vec<WorkRecord>> {
+    search_works_at(API, ctx, query, n, page).await
 }
 
-async fn search_works_at(base: &str, ctx: &FetchCtx, query: &str, n: usize) -> Result<Vec<WorkRecord>> {
+async fn search_works_at(base: &str, ctx: &FetchCtx, query: &str, n: usize, page: u32) -> Result<Vec<WorkRecord>> {
     let q = query.split_whitespace().collect::<Vec<_>>().join(" ");
     if q.is_empty() {
         bail!("Enter a DOI, arXiv id, OpenAlex id or words from the title.");
     }
-    list(base, ctx, list_query(ctx, vec![("search", q)], n)).await
+    let mut query = vec![("search", q)];
+    if page > 1 {
+        query.push(("page", page.to_string()));
+    }
+    list(base, ctx, list_query(ctx, query, n)).await
 }
 
 /// A value fits in an OR filter when it has none of the filter's separators.
@@ -308,7 +313,13 @@ pub async fn get_work(ctx: &FetchCtx, id: &str) -> Result<Option<WorkRecord>> {
 }
 
 async fn get_work_at(base: &str, ctx: &FetchCtx, id: &str) -> Result<Option<WorkRecord>> {
-    let field = if id.trim().starts_with("10.") { "doi" } else { "openalex" };
+    let id = id.trim();
+    // A DOI starts with "10.", a PubMed id is digits only, an OpenAlex id starts with a letter.
+    let field = match id {
+        _ if id.starts_with("10.") => "doi",
+        _ if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) => "pmid",
+        _ => "openalex",
+    };
     Ok(by_values(base, ctx, field, &[id.to_string()]).await?.into_iter().next())
 }
 
@@ -447,8 +458,8 @@ mod tests {
         let w = get_work_at(&base, &c, "10.48550/arxiv.1706.03762").await.unwrap().unwrap();
         assert_eq!(w.openalex_id, "W2626778328");
         assert!(get_work_at(&base, &c, "W404").await.unwrap().is_none());
-        assert_eq!(search_works_at(&base, &c, "  attention   is all ", 10).await.unwrap().len(), 2);
-        assert!(search_works_at(&base, &c, " ", 10).await.is_err());
+        assert_eq!(search_works_at(&base, &c, "  attention   is all ", 10, 1).await.unwrap().len(), 2);
+        assert!(search_works_at(&base, &c, " ", 10, 1).await.is_err());
         let seen = seen.lock().unwrap();
         assert!(seen[0].contains("filter=doi%3A10.48550%2Farxiv.1706.03762&select="), "{}", seen[0]);
         assert!(seen[0].contains("per-page=1 "), "{}", seen[0]);

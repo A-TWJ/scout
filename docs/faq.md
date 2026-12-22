@@ -26,7 +26,7 @@ Click **Update** on the notice Scout shows when a new version is out, or go to *
 
 ### Can I try new features early?
 
-Turn on **Settings → General → Get beta versions**. Scout then also offers beta versions, which get new features before everyone else and may have bugs. They update the same way. When you turn it off, you keep the beta you have and get the next regular release that is newer than it.
+From 0.5.0 on, turn on **Settings → General → Get beta versions**. Scout then also offers beta versions, which get new features before everyone else and may have bugs. They update the same way, and the update window says what is new to try. Found a problem? **Settings → About → Report a problem** opens an issue on GitHub. When you turn the setting off, you keep the beta you have and get the next regular release that is newer than it.
 
 If you are on 0.2.x, install 0.3.0 by hand once from the [Releases page](https://github.com/A-TWJ/scout/releases/latest), over your current install (your data is kept). From then on, updates are one click.
 
@@ -50,9 +50,17 @@ They come from triage, which only reads the title and abstract. Run a deep analy
 
 Treat them as a well-informed first opinion that helps you decide what to read first. They are produced by a language model, which can be wrong. The red flags, claims and questions to verify in a deep analysis are there to help you check.
 
-### An analysis failed. Do I have to retry items one by one?
+### An analysis failed, or items were never scored. Do I have to redo them one by one?
 
-No. While items have a failed triage or analysis, a line above the item list says how many and offers **Retry all**, which runs again whatever failed on each of them. **Show** lists them. See [the inbox](topics.md#the-inbox).
+No. While items are unfinished (their triage or analysis failed, or they were never scored), a line above the item list says how many and why, and **Retry all** runs again whatever each one needs. **Show** lists them. A topic's next scans also try them again on their own, a few times. See [the inbox](topics.md#the-inbox).
+
+### The analysis says "Based on the abstract only". How do I get the whole paper read?
+
+Scout couldn't get the PDF: the site only serves it to a web browser, the paper is behind a login, or the item has no PDF link. Download the PDF in your browser, click **Attach the PDF…** under the scores, pick the file, and run **Re-analyze**. See [the inbox](topics.md#the-inbox).
+
+### I only want to read a paper or two. Do I need a topic?
+
+No. Type the paper's title, DOI or link in the inbox search box and click **Find online**, or drop a PDF on the window, then **Save to My papers**. See [My papers](topics.md#my-papers-papers-without-a-topic).
 
 ### Why did Scout miss an item I expected?
 

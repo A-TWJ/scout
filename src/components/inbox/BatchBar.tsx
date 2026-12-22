@@ -1,14 +1,19 @@
-import { Archive, Circle, CircleDot, Download, Gauge, Sparkles, Star, X } from "lucide-react";
+import * as DM from "@radix-ui/react-dropdown-menu";
+import { Archive, Circle, CircleDot, Download, FolderInput, Gauge, Sparkles, Star, X } from "lucide-react";
 import type { ReactNode } from "react";
+import { usePlaces } from "../../lib/store";
 import type { ItemRow } from "../../lib/types";
+import { menuContent, menuItem, menuLabel } from "../layout/menu";
 import { Tip } from "../ui";
-import { analyzeItems, setStarred, setStatus, triageItems } from "./actions";
+import { analyzeItems, moveItems, setStarred, setStatus, triageItems } from "./actions";
 import { ExportMenu } from "./ExportMenu";
 
 /** Floating action bar shown while several items are selected. */
 export function BatchBar({ targets, onClear }: { targets: ItemRow[]; onClear: () => void }) {
   const ids = targets.map((r) => r.id);
   const allStarred = targets.every((r) => r.starred);
+  const all = usePlaces();
+  const elsewhere = all.filter((t) => targets.some((r) => r.topicId !== t.id));
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center px-3">
       <div className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-border bg-elevated p-1 shadow-pop animate-slide-up">
@@ -32,6 +37,26 @@ export function BatchBar({ targets, onClear }: { targets: ItemRow[]; onClear: ()
         <BarButton label="Archive" onClick={() => void setStatus(ids, "archived")}>
           <Archive size={14} />
         </BarButton>
+        {elsewhere.length > 0 && (
+          <DM.Root>
+            <DM.Trigger asChild>
+              <button aria-label="Move to" className="flex h-7 items-center gap-1 rounded-md px-2 text-[12px] text-muted transition-colors hover:bg-hover hover:text-fg data-[state=open]:bg-hover">
+                <FolderInput size={14} /> Move
+              </button>
+            </DM.Trigger>
+            <DM.Portal>
+              <DM.Content side="top" align="center" sideOffset={6} className={`${menuContent} max-w-[280px]`}>
+                <DM.Label className={menuLabel}>Move {ids.length} items to</DM.Label>
+                {elsewhere.map((t) => (
+                  <DM.Item key={t.id} className={menuItem} onSelect={() => void moveItems(ids, t.id)}>
+                    <span className="w-3.5 text-center text-[12px] leading-none">{t.icon || "•"}</span>
+                    <span className="truncate">{t.name}</span>
+                  </DM.Item>
+                ))}
+              </DM.Content>
+            </DM.Portal>
+          </DM.Root>
+        )}
         <ExportMenu ids={ids} side="top">
           <button aria-label="Export" className="flex h-7 items-center gap-1 rounded-md px-2 text-[12px] text-muted transition-colors hover:bg-hover hover:text-fg data-[state=open]:bg-hover">
             <Download size={14} /> Export

@@ -72,6 +72,8 @@ pub enum WorkRef {
     OpenAlex(String),
     /// Lowercase bare DOI. arXiv ids become their DataCite DOI (10.48550/arxiv.<id>).
     Doi(String),
+    /// PubMed id, digits only.
+    Pmid(String),
     Title(String),
 }
 
@@ -104,12 +106,44 @@ fn openalex_id(s: &str, prefix: char) -> Option<String> {
 }
 
 static DOI_IN_LINK_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"10\.\d{4,9}/[^\s?#]+").expect("valid regex"));
+static PMID_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^(?:pmid:?\s*|pubmed:\s*|https?://(?:www\.)?(?:pubmed\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov/pubmed)/)(\d{1,9})/?$")
+        .expect("valid regex")
+});
+
+/// What sites add after the DOI in a page's address: the part shown ("/full", ".pdf") and, on
+/// bioRxiv and medRxiv, the version ("…523456v2").
+fn trim_link_doi(doi: &str) -> &str {
+    const TAILS: [&str; 12] = [
+        "/full",
+        "/abstract",
+        "/pdf",
+        "/epdf",
+        "/html",
+        "/meta",
+        ".pdf",
+        ".full",
+        ".abstract",
+        ".full-text",
+        ".short",
+        ".long",
+    ];
+    let mut d = doi.trim_end_matches('/');
+    while let Some(shorter) = TAILS.iter().find_map(|t| d.strip_suffix(t)) {
+        d = shorter.trim_end_matches('/');
+    }
+    if d.starts_with("10.1101/") {
+        d = util::strip_arxiv_version(d);
+    }
+    d
+}
 
 /// The DOI a link to a publisher's page carries (".../doi/10.1145/..."), if any.
 pub fn doi_in_link(link: &str) -> Option<String> {
     let link = link.trim();
     let web = link.starts_with("http://") || link.starts_with("https://");
-    web.then(|| DOI_IN_LINK_RE.find(link).and_then(|m| util::normalize_doi(m.as_str()))).flatten()
+    let doi = web.then(|| DOI_IN_LINK_RE.find(link).and_then(|m| util::normalize_doi(m.as_str()))).flatten()?;
+    Some(trim_link_doi(&doi).to_string()).filter(|d| d.contains('/'))
 }
 
 /// The DataCite DOI arXiv gives a paper: "10.48550/arxiv.<id>".
@@ -143,6 +177,9 @@ pub fn parse_work_ref(input: &str) -> Option<WorkRef> {
     if let Some(doi) = util::normalize_doi(s) {
         return Some(WorkRef::Doi(doi));
     }
+    if let Some(c) = PMID_RE.captures(s) {
+        return Some(WorkRef::Pmid(c[1].to_string()));
+    }
     Some(WorkRef::Title(s.to_string()))
 }
 
@@ -170,7 +207,7 @@ pub fn followed_key(kind: &str, params: &Value) -> Option<String> {
     match kind {
         CITATIONS => match parse_work_ref(&p_str(params, "workId"))? {
             WorkRef::OpenAlex(id) | WorkRef::Doi(id) => Some(id),
-            WorkRef::Title(_) => None,
+            WorkRef::Pmid(_) | WorkRef::Title(_) => None,
         },
         AUTHOR => match parse_author_ref(&p_str(params, "authorId"))? {
             AuthorRef::OpenAlex(id) | AuthorRef::Orcid(id) => Some(id),
@@ -407,6 +444,7 @@ async fn resolve_paper_at(base: &str, ctx: &FetchCtx, work: &WorkRef) -> Result<
     let found = match work {
         WorkRef::OpenAlex(id) => lookup_works(base, ctx, &format!("openalex:{id}"), 1).await?.into_iter().next(),
         WorkRef::Doi(doi) => lookup_works(base, ctx, &format!("doi:{doi}"), 1).await?.into_iter().next(),
+        WorkRef::Pmid(id) => lookup_works(base, ctx, &format!("pmid:{id}"), 1).await?.into_iter().next(),
         WorkRef::Title(title) => {
             let want = title_key(title);
             if want.is_empty() {
@@ -433,6 +471,7 @@ fn describe(work: &WorkRef) -> String {
             Some(arxiv) => format!("arXiv:{arxiv}"),
             None => doi.clone(),
         },
+        WorkRef::Pmid(id) => format!("PubMed id {id}"),
         WorkRef::Title(t) => format!("the title “{}”", util::truncate_chars(t, 80)),
     }
 }
@@ -533,6 +572,26 @@ mod tests {
             Some(WorkRef::Title("Attention is all you need".into()))
         );
         assert_eq!(parse_work_ref("   "), None);
+        let pmid = Some(WorkRef::Pmid("38000002".into()));
+        assert_eq!(parse_work_ref("PMID: 38000002"), pmid);
+        assert_eq!(parse_work_ref("pubmed:38000002"), pmid);
+        assert_eq!(parse_work_ref("https://pubmed.ncbi.nlm.nih.gov/38000002/"), pmid);
+        assert_eq!(parse_work_ref("38000002"), Some(WorkRef::Title("38000002".into())));
+        // A page's address carries more than the DOI.
+        assert_eq!(doi_in_link("https://dl.acm.org/doi/pdf/10.1145/ABC.123?x=1").as_deref(), Some("10.1145/abc.123"));
+        let biorxiv = Some("10.1101/2023.01.01.523456");
+        assert_eq!(
+            doi_in_link("https://www.biorxiv.org/content/10.1101/2023.01.01.523456v2.full.pdf").as_deref(),
+            biorxiv
+        );
+        assert_eq!(doi_in_link("https://www.medrxiv.org/content/10.1101/2023.01.01.523456v1").as_deref(), biorxiv);
+        assert_eq!(
+            doi_in_link("https://www.frontiersin.org/articles/10.3389/fnins.2020.00001/full/").as_deref(),
+            Some("10.3389/fnins.2020.00001")
+        );
+        // Elsewhere a "v1" is part of the DOI.
+        assert_eq!(doi_in_link("https://x.org/10.21203/rs.3.rs-1/v1").as_deref(), Some("10.21203/rs.3.rs-1/v1"));
+        assert_eq!(doi_in_link("10.1145/abc.123"), None);
         // An author id is not a paper.
         assert_eq!(parse_work_ref("A5023888391"), Some(WorkRef::Title("A5023888391".into())));
     }
@@ -559,13 +618,14 @@ mod tests {
             item_work_ref("hn:42", &["https://arxiv.org/abs/2401.01234v3"], "T"),
             doi("10.48550/arxiv.2401.01234")
         );
-        assert_eq!(item_work_ref("pmid:1", &["https://doi.org/10.1/Y"], "T"), doi("10.1/y"));
-        assert_eq!(item_work_ref("pmid:1", &["https://openalex.org/W77"], "T"), Some(WorkRef::OpenAlex("W77".into())));
+        assert_eq!(item_work_ref("pubmed:38000002", &["https://x.org"], "T"), Some(WorkRef::Pmid("38000002".into())));
+        assert_eq!(item_work_ref("rss:1", &["https://doi.org/10.1/Y"], "T"), doi("10.1/y"));
+        assert_eq!(item_work_ref("rss:1", &["https://openalex.org/W77"], "T"), Some(WorkRef::OpenAlex("W77".into())));
         assert_eq!(
-            item_work_ref("pmid:1", &["https://x.org"], " <i>A</i> title "),
+            item_work_ref("rss:1", &["https://x.org"], " <i>A</i> title "),
             Some(WorkRef::Title("A title".into()))
         );
-        assert_eq!(item_work_ref("pmid:1", &[], ""), None);
+        assert_eq!(item_work_ref("rss:1", &[], ""), None);
     }
 
     #[test]

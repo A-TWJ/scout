@@ -1,6 +1,6 @@
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { analyzeItems, refreshItems, setStatus } from "../../components/inbox/actions";
+import { analyzeItems, refreshItems, setStatus, triageItems } from "../../components/inbox/actions";
 import { AnalysisBody } from "../../components/inbox/reader/AnalysisBody";
 import { AskPanel } from "../../components/inbox/reader/AskPanel";
 import { ReaderHeader } from "../../components/inbox/reader/ReaderHeader";
@@ -96,7 +96,10 @@ export default function Reader() {
     content = (
       <article key={item.id} className="mx-auto max-w-[760px] px-8 pb-16 pt-7 animate-fade-in">
         <ReaderHeader item={item} busy={busy} costHint={costHint} />
-        {item.error && !busy && <ErrorBanner message={item.error} onRetry={() => void analyzeItems([item.id])} />}
+        {item.error && !busy && (
+          // The stored error starts with the work that failed ("Analysis failed: …").
+          <ErrorBanner message={item.error} onRetry={() => void (item.error?.startsWith("Analysis") ? analyzeItems : triageItems)([item.id])} />
+        )}
         <div className="mt-6">
           <ScoreBoard item={item} />
         </div>

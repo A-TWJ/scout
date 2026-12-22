@@ -50,7 +50,7 @@ const VIEW_COPY: Record<ItemView, { title: string; body: string }> = {
   "not-analyzed": { title: "Everything is analyzed", body: "Items waiting for a deep analysis show up here." },
   liked: { title: "Nothing liked yet", body: "Give an item a thumbs up to tell Scout it was useful." },
   disliked: { title: "Nothing disliked", body: "Give an item a thumbs down to tell Scout it was not relevant." },
-  failed: { title: "Nothing failed", body: "Items whose triage or analysis failed show up here, with one button to retry them all." },
+  unfinished: { title: "Nothing left unfinished", body: "Items that weren't scored, or whose triage or analysis failed, show up here." },
   archived: { title: "Archive is empty", body: "Press E on an item to archive it." },
 };
 
@@ -145,6 +145,10 @@ export function ListEmpty() {
         filter.view === "all" && hasTopics && !inLibrary ? (
           <Button size="sm" variant="outline" icon={<RefreshCw size={13} />} onClick={() => void scanNow(topicId)}>
             Scan now
+          </Button>
+        ) : filter.view === "unfinished" ? (
+          <Button size="sm" variant="outline" onClick={() => setFilter({ view: "all" })}>
+            Back to all items
           </Button>
         ) : undefined
       }

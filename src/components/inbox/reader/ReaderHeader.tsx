@@ -1,7 +1,7 @@
 import { Archive, ArchiveRestore, ChevronDown, ExternalLink, FileDown, FileText, Gauge, Network, Sparkles, Star, ThumbsDown, ThumbsUp } from "lucide-react";
 import type { Item } from "../../../lib/types";
 import { Button, Tip, cx } from "../../ui";
-import { analyzeItems, exploreCitations, openDocument, openLink, setFeedback, setStarred, setStatus, triageItems } from "../actions";
+import { analyzeItems, attachPdf, exploreCitations, openDocument, openLink, setFeedback, setStarred, setStatus, triageItems } from "../actions";
 import { ExportMenu } from "../ExportMenu";
 import { hostOf, itemDate, longDate } from "../format";
 import { FollowMenu, isFollowable } from "./FollowMenu";
@@ -40,10 +40,18 @@ export function ReaderHeader({ item, busy, costHint }: { item: Item; busy: boole
             <ExternalLink size={11} />
           </button>
         )}
-        {item.docPath && (
+        {item.docPath ? (
           <span className="inline-flex items-center gap-1 text-faint">
             <FileDown size={12} /> Downloaded
           </span>
+        ) : (
+          <button
+            onClick={() => void attachPdf(item.id)}
+            title="Use a PDF from this computer as this item's document, for analysis and questions"
+            className="inline-flex items-center gap-1 text-muted underline decoration-border-strong underline-offset-2 hover:text-fg hover:decoration-fg"
+          >
+            Attach a PDF…
+          </button>
         )}
       </div>
 

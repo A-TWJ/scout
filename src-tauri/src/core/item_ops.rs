@@ -10,8 +10,9 @@ use serde_json::Value;
 
 use super::app::{now, Core};
 use super::db::{items, topics, usage};
+use super::jobs::{self, JobKind};
 use super::{docs, export};
-use crate::models::{ItemId, NewItem, TopicId, UsageSummary};
+use crate::models::{ItemId, MoveResult, NewItem, TopicId, UsageSummary};
 use crate::sources::{self, FetchCtx};
 
 const PREVIEW_DAYS: i64 = 30;
@@ -21,6 +22,22 @@ const PREVIEW_TIMEOUT: Duration = Duration::from_secs(60);
 async fn topic_names(core: &Arc<Core>) -> Result<HashMap<TopicId, String>> {
     let list = core.db.call(|c| topics::list_all(c)).await?;
     Ok(list.into_iter().map(|t| (t.id, t.name)).collect())
+}
+
+/// Moves items to another topic, or to My papers, with everything they have: document,
+/// analysis, questions, stars. Their triage was for where they were, so they are triaged
+/// again when the new place scores what comes in. Items it already has stay where they are.
+pub async fn move_items(core: &Arc<Core>, ids: Vec<ItemId>, dest: TopicId) -> Result<MoveResult> {
+    let topic = core.db.call(move |c| topics::require(c, dest)).await?;
+    let (moved, already_there) = core.db.call(move |c| items::move_to(c, &ids, dest)).await?;
+    if !moved.is_empty() {
+        core.info(Some(dest), format!("Moved {} item(s) to {}.", moved.len(), topic.name));
+        if topic.automation.auto_triage {
+            let _ = jobs::enqueue(core, JobKind::Triage, moved.clone()).await;
+        }
+        core.sink.items_changed(None);
+    }
+    Ok(MoveResult { moved: moved.len() as u32, already_there })
 }
 
 /// Writes the export and returns the final path (the extension is added when missing).

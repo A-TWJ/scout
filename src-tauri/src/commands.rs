@@ -38,6 +38,12 @@ pub async fn get_library(core: St<'_>) -> Res<Topic> {
     topic_ops::library(&core).await.map_err(err)
 }
 
+/// Sets the reader profile of My papers and whether saved papers are analyzed right away.
+#[tauri::command]
+pub async fn save_library(core: St<'_>, settings: LibrarySettings) -> Res<Topic> {
+    topic_ops::update_library(&core, settings).await.map_err(err)
+}
+
 #[tauri::command]
 pub async fn get_topic(core: St<'_>, id: TopicId) -> Res<Topic> {
     core.db.call(move |c| topics::require(c, id)).await.map_err(err)
@@ -161,8 +167,20 @@ pub async fn follow_source(
 }
 
 #[tauri::command]
-pub async fn search_papers(core: St<'_>, query: String) -> Res<Vec<Paper>> {
-    papers::search(&core, &query).await.map_err(err)
+pub async fn search_papers(core: St<'_>, query: String, page: Option<u32>) -> Res<Vec<Paper>> {
+    papers::search(&core, &query, page.unwrap_or(1)).await.map_err(err)
+}
+
+/// Makes a PDF on the user's computer the item's document.
+#[tauri::command]
+pub async fn attach_document(core: St<'_>, id: ItemId, path: String) -> Res<()> {
+    papers::attach_document(&core, id, std::path::Path::new(&path)).await.map_err(err)
+}
+
+/// Moves items to another topic or to My papers. Items it already has stay where they are.
+#[tauri::command]
+pub async fn move_items(core: St<'_>, ids: Vec<ItemId>, topic_id: TopicId) -> Res<MoveResult> {
+    item_ops::move_items(&core, ids, topic_id).await.map_err(err)
 }
 
 /// Reads a PDF the user picked or dropped and, when `online` (the default), looks it up on OpenAlex.
@@ -299,19 +317,23 @@ fn notify_changed(core: &Core, topics: &[TopicId]) {
 
 #[tauri::command]
 pub async fn triage_items(core: St<'_>, ids: Vec<ItemId>) -> Res<()> {
-    jobs::enqueue(&core, JobKind::Triage, ids).await.map_err(err)
+    jobs::enqueue(&core, JobKind::Triage, ids).await.map(|_| ()).map_err(err)
 }
 
 #[tauri::command]
 pub async fn analyze_items(core: St<'_>, ids: Vec<ItemId>) -> Res<()> {
-    jobs::enqueue(&core, JobKind::Analyze, ids).await.map_err(err)
+    jobs::enqueue(&core, JobKind::Analyze, ids).await.map(|_| ()).map_err(err)
 }
 
-/// Runs the triage or analysis again for every item it failed on, in a topic or everywhere.
-/// Returns how many items are retried.
+/// Runs the unfinished items of a topic (or of everything): the triage or analysis that failed
+/// again, and a triage for what was never scored. With `dry_run` it only says how many.
 #[tauri::command]
-pub async fn retry_failed_items(core: St<'_>, topic_id: Option<TopicId>) -> Res<usize> {
-    jobs::retry_failed(&core, topic_id).await.map_err(err)
+pub async fn run_unfinished_items(
+    core: St<'_>,
+    topic_id: Option<TopicId>,
+    dry_run: Option<bool>,
+) -> Res<UnfinishedRun> {
+    jobs::run_unfinished(&core, topic_id, dry_run.unwrap_or(false)).await.map_err(err)
 }
 
 #[tauri::command]

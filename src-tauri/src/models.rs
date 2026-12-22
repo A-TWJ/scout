@@ -415,7 +415,7 @@ pub struct ItemRow {
 pub struct ItemFilter {
     pub topic_id: Option<TopicId>,
     /// "all" | "unread" | "starred" | "must-read" | "analyzed" | "not-analyzed" | "liked" | "disliked" |
-    /// "failed" | "archived"
+    /// "unfinished" | "archived"
     pub view: String,
     pub min_value: Option<u8>,
     pub max_risk: Option<u8>,
@@ -437,8 +437,40 @@ pub struct TopicStats {
     pub must_read: u32,
     pub liked: u32,
     pub disliked: u32,
-    /// Items whose last triage or analysis failed (archived ones aside).
+    /// Items whose last triage or analysis failed and can be run again (archived ones aside).
     pub failed: u32,
+    /// Items never scored although their topic scores new items (no AI provider at the time,
+    /// a stopped scan, Scout closed mid-run).
+    pub unscored: u32,
+    /// The most common error among the failed items.
+    pub failed_error: Option<String>,
+}
+
+/// What running the unfinished items again starts (or would start, on a dry run).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UnfinishedRun {
+    pub triage: u32,
+    pub analyze: u32,
+}
+
+/// What moving items to another topic (or to My papers) did.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MoveResult {
+    pub moved: u32,
+    /// Left where they were: the destination already has the same paper or story.
+    pub already_there: u32,
+}
+
+/// The few things that can be set for My papers.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LibrarySettings {
+    /// Who the reader is and what matters to them. Empty = an expert in each paper's own field.
+    pub profile: String,
+    /// Run the deep analysis as soon as a paper is saved.
+    pub auto_analyze: bool,
 }
 
 /// A rated item shown to the model as an example of the reader's taste. Not sent to the UI.
@@ -520,6 +552,8 @@ pub struct Analysis {
     pub questions_to_verify: Vec<String>,
     /// "full-document" | "extracted-text" | "abstract"
     pub based_on: String,
+    /// Why there was no document to read, when the analysis is based on the abstract.
+    pub doc_note: Option<String>,
     pub usage: Usage,
 }
 
@@ -696,6 +730,8 @@ pub struct LocalPaper {
     pub pdf_title: String,
     /// Why OpenAlex could not be asked about the paper (offline, rate limit, timeout).
     pub lookup_error: Option<String>,
+    /// The PDF has no text Scout can read (a scan): only its file name is known.
+    pub no_text: bool,
     /// The reference list as printed in the PDF.
     pub references: Vec<ParsedRef>,
 }

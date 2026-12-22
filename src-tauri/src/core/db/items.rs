@@ -164,6 +164,8 @@ pub fn insert_new(c: &mut Connection, topic_id: TopicId, items: &[NewItem], now:
             tx.prepare("SELECT id, source_kind, duplicate_of FROM items WHERE topic_id = ?1 AND external_id = ?2")?;
         let mut by_title =
             tx.prepare("SELECT source_kind, source_label FROM items WHERE topic_id = ?1 AND title_key = ?2")?;
+        let mut fill_pdf =
+            tx.prepare("UPDATE items SET pdf_url = ?1 WHERE id = ?2 AND (pdf_url IS NULL OR pdf_url = '')")?;
         for n in order {
             let ext = n.external_id.trim();
             if ext.is_empty() || n.title.trim().is_empty() {
@@ -173,7 +175,13 @@ pub fn insert_new(c: &mut Connection, topic_id: TopicId, items: &[NewItem], now:
             let existing: Option<(ItemId, String, Option<ItemId>)> =
                 by_id.query_row(params![topic_id, ext], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
             let (stored_ext, key, primary) = match existing {
-                Some((_, kind, _)) if kind == n.source_kind => continue,
+                Some((id, kind, _)) if kind == n.source_kind => {
+                    // Seen before: only a PDF link it lacked is new (a feed that now gives one).
+                    if let Some(pdf) = n.pdf_url.as_deref().filter(|s| !s.trim().is_empty()) {
+                        fill_pdf.execute(params![pdf, id])?;
+                    }
+                    continue;
+                }
                 Some((id, _, dup)) => {
                     let copy = grouping::copy_external_id(ext, &n.source_kind);
                     let key = format!("copy:{copy}");
@@ -388,12 +396,18 @@ fn row_from_item(it: Item, also_on: Vec<String>) -> ItemRow {
     }
 }
 
+/// Items whose scoring or analysis did not finish: those that kept an error, and those never
+/// scored in a place that scores what comes in. On the `items` table, without an alias.
+const UNFINISHED: &str = "error IS NOT NULL OR (triage_json IS NULL AND analysis_json IS NULL AND topic_id IN \
+     (SELECT id FROM topics WHERE COALESCE(json_extract(json, '$.automation.autoTriage'), 1) != 0))";
+
 /// The stored id a search names when it is a DOI, an arXiv or OpenAlex id, or a link to one,
 /// a publisher's page that carries the DOI included ("doi:…", "arxiv:…", "openalex:W…").
 fn searched_id(q: &str) -> Option<String> {
     match sources::parse_work_ref(q)? {
         WorkRef::Doi(doi) => Some(sources::util::doi_external_id(&doi)),
         WorkRef::OpenAlex(id) => Some(format!("openalex:{id}")),
+        WorkRef::Pmid(id) => Some(format!("pubmed:{id}")),
         WorkRef::Title(t) => sources::doi_in_link(&t).map(|doi| sources::util::doi_external_id(&doi)),
     }
 }
@@ -415,7 +429,7 @@ fn filter_sql(f: &ItemFilter) -> (String, Vec<SqlValue>) {
         "not-analyzed" => wh.push("analysis_json IS NULL AND status != 'archived'".into()),
         "liked" => wh.push("feedback = 'up'".into()),
         "disliked" => wh.push("feedback = 'down'".into()),
-        "failed" => wh.push("error IS NOT NULL AND status != 'archived'".into()),
+        "unfinished" => wh.push(format!("({UNFINISHED}) AND status != 'archived'")),
         "archived" => wh.push("status = 'archived'".into()),
         _ => wh.push("status != 'archived'".into()),
     }
@@ -442,7 +456,7 @@ fn filter_sql(f: &ItemFilter) -> (String, Vec<SqlValue>) {
             let mut named =
                 format!("external_id = ?{ext} OR (external_id >= ?{ext} || '@' AND external_id < ?{ext} || 'A')");
             // A DOI or arXiv id is long enough to look for inside links; "W3" would match any.
-            if let Some((_, bare)) = id.split_once(':').filter(|(kind, _)| *kind != "openalex") {
+            if let Some((_, bare)) = id.split_once(':').filter(|(kind, _)| !matches!(*kind, "openalex" | "pubmed")) {
                 args.push(SqlValue::Text(escape_like(bare)));
                 let link = args.len();
                 named.push_str(&format!(" OR url LIKE ?{link} ESCAPE '\\' OR pdf_url LIKE ?{link} ESCAPE '\\'"));
@@ -573,16 +587,64 @@ pub fn delete(c: &Connection, ids: &[ItemId]) -> Result<Vec<String>> {
     Ok(docs)
 }
 
-/// The items whose last triage or analysis failed (archived ones aside), in one topic or in
-/// all, each with the error it kept.
-pub fn failed(c: &Connection, topic_id: Option<TopicId>) -> Result<Vec<(ItemId, String)>> {
-    let mut st = c.prepare(
+/// The items to run again (archived ones aside), in one topic or in all: those whose last triage
+/// or analysis failed, with the error they kept, and those never scored in a place that scores
+/// what comes in (no error). An error of kind 2 (the item can't be done) is left out, and so
+/// are, with `auto`, those that need the user first or failed `auto.0` times in a row; `auto.1`
+/// caps how many are returned.
+pub fn unfinished(
+    c: &Connection,
+    topic_id: Option<TopicId>,
+    auto: Option<(u32, u32)>,
+) -> Result<Vec<(ItemId, Option<String>)>> {
+    let (kinds, tries, limit) = match auto {
+        Some((tries, limit)) => (1, tries, limit),
+        None => (2, u32::MAX, u32::MAX),
+    };
+    let mut st = c.prepare(&format!(
         "SELECT id, error FROM items
-         WHERE error IS NOT NULL AND duplicate_of IS NULL AND status != 'archived' AND (?1 IS NULL OR topic_id = ?1)
-         ORDER BY id",
-    )?;
-    let rows = st.query_map([topic_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+         WHERE ({UNFINISHED}) AND (error IS NULL OR (error_kind < ?2 AND error_tries < ?3))
+           AND duplicate_of IS NULL AND status != 'archived' AND (?1 IS NULL OR topic_id = ?1)
+         ORDER BY id LIMIT ?4"
+    ))?;
+    let rows = st
+        .query_map(params![topic_id, kinds, tries, limit], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
+}
+
+/// Moves items, with the copies shown under them, to another topic (or to My papers). An item
+/// the destination already has (same id or title) stays where it is. Returns the items moved.
+pub fn move_to(c: &mut Connection, ids: &[ItemId], dest: TopicId) -> Result<(Vec<ItemId>, u32)> {
+    let tx = c.transaction()?;
+    let (mut moved, mut already_there) = (vec![], 0);
+    for id in ids {
+        let primary: Option<(ItemId, TopicId)> = tx
+            .query_row("SELECT COALESCE(duplicate_of, id), topic_id FROM items WHERE id = ?1", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        let Some((primary, from)) = primary else { continue };
+        if from == dest || moved.contains(&primary) {
+            continue;
+        }
+        let taken: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM items d JOIN items m ON (m.id = ?1 OR m.duplicate_of = ?1)
+                            WHERE d.topic_id = ?2 AND (d.external_id = m.external_id OR d.title_key = m.title_key))",
+            params![primary, dest],
+            |r| r.get(0),
+        )?;
+        if taken {
+            already_there += 1;
+            continue;
+        }
+        tx.execute("UPDATE items SET topic_id = ?2 WHERE id = ?1 OR duplicate_of = ?1", params![primary, dest])?;
+        // What was waiting to be sent was chosen by the old topic's rules.
+        tx.execute("DELETE FROM notify_queue WHERE item_id = ?1", [primary])?;
+        moved.push(primary);
+    }
+    tx.commit()?;
+    Ok((moved, already_there))
 }
 
 pub fn mark_all_read(c: &Connection, topic_id: Option<TopicId>) -> Result<()> {
@@ -617,7 +679,15 @@ pub fn derive_scores(t: Option<&Triage>, a: Option<&Analysis>) -> (Option<u8>, O
     }
 }
 
-fn store_scores(c: &Connection, mut item: Item) -> Result<Item> {
+/// Whether a stored error is of the analysis (not the triage). See `jobs::JobKind::noun`.
+pub fn is_analysis_error(error: &str) -> bool {
+    error.starts_with("Analysis ")
+}
+
+/// Stores the item's triage and analysis with the scores they give. The work that succeeded
+/// clears its error: a triage leaves a failed analysis standing (`after_triage`).
+fn store_scores(c: &Connection, mut item: Item, after_triage: bool) -> Result<Item> {
+    let keep_error = after_triage && item.error.as_deref().is_some_and(is_analysis_error);
     let (value, risk, relevance, priority) = derive_scores(item.triage.as_ref(), item.analysis.as_ref());
     item.value = value;
     item.risk = risk;
@@ -625,7 +695,10 @@ fn store_scores(c: &Connection, mut item: Item) -> Result<Item> {
     item.priority = priority;
     c.execute(
         "UPDATE items SET triage_json = ?1, analysis_json = ?2, value = ?3, risk = ?4, relevance = ?5,
-                          priority = ?6, analyzed_at = ?7, error = NULL, search_text = ?8
+                          priority = ?6, analyzed_at = ?7, search_text = ?8,
+                          error = CASE WHEN ?10 THEN error ELSE NULL END,
+                          error_kind = CASE WHEN ?10 THEN error_kind ELSE 0 END,
+                          error_tries = CASE WHEN ?10 THEN error_tries ELSE 0 END
          WHERE id = ?9",
         params![
             item.triage.as_ref().map(serde_json::to_string).transpose()?,
@@ -637,27 +710,41 @@ fn store_scores(c: &Connection, mut item: Item) -> Result<Item> {
             item.analyzed_at,
             search_text(&item),
             item.id,
+            keep_error,
         ],
     )?;
-    item.error = None;
+    if !keep_error {
+        item.error = None;
+    }
     Ok(item)
 }
 
 pub fn save_triage(c: &Connection, id: ItemId, t: &Triage) -> Result<Item> {
     let mut item = require(c, id)?;
     item.triage = Some(t.clone());
-    store_scores(c, item)
+    store_scores(c, item, true)
 }
 
 pub fn save_analysis(c: &Connection, id: ItemId, a: &Analysis, now: i64) -> Result<Item> {
     let mut item = require(c, id)?;
     item.analysis = Some(a.clone());
     item.analyzed_at = Some(now);
-    store_scores(c, item)
+    store_scores(c, item, false)
 }
 
-pub fn set_error(c: &Connection, id: ItemId, error: Option<&str>) -> Result<()> {
-    c.execute("UPDATE items SET error = ?1 WHERE id = ?2", params![error, id])?;
+/// Keeps why an item's triage or analysis failed. `kind`: 0 = may pass on a retry, 1 = needs
+/// the user to fix a setting first, 2 = this item can't be done. Counts failures in a row.
+pub fn set_error(c: &Connection, id: ItemId, error: &str, kind: u8) -> Result<()> {
+    c.execute(
+        "UPDATE items SET error = ?1, error_kind = ?3, error_tries = error_tries + 1 WHERE id = ?2",
+        params![error, id, kind],
+    )?;
+    Ok(())
+}
+
+/// Gives an item a PDF link when it has none.
+pub fn fill_pdf_url(c: &Connection, id: ItemId, url: &str) -> Result<()> {
+    c.execute("UPDATE items SET pdf_url = ?1 WHERE id = ?2 AND (pdf_url IS NULL OR pdf_url = '')", params![url, id])?;
     Ok(())
 }
 
@@ -885,6 +972,22 @@ mod tests {
         let stats = db.with(|c| topics::stats(c)).unwrap();
         assert_eq!(stats[0].total, 2);
         assert_eq!(stats[0].must_read, 1);
+    }
+
+    #[test]
+    fn a_later_scan_fills_in_a_missing_pdf_link() {
+        let (db, t) = setup();
+        let id =
+            db.with(|c| insert_new(c, t, &[new_item("rss:1", "A report that had no PDF link")], 1)).unwrap().new[0];
+        let mut again = new_item("rss:1", "A report that had no PDF link");
+        again.pdf_url = Some("https://example.org/1.pdf".into());
+        let res = db.with(|c| insert_new(c, t, &[again.clone()], 2)).unwrap();
+        assert_eq!((res.new.len(), res.linked), (0, 0));
+        assert_eq!(db.with(|c| require(c, id)).unwrap().pdf_url.as_deref(), Some("https://example.org/1.pdf"));
+        // A link it has is kept.
+        again.pdf_url = Some("https://example.org/other.pdf".into());
+        db.with(|c| insert_new(c, t, &[again], 3)).unwrap();
+        assert_eq!(db.with(|c| require(c, id)).unwrap().pdf_url.as_deref(), Some("https://example.org/1.pdf"));
     }
 
     #[test]

@@ -1,14 +1,15 @@
 import * as DM from "@radix-ui/react-dropdown-menu";
 import * as Popover from "@radix-ui/react-popover";
-import { ArrowDownWideNarrow, Check, CheckCheck, LibraryBig, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowDownWideNarrow, Check, CheckCheck, FileSearch, LibraryBig, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { SEARCH_INPUT_ID, useUi } from "../../hooks/useUi";
+import { isPaperRef } from "../../lib/paperRef";
 import { placeOf, useApp } from "../../lib/store";
 import type { ItemSort, ItemView } from "../../lib/types";
 import { menuContent, menuItem, menuLabel, popoverContent } from "../layout/menu";
 import { Spinner, Tip, cx } from "../ui";
 import { markAllRead, scanNow, sendStarredToZotero } from "./actions";
-import { failedIn } from "./FailedNotice";
+import { failedIn, unscoredIn } from "./UnfinishedNotice";
 
 export const VIEW_TABS: { view: ItemView; label: string }[] = [
   { view: "all", label: "All" },
@@ -22,7 +23,7 @@ export const VIEW_TABS: { view: ItemView; label: string }[] = [
   { view: "archived", label: "Archived" },
 ];
 
-const FAILED_TAB: { view: ItemView; label: string } = { view: "failed", label: "Failed" };
+const UNFINISHED_TAB: { view: ItemView; label: string } = { view: "unfinished", label: "Unfinished" };
 
 const SORTS: { sort: ItemSort; label: string }[] = [
   { sort: "published", label: "Newest published" },
@@ -42,9 +43,10 @@ export function FilterBar({ count }: { count: number }) {
   const setFilter = useApp((s) => s.setFilter);
   const scan = useApp((s) => s.scan);
   const zoteroReady = useApp((s) => (s.settings?.zotero.userId ?? 0) > 0);
-  // The Failed tab is only there while something failed (or while it is being looked at).
-  const anyFailed = useApp((s) => failedIn(s.stats, topicId) > 0);
-  const tabs = anyFailed || filter.view === "failed" ? [...VIEW_TABS, FAILED_TAB] : VIEW_TABS;
+  // The Unfinished tab is only there while something is (or while it is being looked at),
+  // right after All so it is never scrolled out of sight.
+  const anyUnfinished = useApp((s) => failedIn(s.stats, topicId) + unscoredIn(s.stats, topicId) > 0);
+  const tabs = anyUnfinished || filter.view === "unfinished" ? [VIEW_TABS[0], UNFINISHED_TAB, ...VIEW_TABS.slice(1)] : VIEW_TABS;
   const title = topic ? topic.name : tabs.find((v) => v.view === filter.view && v.view !== "all")?.label ?? "All items";
   const scanningThis = !!scan?.running && (topicId == null || scan.topicId === topicId);
 
@@ -59,7 +61,7 @@ export function FilterBar({ count }: { count: number }) {
           // Nothing to scan here: papers arrive when the reader finds or opens one.
           <Tip label="Find a paper or open a PDF">
             <button aria-label="Find a paper" className={iconBtn} onClick={() => useUi.getState().setFindPaper("")}>
-              <Plus size={15} />
+              <FileSearch size={15} />
             </button>
           </Tip>
         ) : (
@@ -85,7 +87,7 @@ export function FilterBar({ count }: { count: number }) {
         <ScoreFilter />
       </div>
       <div className="px-3 pb-2">
-        <SearchBox />
+        <SearchBox results={count} />
       </div>
       <div className="flex gap-0.5 overflow-x-auto px-3 pr-6 [scrollbar-width:none] [mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)]" role="tablist">
         {tabs.map((t) => {
@@ -95,6 +97,8 @@ export function FilterBar({ count }: { count: number }) {
               key={t.view}
               role="tab"
               aria-selected={active}
+              // A view chosen elsewhere (the sidebar, a notice) may be scrolled out of the strip.
+              ref={active ? (el) => el?.scrollIntoView({ block: "nearest", inline: "nearest" }) : undefined}
               onClick={() => setFilter({ view: t.view })}
               className={cx(
                 "relative h-8 shrink-0 px-2 text-[12.5px] transition-colors",
@@ -111,7 +115,7 @@ export function FilterBar({ count }: { count: number }) {
   );
 }
 
-function SearchBox() {
+function SearchBox({ results }: { results: number }) {
   const search = useApp((s) => s.filter.search ?? "");
   const setFilter = useApp((s) => s.setFilter);
   const [text, setText] = useState(search);
@@ -126,8 +130,11 @@ function SearchBox() {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setFilter({ search: v.trim() || null }), 220);
   };
-  // The list shows what Scout already has; Enter looks the same words, DOI or link up online.
+  // The list shows what Scout already has; "Find online" looks the same text up on OpenAlex.
+  // Enter does that only when it is clearly what is meant: a DOI, an id or a link, or words
+  // that found nothing here. Otherwise Enter would send every filter typed out of habit.
   const findOnline = () => text.trim() && useUi.getState().setFindPaper(text.trim());
+  const onEnter = !!text.trim() && (isPaperRef(text.trim()) || (results === 0 && text.trim() === search));
 
   return (
     <div className="relative">
@@ -140,24 +147,24 @@ function SearchBox() {
           if (e.key === "Escape") {
             if (text) update("");
             else e.currentTarget.blur();
-          } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+          } else if (e.key === "Enter" && !e.nativeEvent.isComposing && onEnter) {
             findOnline();
           }
         }}
-        placeholder="Search items, or find a paper by title, DOI or link"
+        placeholder="Search, or paste a DOI or link"
         className={cx(
           "h-7 w-full rounded-md border border-border bg-surface pl-7 text-[12.5px] text-fg placeholder:text-faint transition-colors hover:border-border-strong focus:border-border-strong focus:outline-none focus:ring-2 focus:ring-fg/5",
-          text ? "pr-[118px]" : "pr-12",
+          text ? (onEnter ? "pr-[118px]" : "pr-[104px]") : "pr-12",
         )}
       />
       {text ? (
         <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
-          <Tip label="Look this paper up online (OpenAlex)">
+          <Tip label="Look it up on OpenAlex">
             <button
               onClick={findOnline}
               className="flex h-5 items-center gap-1 rounded px-1.5 text-[11px] text-muted transition-colors hover:bg-hover hover:text-fg"
             >
-              Find online <span className="font-mono text-[10.5px] text-faint">↵</span>
+              Find online {onEnter && <span className="font-mono text-[10.5px] text-faint">↵</span>}
             </button>
           </Tip>
           <button

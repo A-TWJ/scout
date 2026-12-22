@@ -180,6 +180,9 @@ pub fn system_prompt(topic: &Topic) -> String {
          be high value and high risk.\n"
     });
 
+    if topic.is_library() && non_empty(&topic.profile).is_some() {
+        s.push_str("The reader profile says what this reader works on and cares about: let it weigh on value too.\n");
+    }
     s.push_str(&risk_rubric(kind));
 
     if let Some(v) = non_empty(&topic.scoring.value_criteria) {
@@ -781,6 +784,15 @@ Available source kinds"
         let fb = [example(Feedback::Up, "A liked paper", "")];
         assert!(
             triage_system(&lib, &fb).contains("rated some earlier papers they saved. Use them to calibrate value to")
+        );
+        // A profile the reader gave for My papers counts.
+        assert!(!s.contains("let it weigh on value too"));
+        let mine = system_prompt(&Topic { profile: "I build compilers.".into(), ..Topic::library() });
+        assert!(
+            mine.contains(
+                "I build compilers.
+</reader_profile>"
+            ) && mine.contains("let it weigh on value too")
         );
         let a = ask_system(&lib);
         assert!(a.contains("a single paper they saved to read") && !a.contains("My papers"));

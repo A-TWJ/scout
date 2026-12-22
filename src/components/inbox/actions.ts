@@ -7,8 +7,8 @@ import { toast } from "sonner";
 import { useUi } from "../../hooks/useUi";
 import { api, errMsg } from "../../lib/api";
 import { confirmDestructive } from "../forms/confirm";
-import { placeOf, useApp } from "../../lib/store";
-import type { ExportFormat, Feedback, FollowKind, ItemId, ItemStatus, Paper, PaperRef, Topic, TopicId, ZoteroSendResult } from "../../lib/types";
+import { placeOf, useApp, type GraphBack } from "../../lib/store";
+import type { ExportFormat, Feedback, FollowKind, GraphBasis, ItemId, ItemStatus, Paper, PaperRef, Topic, TopicId, ZoteroSendResult } from "../../lib/types";
 
 async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
   try {
@@ -40,12 +40,67 @@ export async function triageItems(ids: ItemId[]) {
   if (ok !== undefined) toast(`Triaging ${plural(ids.length, "item")}`);
 }
 
-/** Runs triage or analysis again for every item it failed on, in a topic (or My papers) or everywhere. */
-export async function retryFailed(topicId: TopicId | null) {
-  const n = await attempt(() => api.retryFailedItems(topicId));
-  if (n === undefined) return;
-  if (n === 0) toast("Nothing to retry");
-  else toast(`Retrying ${plural(n, "item")}`, { description: "Results appear as each one finishes." });
+/** From this many deep analyses on, running the unfinished items again asks first. */
+const CONFIRM_ANALYSES = 10;
+
+/** Runs the unfinished items of a topic (or My papers), or of everything, again: the triage or
+ *  analysis that failed, and a triage for what was never scored. Many analyses ask first. */
+export async function runUnfinished(topicId: TopicId | null) {
+  const plan = await attempt(() => api.runUnfinishedItems(topicId, true));
+  if (!plan) return;
+  if (plan.triage + plan.analyze === 0) {
+    toast("Nothing to run again");
+    return;
+  }
+  if (plan.analyze >= CONFIRM_ANALYSES) {
+    const ok = await confirmDestructive(
+      `Run the deep analysis again for ${plan.analyze} items? Each one reads a full document with your deep analysis model.`,
+      "Run them all again?",
+      "Run again",
+    );
+    if (!ok) return;
+  }
+  const run = await attempt(() => api.runUnfinishedItems(topicId, false));
+  if (!run) return;
+  const n = run.triage + run.analyze;
+  if (n === 0) toast("These are already running");
+  else toast(`Running ${plural(n, "item")} again`, { description: "Results appear as each one finishes." });
+}
+
+/** Moves items to another topic or to My papers, with their documents, analyses and questions. */
+export async function moveItems(ids: ItemId[], topicId: TopicId) {
+  if (!ids.length) return;
+  const res = await attempt(() => api.moveItems(ids, topicId));
+  if (!res) return;
+  const s = useApp.getState();
+  const place = placeOf(s, topicId);
+  const name = place?.name ?? "the topic";
+  // Moved out of the place being shown: the reader would keep an item that is gone from the list.
+  if (res.moved > 0 && s.selectedTopicId != null && s.selectedTopicId !== topicId && s.selectedItemId != null && ids.includes(s.selectedItemId)) {
+    s.selectItem(null);
+  }
+  refreshItems();
+  const stayed = res.alreadyThere > 0 ? `${plural(res.alreadyThere, "item")} stayed: ${name} already has ${res.alreadyThere === 1 ? "it" : "them"}.` : undefined;
+  if (res.moved === 0) toast(stayed ? `${name} already has ${ids.length === 1 ? "this item" : "these items"}` : "Nothing was moved");
+  else
+    toast.success(`Moved ${plural(res.moved, "item")} to ${name}`, {
+      description: stayed ?? (place?.automation.autoTriage ? "They are scored again for their new place." : undefined),
+      action: { label: "Show", onClick: () => showItem(topicId, ids[0]) },
+    });
+}
+
+/** Asks for a PDF on this computer and makes it the item's document, for a paper whose PDF
+ *  Scout could not download itself. */
+export async function attachPdf(id: ItemId) {
+  const path = await attempt(() => openDialog({ multiple: false, filters: [{ name: "PDF", extensions: ["pdf"] }] }));
+  if (typeof path !== "string") return;
+  const ok = await attempt(() => api.attachDocument(id, path));
+  if (ok === undefined) return;
+  refreshItems();
+  toast.success("PDF attached", {
+    description: "Analyze the item again to have the whole document read.",
+    action: { label: "Analyze", onClick: () => void analyzeItems([id]) },
+  });
 }
 
 export async function setStatus(ids: ItemId[], status: ItemStatus, quiet = false) {
@@ -230,16 +285,27 @@ export function showItem(topicId: TopicId, itemId: ItemId) {
   useUi.getState().setSelection([itemId], itemId);
 }
 
-/** Adds a found paper to a topic, or to My papers, and shows it there; `localPath` is a PDF
- *  from the user's computer to keep as its document. Resolves true on success. */
-export async function addPaper(topicId: TopicId, paper: Paper, localPath: string | null = null): Promise<boolean> {
+/** Adds a found paper to a topic, or to My papers; `localPath` is a PDF from the user's computer
+ *  to keep as its document. With `show` the new item is opened there, otherwise the toast
+ *  offers to. Resolves to the item, or null when it could not be added. */
+export async function addPaper(topicId: TopicId, paper: Paper, localPath: string | null = null, show = true): Promise<ItemId | null> {
   const id = await attempt(() => api.addPaper(topicId, paper, localPath));
-  if (id === undefined) return false;
+  if (id === undefined) return null;
   const topic = placeOf(useApp.getState(), topicId);
   refreshItems();
-  showItem(topicId, id);
-  toast.success(topic ? addedTo(topic) : "Paper added", { description: paper.title });
-  return true;
+  if (show) showItem(topicId, id);
+  toast.success(topic ? addedTo(topic) : "Paper added", {
+    description: paper.title,
+    action: show ? undefined : { label: "Open", onClick: () => openAdded(topicId, id) },
+  });
+  return id;
+}
+
+/** Shows an item added from "Find a paper", closing the dialog it was added in. */
+async function openAdded(topicId: TopicId, itemId: ItemId) {
+  if (!(await canLeaveEditor())) return;
+  useUi.getState().setFindPaper(null);
+  showItem(topicId, itemId);
 }
 
 /** "Save to My papers", "Add to <topic>". */
@@ -260,15 +326,26 @@ export async function newTopicFromPaper(ref: PaperRef, localPath: string | null 
   if (await canLeaveEditor()) useApp.getState().startTopicFromPaper(ref, localPath);
 }
 
-/** Opens the citation graph around a paper, scored for `topicId` (or a topic picked there). */
-export function exploreCitations(seed: PaperRef, topicId: TopicId | null) {
-  useApp.getState().navigate({ name: "graph", topicId, seed });
+/** Opens the citation graph around a paper, scored for `topicId` (or a topic picked there).
+ *  `from` carries over what the graph it is opened from scores for, and the way back to it. */
+export function exploreCitations(seed: PaperRef, topicId: TopicId | null, from?: { basis: GraphBasis; back: GraphBack[] }) {
+  useApp.getState().navigate({ name: "graph", topicId, seed, ...from });
 }
 
-/** Asks for a PDF on the user's computer and opens "Find a paper" on it. */
+/** PDFs read in one go: each is looked up on OpenAlex. */
+export const MAX_PDFS = 10;
+
+/** Opens "Find a paper" on PDFs from the user's computer, the first few when there are many. */
+export function openPdfs(paths: string[]) {
+  if (paths.length === 0) return;
+  if (paths.length > MAX_PDFS) toast(`Scout opened the first ${MAX_PDFS} PDFs; add the others afterwards.`);
+  useUi.getState().setFindPaperFiles(paths.slice(0, MAX_PDFS));
+}
+
+/** Asks for PDFs on the user's computer and opens "Find a paper" on them. */
 export async function pickPdf() {
-  const path = await attempt(() => openDialog({ multiple: false, filters: [{ name: "PDF", extensions: ["pdf"] }] }));
-  if (typeof path === "string") useUi.getState().setFindPaperFile(path);
+  const picked = await attempt(() => openDialog({ multiple: true, filters: [{ name: "PDF", extensions: ["pdf"] }] }));
+  if (picked) openPdfs(Array.isArray(picked) ? picked : [picked]);
 }
 
 export async function stopScan() {

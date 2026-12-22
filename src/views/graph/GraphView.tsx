@@ -10,10 +10,11 @@ import { RadarSweep } from "../../components/forms/brand";
 import { Segmented } from "../../components/forms/controls";
 import { BackToInbox, Note } from "../../components/forms/layout";
 import { usd } from "../../components/inbox/format";
-import { Button, NativeSelect } from "../../components/ui";
+import { exploreCitations } from "../../components/inbox/actions";
+import { Button, NativeSelect, Tip } from "../../components/ui";
 import { useAiReady } from "../../hooks/useAiReady";
 import { api, errMsg, isRateLimited, onGraphScores } from "../../lib/api";
-import { placeLabel, useApp, usePlaces } from "../../lib/store";
+import { placeLabel, useApp, usePlaces, type GraphBack } from "../../lib/store";
 import type { CitationGraph, GraphBasis, GraphNode, GraphScores, InboxRef, PaperRef, ProviderConfig, TopicId } from "../../lib/types";
 import { canExpand, layout } from "./layout";
 import { NodePanel } from "./NodePanel";
@@ -22,6 +23,8 @@ import { CaptionNode, PaperNode, type CaptionFlowNode, type PaperFlowNode } from
 /** Rough tokens of one triage call, for the cost estimate. */
 const TRIAGE_IN = 2_500;
 const TRIAGE_OUT = 300;
+/** The starting paper's details, sent along when papers are scored against it. */
+const MAIN_PAPER_IN = 1_200;
 /** A minimap helps from this many papers on. */
 const MINIMAP_FROM = 25;
 
@@ -40,7 +43,19 @@ function withScores(g: CitationGraph, s: GraphScores): CitationGraph {
   };
 }
 
-export default function GraphView({ topicId: routeTopic, seed }: { topicId: TopicId | null; seed: PaperRef }) {
+export default function GraphView({
+  topicId: routeTopic,
+  seed,
+  basis: routeBasis,
+  back = [],
+}: {
+  topicId: TopicId | null;
+  seed: PaperRef;
+  /** What the graph this one was opened from scored for. */
+  basis?: GraphBasis;
+  /** The graphs this one was opened from, oldest first. */
+  back?: GraphBack[];
+}) {
   // Papers are scored for a topic, or against the paper the graph starts from: the reader's
   // choice in a topic, always so in My papers, which has no topic to score for.
   const topics = usePlaces();
@@ -52,7 +67,7 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
   );
   const topic = topics.find((t) => t.id === topicId) ?? null;
   const [depth, setDepth] = useState(1);
-  const [basis, setBasis] = useState<GraphBasis>("topic");
+  const [basis, setBasis] = useState<GraphBasis>(routeBasis ?? "topic");
   const [graph, setGraph] = useState<CitationGraph | null>(null);
   const [loading, setLoading] = useState<string | null>("Asking OpenAlex…");
   const [error, setError] = useState<string | null>(null);
@@ -229,6 +244,8 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
   const title = seedNode?.paper.title ?? (seed.kind === "paper" ? seed.paper.title : "Citations");
   const local = !!seedNode?.paper.local && !seedNode.paper.openalexId;
   const byPaper = topic?.kind === "library" || basis === "paper";
+  const previous = back[back.length - 1];
+  const anyScored = !!graph?.nodes.some((n) => n.value != null);
   // Papers a scoring run can still score: stopped, failed, or added since.
   const unscored = graph ? graph.nodes.filter((n) => n.scoresFrom == null && (byPaper || n.itemId == null)).length : 0;
   const rateLimited = isRateLimited(error);
@@ -236,7 +253,14 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
   return (
     <div className="flex h-full flex-col bg-bg animate-fade-in">
       <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
-        <BackToInbox />
+        {previous ? (
+          <BackToInbox
+            label="Back"
+            onBack={() => useApp.getState().navigate({ name: "graph", topicId: previous.topicId, seed: previous.seed, basis, back: back.slice(0, -1) })}
+          />
+        ) : (
+          <BackToInbox />
+        )}
         <div className="h-4 w-px bg-border" />
         <div className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg" title={title}>
           {title}
@@ -251,14 +275,25 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
         />
         {topic?.kind === "topic" && (
           <>
-            <span className="shrink-0 text-[12px] text-muted">Score for</span>
+            <Tip
+              label={
+                <span className="block max-w-[280px] whitespace-normal">
+                  Topic: what each paper is worth for {topic.name}. Starting paper: what it is worth to someone working from the paper this graph
+                  starts from. Switching scores the papers again.
+                </span>
+              }
+            >
+              <span className="shrink-0 cursor-default text-[12px] text-muted underline decoration-border-strong decoration-dotted underline-offset-4">
+                Score for
+              </span>
+            </Tip>
             <Segmented
               size="sm"
               value={basis}
               onChange={changeBasis}
               options={[
                 { value: "topic", label: "Topic" },
-                { value: "paper", label: "This paper" },
+                { value: "paper", label: "Starting paper" },
               ]}
               className="shrink-0"
             />
@@ -280,7 +315,9 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
         pending={pending.size}
         total={scoreTotal}
         unscored={ai === "ready" && topic != null && !loading && asking === 0 ? unscored : 0}
-        against={byPaper ? "this paper" : (topic?.name ?? null)}
+        against={!anyScored && pending.size === 0 ? null : byPaper ? "against the starting paper" : topic ? `for ${topic.name}` : null}
+        anyScored={anyScored}
+        tokensIn={byPaper ? TRIAGE_IN + MAIN_PAPER_IN : TRIAGE_IN}
         aiReady={ai === "ready" || ai === "checking"}
         hasTopic={topic != null}
         provider={provider}
@@ -325,6 +362,9 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
             node={selectedNode}
             topic={topic}
             against={byPaper && selectedNode.id !== graph?.seedId ? (seedNode?.paper.title ?? null) : null}
+            onExplore={(paper) =>
+              exploreCitations({ kind: "paper", paper }, topic?.id ?? null, { basis, back: [...back, { topicId: routeTopic, seed, title }] })
+            }
             scoring={pending.has(selectedNode.id)}
             scoreError={scoreErrors.get(selectedNode.id) ?? null}
             aiReady={ai === "ready"}
@@ -345,6 +385,8 @@ function StatusLine({
   total,
   unscored,
   against,
+  anyScored,
+  tokensIn,
   aiReady,
   hasTopic,
   provider,
@@ -357,8 +399,11 @@ function StatusLine({
   total: number;
   /** Papers left without a score that a new run could score (after Stop or a failure). */
   unscored: number;
-  /** What the scores are measured against: "this paper" or the topic's name. */
+  /** What the scores are measured against ("for <topic>", "against the starting paper"), once there are any. */
   against: string | null;
+  anyScored: boolean;
+  /** Rough input tokens of one scoring call. */
+  tokensIn: number;
   aiReady: boolean;
   hasTopic: boolean;
   provider: ProviderConfig | null;
@@ -376,11 +421,11 @@ function StatusLine({
     );
   }
   if (graph.truncated) parts.push("showing the most cited");
-  if (against) parts.push(`scored for ${against}`);
+  if (against) parts.push(`scores ${against}`);
   if (pending > 0) {
     parts.push(`scoring ${total - pending}/${total}`);
     if (provider && (provider.triagePriceIn || provider.triagePriceOut)) {
-      parts.push(`≈ ${usd((pending * (TRIAGE_IN * provider.triagePriceIn + TRIAGE_OUT * provider.triagePriceOut)) / 1_000_000)}`);
+      parts.push(`≈ ${usd((pending * (tokensIn * provider.triagePriceIn + TRIAGE_OUT * provider.triagePriceOut)) / 1_000_000)}`);
     }
   }
   return (
@@ -399,7 +444,7 @@ function StatusLine({
       )}
       {pending === 0 && unscored > 0 && (
         <Button size="sm" variant="ghost" icon={<RotateCw size={11} />} onClick={onScore} className="h-6">
-          Score {unscored} unscored
+          {anyScored ? `Score the other ${unscored}` : unscored === 1 ? "Score this paper" : `Score these ${unscored} papers`}
         </Button>
       )}
     </div>

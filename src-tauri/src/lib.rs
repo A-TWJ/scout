@@ -129,6 +129,7 @@ pub fn run(minimized: bool) {
         .invoke_handler(tauri::generate_handler![
             commands::list_topics,
             commands::get_library,
+            commands::save_library,
             commands::get_topic,
             commands::save_topic,
             commands::delete_topic,
@@ -164,7 +165,9 @@ pub fn run(minimized: bool) {
             commands::delete_items,
             commands::triage_items,
             commands::analyze_items,
-            commands::retry_failed_items,
+            commands::run_unfinished_items,
+            commands::move_items,
+            commands::attach_document,
             commands::open_document,
             commands::item_chat,
             commands::ask_item,

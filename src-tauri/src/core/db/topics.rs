@@ -97,10 +97,26 @@ pub fn stats(c: &Connection) -> Result<Vec<TopicStats>> {
                 COUNT(i.id) FILTER (WHERE i.priority = 'must-read' AND i.status != 'archived'),
                 COUNT(i.id) FILTER (WHERE i.feedback = 'up'),
                 COUNT(i.id) FILTER (WHERE i.feedback = 'down'),
-                COUNT(i.id) FILTER (WHERE i.error IS NOT NULL AND i.status != 'archived')
+                COUNT(i.id) FILTER (WHERE i.error IS NOT NULL AND i.error_kind < 2 AND i.status != 'archived'),
+                COUNT(i.id) FILTER (WHERE i.error IS NULL AND i.triage_json IS NULL AND i.analysis_json IS NULL
+                                      AND i.status != 'archived'
+                                      AND COALESCE(json_extract(t.json, '$.automation.autoTriage'), 1) != 0)
          FROM topics t LEFT JOIN items i ON i.topic_id = t.id AND i.duplicate_of IS NULL
          GROUP BY t.id ORDER BY t.id",
     )?;
+    // The most common error of each topic's failed items, to say what went wrong.
+    let mut errors: std::collections::HashMap<TopicId, String> = std::collections::HashMap::new();
+    {
+        let mut st = c.prepare(
+            "SELECT topic_id, error FROM items
+             WHERE error IS NOT NULL AND error_kind < 2 AND status != 'archived' AND duplicate_of IS NULL
+             GROUP BY topic_id, error ORDER BY COUNT(*) DESC, MAX(id) DESC",
+        )?;
+        let found = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        for (topic, error) in found {
+            errors.entry(topic).or_insert(error);
+        }
+    }
     let rows = st
         .query_map([], |r| {
             Ok(TopicStats {
@@ -112,8 +128,10 @@ pub fn stats(c: &Connection) -> Result<Vec<TopicStats>> {
                 liked: r.get(5)?,
                 disliked: r.get(6)?,
                 failed: r.get(7)?,
+                unscored: r.get(8)?,
+                failed_error: None,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
+    Ok(rows.into_iter().map(|s| TopicStats { failed_error: errors.remove(&s.topic_id), ..s }).collect())
 }

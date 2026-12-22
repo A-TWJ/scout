@@ -397,6 +397,45 @@ pub fn known_id_from_url(url: &str) -> Option<String> {
     None
 }
 
+/// The PDF of a paper whose page is at `url`, on sites where the two addresses go together
+/// (arXiv, IACR ePrint, bioRxiv and medRxiv, OpenReview, the ACL Anthology). For items stored
+/// without a PDF link.
+pub fn pdf_url_for(url: &str) -> Option<String> {
+    let url = url.trim().split('#').next().unwrap_or_default();
+    if let Some(id) = arxiv_id_from_url(url) {
+        return Some(format!("https://arxiv.org/pdf/{id}"));
+    }
+    let lower = url.to_ascii_lowercase();
+    let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"))?;
+    let rest = rest.strip_prefix("www.").unwrap_or(rest);
+    let (host, path) = rest.split_once('/')?;
+    let path = path.trim_end_matches('/');
+    let all = |s: &str, ok: fn(char) -> bool| !s.is_empty() && s.chars().all(ok);
+    match host {
+        "eprint.iacr.org" => {
+            let (year, number) = path.split_once('/')?;
+            (year.len() == 4 && all(year, |c| c.is_ascii_digit()) && all(number, |c| c.is_ascii_digit()))
+                .then(|| format!("https://eprint.iacr.org/{year}/{number}.pdf"))
+        }
+        "biorxiv.org" | "medrxiv.org" => {
+            let doi = path.strip_prefix("content/")?.split('?').next()?;
+            let doi = doi.trim_end_matches(".full").trim_end_matches(".abstract");
+            (doi.starts_with("10.1101/") && !doi.ends_with(".pdf"))
+                .then(|| format!("https://www.{host}/content/{doi}.full.pdf"))
+        }
+        "openreview.net" => {
+            let id = url.split_once("forum?id=")?.1.split('&').next()?;
+            all(id, |c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                .then(|| format!("https://openreview.net/pdf?id={id}"))
+        }
+        "aclanthology.org" => (all(path, |c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+            && path.contains(|c: char| c.is_ascii_digit())
+            && !path.ends_with(".pdf"))
+        .then(|| format!("https://aclanthology.org/{path}.pdf")),
+        _ => None,
+    }
+}
+
 // ------------------------------------------------------------------ params
 
 pub fn p_str(params: &Value, key: &str) -> String {
@@ -698,5 +737,26 @@ mod tests {
     fn truncates_on_char_boundary() {
         assert_eq!(truncate_chars("héllo", 2), "hé…");
         assert_eq!(truncate_chars("hi", 5), "hi");
+    }
+    #[test]
+    fn finds_the_pdf_of_a_page() {
+        let pdf = |u: &str| pdf_url_for(u);
+        assert_eq!(pdf("https://arxiv.org/abs/2401.01234v2").as_deref(), Some("https://arxiv.org/pdf/2401.01234"));
+        assert_eq!(pdf("https://eprint.iacr.org/2024/1234").as_deref(), Some("https://eprint.iacr.org/2024/1234.pdf"));
+        assert_eq!(pdf("https://eprint.iacr.org/2024/1234.pdf"), None);
+        assert_eq!(
+            pdf("https://www.biorxiv.org/content/10.1101/2023.01.01.523456v2").as_deref(),
+            Some("https://www.biorxiv.org/content/10.1101/2023.01.01.523456v2.full.pdf")
+        );
+        assert_eq!(
+            pdf("https://openreview.net/forum?id=AbC_d-1&noteId=x").as_deref(),
+            Some("https://openreview.net/pdf?id=AbC_d-1")
+        );
+        assert_eq!(
+            pdf("https://aclanthology.org/2023.acl-long.1/").as_deref(),
+            Some("https://aclanthology.org/2023.acl-long.1.pdf")
+        );
+        assert_eq!(pdf("https://aclanthology.org/events/acl-2023/"), None);
+        assert_eq!(pdf("https://example.org/paper"), None);
     }
 }

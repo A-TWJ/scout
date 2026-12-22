@@ -18,8 +18,10 @@ use crate::ai;
 use crate::models::{ItemId, LocalPaper, NewItem, Paper, PaperRef, TopicId};
 use crate::sources::{self, util, WorkRecord, WorkRef};
 
-/// Results shown for a search by title words.
+/// Results shown for a search by title words, per page.
 pub const SEARCH_RESULTS: usize = 10;
+/// Ids looked up when several are pasted together.
+const MAX_IDS: usize = 10;
 /// Source label of papers added from a search.
 const FOUND_LABEL: &str = "Found by search";
 /// Source kind and label of papers read from the user's PDFs ("openalex" kind when found there).
@@ -57,14 +59,45 @@ fn query_ref(input: &str) -> Result<WorkRef> {
     }
 }
 
-/// Papers matching a DOI, arXiv id, OpenAlex id or link (at most one), or title words
-/// (the most relevant ones), each marked with the items it already is.
-pub async fn search(core: &Arc<Core>, query: &str) -> Result<Vec<Paper>> {
-    let work = query_ref(query)?;
+/// Several ids or links pasted together (separated by spaces, commas, semicolons or lines):
+/// each one read on its own. None when any part is not an id, as in a title.
+fn many_refs(input: &str) -> Option<Vec<WorkRef>> {
+    let parts: Vec<&str> =
+        input.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';')).filter(|p| !p.is_empty()).collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    let refs: Option<Vec<WorkRef>> =
+        parts.iter().map(|p| query_ref(p).ok().filter(|w| !matches!(w, WorkRef::Title(_)))).collect();
+    refs.map(|mut refs| {
+        refs.dedup();
+        refs.truncate(MAX_IDS);
+        refs
+    })
+}
+
+/// Papers matching a DOI, arXiv id, PubMed id, OpenAlex id or link (one each, when several are
+/// given), or title words (the most relevant ones, `page` by `page` from 1), each marked with
+/// the items it already is.
+pub async fn search(core: &Arc<Core>, query: &str, page: u32) -> Result<Vec<Paper>> {
     let ctx = lookup_ctx(core).await;
-    let found = match &work {
-        WorkRef::Title(words) => timed(sources::search_works(&ctx, words, SEARCH_RESULTS)).await?,
-        id => timed(sources::lookup_work(&ctx, id)).await?.into_iter().collect(),
+    let found = match many_refs(query) {
+        Some(_) if page > 1 => vec![],
+        Some(refs) => {
+            let mut found: Vec<WorkRecord> = vec![];
+            for work in &refs {
+                let hit = timed(sources::lookup_work(&ctx, work)).await?;
+                if let Some(w) = hit.filter(|w| !found.iter().any(|f| f.item.external_id == w.item.external_id)) {
+                    found.push(w);
+                }
+            }
+            found
+        }
+        None => match &query_ref(query)? {
+            WorkRef::Title(words) => timed(sources::search_works(&ctx, words, SEARCH_RESULTS, page.max(1))).await?,
+            _ if page > 1 => vec![],
+            id => timed(sources::lookup_work(&ctx, id)).await?.into_iter().collect(),
+        },
     };
     let mut papers: Vec<Paper> = found.into_iter().map(paper_of).collect();
     mark_in_inbox(core, &mut papers).await?;
@@ -150,17 +183,20 @@ fn local_paper(path: &Path, id: String, text: &str) -> Paper {
             matched: false,
             pdf_title,
             lookup_error: None,
+            no_text: text.trim().is_empty(),
             references: meta.references,
         }),
         ..Default::default()
     }
 }
 
-/// Reads a PDF from the user's computer: its identifiers, title, abstract and references.
+/// Reads a PDF from the user's computer: its identifiers, title, abstract and references. A
+/// PDF without a text layer (a scan) is still a paper, known by its file name alone: a model
+/// that reads PDFs can analyze it.
 pub async fn read_local(path: &Path) -> Result<Paper> {
     let bytes = read_pdf(path).await?;
     let id = file_id(&bytes);
-    let text = ai::pdf_text(bytes).await.ok_or_else(|| anyhow!("This PDF has no text layer; Scout can't read it."))?;
+    let text = ai::pdf_text(bytes).await.unwrap_or_default();
     Ok(local_paper(path, id, &text))
 }
 
@@ -195,7 +231,7 @@ pub async fn resolve_local(core: &Arc<Core>, paper: Paper) -> Result<Paper> {
     };
     let title = paper.local.as_ref().map(|l| l.pdf_title.as_str()).unwrap_or_default();
     if found.is_none() && title_words(title).len() >= 3 {
-        let hits = timed(sources::search_works(&ctx, title, TITLE_MATCHES)).await?;
+        let hits = timed(sources::search_works(&ctx, title, TITLE_MATCHES, 1)).await?;
         found = hits.into_iter().find(|w| same_title(&w.item.title, title));
     }
     let Some(work) = found else { return Ok(paper) };
@@ -263,6 +299,14 @@ pub async fn resolve(core: &Arc<Core>, source: PaperRef) -> Result<(Paper, Optio
         }
         PaperRef::Item { id } => {
             let item = core.db.call(move |c| items::require(c, id)).await?;
+            // A PDF saved as it was, unknown to OpenAlex then: read its copy again (for its
+            // references) and ask OpenAlex once more.
+            let copy = item.doc_path.as_deref().map(Path::new).filter(|p| p.is_file());
+            if let (true, Some(copy)) = (item.external_id.starts_with("file:"), copy) {
+                let paper = open_local(core, copy, true).await?;
+                let error = paper.local.as_ref().and_then(|l| l.lookup_error.clone());
+                return Ok((paper, error));
+            }
             let urls: Vec<&str> = [Some(item.url.as_str()), item.pdf_url.as_deref()].into_iter().flatten().collect();
             let mut error = None;
             let found = match sources::item_work_ref(&item.external_id, &urls, &item.title) {
@@ -301,10 +345,10 @@ pub async fn resolve(core: &Arc<Core>, source: PaperRef) -> Result<(Paper, Optio
 }
 
 /// Copies a PDF into the topic's documents folder as the item's document, unless the item
-/// already has one. The user's original is left alone.
-async fn keep_document(core: &Arc<Core>, item_id: ItemId, bytes: Vec<u8>) -> Result<()> {
+/// already has one and it is not to be replaced. The user's original is left alone.
+async fn keep_document(core: &Arc<Core>, item_id: ItemId, bytes: Vec<u8>, replace: bool) -> Result<()> {
     let item = core.db.call(move |c| items::require(c, item_id)).await?;
-    if item.doc_path.as_deref().is_some_and(|p| Path::new(p).is_file()) {
+    if !replace && item.doc_path.as_deref().is_some_and(|p| Path::new(p).is_file()) {
         return Ok(());
     }
     let topic_id = item.topic_id;
@@ -325,6 +369,17 @@ async fn keep_document(core: &Arc<Core>, item_id: ItemId, bytes: Vec<u8>) -> Res
     }
     let stored = dest.to_string_lossy().to_string();
     core.db.call(move |c| items::set_doc_path(c, item_id, Some(&stored))).await
+}
+
+/// Makes a PDF from the user's computer the item's document: for a paper whose PDF Scout could
+/// not download (a site that only serves browsers, a paywall), or to replace the one it has.
+pub async fn attach_document(core: &Arc<Core>, item_id: ItemId, path: &Path) -> Result<()> {
+    let bytes = read_pdf(path).await?;
+    keep_document(core, item_id, bytes, true).await?;
+    let item = core.db.call(move |c| items::require(c, item_id)).await?;
+    core.info(Some(item.topic_id), format!("Attached a PDF to “{}”.", util::truncate_chars(&item.title, 80)));
+    core.sink.items_changed(Some(item.topic_id));
+    Ok(())
 }
 
 /// Adds a paper to a topic as a new item, triaged when the topic triages new items
@@ -369,7 +424,7 @@ pub async fn add_to_topic(
         .await?;
     let id = id.ok_or_else(|| anyhow!("Scout could not add this paper to {}.", topic.name))?;
     if let Some(bytes) = pdf {
-        if let Err(e) = keep_document(core, id, bytes).await {
+        if let Err(e) = keep_document(core, id, bytes, false).await {
             core.warn(Some(topic_id), format!("Couldn't keep the PDF of “{title}”: {e:#}"));
         }
     }
@@ -385,6 +440,9 @@ pub async fn add_to_topic(
         if let Some(t) = cached {
             core.db.call(move |c| items::save_triage(c, id, &t)).await?;
             dispatch::on_scored(core, topic_id, &[id]).await;
+        } else if topic.is_library() && topic.automation.auto_analyze {
+            // "Analyze papers when I save them": the analysis gives the scores too.
+            let _ = jobs::enqueue(core, JobKind::Analyze, vec![id]).await;
         } else if topic.automation.auto_triage {
             let _ = jobs::enqueue(core, JobKind::Triage, vec![id]).await;
         }
@@ -412,6 +470,37 @@ mod tests {
         assert_eq!(query_ref(" sparse attention ").unwrap(), WorkRef::Title("sparse attention".into()));
         assert!(query_ref("https://example.org/blog/post").is_err());
         assert!(query_ref("  ").is_err());
+    }
+
+    #[test]
+    fn reads_several_ids_pasted_together() {
+        let refs = many_refs(
+            "10.1145/abc.123, arXiv:1706.03762
+PMID:38000002; 10.1145/ABC.123",
+        )
+        .unwrap();
+        assert_eq!(refs.len(), 4);
+        assert_eq!(refs[2], WorkRef::Pmid("38000002".into()));
+        assert!(many_refs("attention is all you need").is_none());
+        assert!(many_refs("10.1145/abc.123").is_none());
+        assert!(many_refs("10.1145/abc.123 and more").is_none());
+        let many: Vec<String> = (0..30).map(|i| format!("10.1/x{i}")).collect();
+        assert_eq!(many_refs(&many.join(" ")).unwrap().len(), MAX_IDS);
+    }
+
+    #[test]
+    fn a_pdf_without_text_goes_by_its_file_name() {
+        let p = local_paper(Path::new("/papers/Old_scanned-paper.pdf"), "file:2".into(), "  ");
+        assert_eq!(p.item.title, "Old scanned paper");
+        assert!(p.local.unwrap().no_text);
+        let p = local_paper(
+            Path::new("/papers/x.pdf"),
+            "file:3".into(),
+            "A Title Here
+Abstract
+Text.",
+        );
+        assert!(!p.local.unwrap().no_text);
     }
 
     #[test]

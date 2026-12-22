@@ -19,9 +19,9 @@ Scout is a desktop app that keeps up with a field so you don't have to. Describe
 
 - **Plain-language topics.** One sentence in, a complete topic out: reader profile, keywords, excluded keywords, sources and scoring criteria. Edit anything, preview any source before saving.
 - **13 kinds of sources.** arXiv, OpenAlex, Semantic Scholar, PubMed, Crossref, RSS/Atom, Google News, Hacker News, Reddit, GitHub (repository search and releases) and YouTube, plus following a paper's new citations or an author's new work.
-- **Find any paper.** Look a paper up on OpenAlex by DOI, arXiv id, link or title, right from the inbox search, or drop a PDF from your computer on the window. Add it to a topic, or start a whole topic from it.
+- **Find any paper.** Look a paper up on OpenAlex by DOI, arXiv or PubMed id, link or title, right from the inbox search, or drop PDFs from your computer on the window. Add it to a topic, or start a whole topic from it.
 - **Papers without a topic.** Just want to read one paper? Save it to **My papers** and score it, analyze it, ask questions about it and explore its citations, with nothing to set up.
-- **Citation graphs.** See the papers a paper cites and the papers citing it, a few levels deep, each scored for your topic.
+- **Citation graphs.** See the papers a paper cites and the papers citing it, a few levels deep, each scored for your topic or against the paper you started from.
 - **Two-stage scoring.** Cheap triage of every new item (relevance, Value, Risk, a one-liner and tags), then deep analysis of the full document on demand or automatically: TL;DR, key points, claims, red flags, a risk breakdown, questions to verify and a read priority.
 - **Bring your own AI.** Anthropic Claude, OpenAI, OpenRouter, Ollama, LM Studio or any OpenAI-compatible endpoint, with separate models for triage and deep analysis.
 - **11 notification channels.** Desktop, Telegram, Discord, Slack, Microsoft Teams, Email (SMTP), ntfy, Gotify, Pushover, Matrix and generic webhooks, with per-topic thresholds, instant, per-scan, daily or weekly delivery, quiet hours and a rate limit. Digests can open with a short AI briefing: the main themes, what matters most and what looks overhyped.
@@ -123,7 +123,7 @@ When a new version is out, Scout shows a notice on start (turn it off in **Setti
 
 - **Windows** and **macOS**: updates install in place, from the `.exe`, `.msi` or `.dmg` install alike.
 - **Linux**: the AppImage updates itself. The `.deb` and `.rpm` packages can't, so Scout links to the release page instead; install the new package the same way as the first one.
-- **Beta versions**: turn on **Settings → General → Get beta versions** to be offered betas too, to try new features before everyone else and help find problems. Betas may have bugs. Turn it off to go back to regular releases: you keep the beta you have until a regular release is newer.
+- **Beta versions**: from 0.5.0 on, turn on **Settings → General → Get beta versions** to be offered betas too, to try new features before everyone else and help find problems. Betas may have bugs; tell us what you find with **Settings → About → Report a problem**. Turn it off to go back to regular releases: you keep the beta you have until a regular release is newer.
 - **Coming from 0.2.x?** Versions before 0.3.0 can only link to the release page. Install 0.3.0 by hand once (over your current install; your data is kept), and later updates are one click.
 
 ## Quick start
