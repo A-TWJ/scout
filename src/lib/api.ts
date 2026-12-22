@@ -215,3 +215,6 @@ export function errMsg(e: unknown): string {
     return String(e);
   }
 }
+
+/** Whether an OpenAlex error is its rate limit or daily budget (an API key helps). */
+export const isRateLimited = (msg: string | null | undefined): boolean => !!msg && /HTTP 429|rate limit|budget/i.test(msg);

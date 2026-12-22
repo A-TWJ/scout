@@ -2,11 +2,10 @@ import { ExternalLink, FilePlus2, Inbox, Network, Plus, Quote, X } from "lucide-
 import { useState } from "react";
 import { toast } from "sonner";
 import { AbstractDisclosure } from "../../components/inbox/reader/AnalysisBody";
-import { exploreCitations, followSource, openLink, refreshItems, showItem } from "../../components/inbox/actions";
+import { exploreCitations, followSource, newTopicFromPaper, openLink, refreshItems, showItem } from "../../components/inbox/actions";
 import { itemDate, longDate } from "../../components/inbox/format";
 import { Button, ScorePill, Spinner } from "../../components/ui";
 import { api, errMsg } from "../../lib/api";
-import { useApp } from "../../lib/store";
 import type { GraphNode, InboxRef, ItemId, Topic } from "../../lib/types";
 
 /** Details and actions for the paper selected on the canvas. */
@@ -120,7 +119,7 @@ export function NodePanel({
             size="sm"
             variant="outline"
             icon={<FilePlus2 size={13} />}
-            onClick={() => useApp.getState().startTopicFromPaper({ kind: "paper", paper: p }, localPath)}
+            onClick={() => void newTopicFromPaper({ kind: "paper", paper: p }, localPath)}
           >
             New topic from this paper
           </Button>

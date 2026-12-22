@@ -6,6 +6,7 @@ import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
 import { useUi } from "../../hooks/useUi";
 import { api, errMsg } from "../../lib/api";
+import { confirmDestructive } from "../forms/confirm";
 import { useApp } from "../../lib/store";
 import type { ExportFormat, Feedback, FollowKind, ItemId, ItemStatus, Paper, PaperRef, TopicId, ZoteroSendResult } from "../../lib/types";
 
@@ -225,6 +226,19 @@ export async function addPaper(topicId: TopicId, paper: Paper, localPath: string
   showItem(topicId, id);
   toast.success(topic ? `Added to ${topic.name}` : "Paper added", { description: paper.title });
   return true;
+}
+
+/** Whether the screen may change: no topic editor with unsaved changes is open, or the user
+ *  chose to discard them. */
+export async function canLeaveEditor(): Promise<boolean> {
+  if (useApp.getState().route.name !== "topic-editor" || !useUi.getState().editorDirty) return true;
+  return confirmDestructive("You have unsaved changes to this topic. Leave without saving?", "Discard changes?", "Discard");
+}
+
+/** "New topic from this paper": the topic editor drafts a topic around it, once unsaved
+ *  changes to an open topic are discarded. */
+export async function newTopicFromPaper(ref: PaperRef, localPath: string | null = null) {
+  if (await canLeaveEditor()) useApp.getState().startTopicFromPaper(ref, localPath);
 }
 
 /** Opens the citation graph around a paper, scored for `topicId` (or a topic picked there). */

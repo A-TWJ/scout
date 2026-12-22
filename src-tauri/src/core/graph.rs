@@ -321,7 +321,7 @@ async fn seed_paper(core: &Arc<Core>, topic_id: Option<TopicId>, seed: PaperRef)
             return Ok(paper);
         }
     }
-    papers::resolve(core, seed).await
+    papers::resolve(core, seed).await.map(|(paper, _)| paper)
 }
 
 /// The graph's papers marked where they are in the inbox, with the topic's scores: those of
@@ -772,6 +772,8 @@ mod tests {
             path: "/p.pdf".into(),
             file_id: "file:0011223344556677".into(),
             matched: false,
+            pdf_title: "A Local Paper".into(),
+            lookup_error: None,
             references: vec![
                 pref(Some("10.1/a"), None, None),
                 pref(None, Some("1706.03762"), None),

@@ -559,7 +559,7 @@ fn briefing_item(item: &Item, n: usize) -> String {
 
 /// One line of untrusted item text: whitespace collapsed, cut to `max` characters, and angle
 /// brackets replaced so it cannot close or open the surrounding tags.
-fn digest_text(s: &str, max: usize) -> String {
+pub fn digest_text(s: &str, max: usize) -> String {
     let flat = s.split_whitespace().collect::<Vec<_>>().join(" ");
     truncate_chars(&flat, max).replace('<', "‹").replace('>', "›")
 }

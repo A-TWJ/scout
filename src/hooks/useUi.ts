@@ -16,6 +16,8 @@ interface UiState {
   anchor: ItemId | null;
   /** "Find a paper" dialog: open with a query (may be empty) or a PDF to read, or closed. */
   findPaper: { query: string } | { file: string } | null;
+  /** The open topic editor has unsaved changes. */
+  editorDirty: boolean;
 
   setPaletteOpen: (open: boolean) => void;
   setLogOpen: (open: boolean) => void;
@@ -26,6 +28,7 @@ interface UiState {
   setFindPaper: (query: string | null) => void;
   /** Opens "Find a paper" on a PDF from the user's computer. */
   setFindPaperFile: (path: string) => void;
+  setEditorDirty: (dirty: boolean) => void;
 }
 
 export const useUi = create<UiState>((set, get) => ({
@@ -35,6 +38,7 @@ export const useUi = create<UiState>((set, get) => ({
   selection: [],
   anchor: null,
   findPaper: null,
+  editorDirty: false,
 
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   setLogOpen: (logOpen) => set({ logOpen }),
@@ -49,6 +53,7 @@ export const useUi = create<UiState>((set, get) => ({
   setSelection: (selection, anchor) => set(anchor === undefined ? { selection } : { selection, anchor }),
   setFindPaper: (query) => set({ findPaper: query === null ? null : { query } }),
   setFindPaperFile: (file) => set({ findPaper: { file } }),
+  setEditorDirty: (editorDirty) => set({ editorDirty }),
 }));
 
 /** Focus the item search box (used by "/" and the command palette). */

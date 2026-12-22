@@ -2,16 +2,19 @@ import * as DM from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronDown, ExternalLink, FilePlus2, FileText, FileUp, Inbox, MoreHorizontal, Network, Plus, Quote, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useUi } from "../../hooks/useUi";
-import { api, errMsg } from "../../lib/api";
+import { api, errMsg, isRateLimited } from "../../lib/api";
 import { useApp } from "../../lib/store";
 import type { Paper, Topic } from "../../lib/types";
 import { RadarSweep } from "../forms/brand";
 import { Note } from "../forms/layout";
 import { menuContent, menuItem, menuLabel, menuSeparator } from "../layout/menu";
 import { Button, Dialog, EmptyState, Input, ScorePill } from "../ui";
-import { addPaper, exploreCitations, followSource, openLink, pickPdf, showItem } from "./actions";
+import { addPaper, canLeaveEditor, exploreCitations, followSource, openLink, pickPdf, showItem } from "./actions";
 
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
+
+/** Settings → General, where the OpenAlex key goes. */
+const openKeySettings = () => useApp.getState().navigate({ name: "settings", tab: "general" });
 
 /** Looks a paper up on OpenAlex by DOI, arXiv id, link or title words, or reads a PDF from
  *  the user's computer, and adds it to a topic. */
@@ -91,7 +94,11 @@ export function FindPaperDialog() {
       setError(null);
     }
   };
-  const rateLimited = !!error && /HTTP 429|rate limit|budget/i.test(error);
+  const rateLimited = isRateLimited(error);
+  const searchTitle = (title: string) => {
+    setQuery(title);
+    search(title);
+  };
 
   return (
     <Dialog
@@ -164,7 +171,7 @@ export function FindPaperDialog() {
                   variant="outline"
                   onClick={() => {
                     close();
-                    useApp.getState().navigate({ name: "settings", tab: "general" });
+                    openKeySettings();
                   }}
                 >
                   Add an OpenAlex key
@@ -188,10 +195,8 @@ export function FindPaperDialog() {
                 paper={p}
                 localPath={p.local?.path ?? file}
                 onAdded={close}
-                onNotThis={() => {
-                  setQuery(p.title);
-                  search(p.title);
-                }}
+                onSearchTitle={searchTitle}
+                onRetry={() => retry.current()}
               />
             ))}
           </ul>
@@ -205,18 +210,25 @@ function PaperRow({
   paper,
   localPath,
   onAdded,
-  onNotThis,
+  onSearchTitle,
+  onRetry,
 }: {
   paper: Paper;
   /** A PDF from the user's computer to add with the paper. */
   localPath: string | null;
   onAdded: () => void;
-  onNotThis: () => void;
+  /** Searches OpenAlex for a title (the PDF's own, for a PDF matched wrongly or not at all). */
+  onSearchTitle: (title: string) => void;
+  /** Reads the PDF again and looks it up on OpenAlex. */
+  onRetry: () => void;
 }) {
   const topics = useApp((s) => s.topics);
   const year = paper.year ?? paper.published?.slice(0, 4);
   const meta = [paper.authors, paper.venue, year].filter(Boolean).join(", ");
   const citations = paper.citedByCount > 0 ? `${paper.citedByCount.toLocaleString()} citations` : "";
+  const pdfTitle = paper.local?.pdfTitle ?? "";
+  const lookupError = paper.local?.lookupError ?? null;
+  const link = "ml-1 rounded px-1 text-muted underline underline-offset-2 hover:text-fg";
   return (
     <li className="px-1 py-3">
       <div className="flex items-start gap-3">
@@ -228,14 +240,42 @@ function PaperRow({
             {paper.local?.matched && (
               <span className="inline-flex items-center gap-1">
                 <Check size={12} className="text-good" /> Matched on OpenAlex{citations && ` · ${citations}`}
-                <button type="button" onClick={onNotThis} className="ml-1 rounded px-1 text-muted underline underline-offset-2 hover:text-fg">
-                  Not this paper?
-                </button>
+                {pdfTitle && (
+                  <button type="button" onClick={() => onSearchTitle(pdfTitle)} className={link} title="Search OpenAlex by the PDF's own title">
+                    Not this paper?
+                  </button>
+                )}
               </span>
             )}
-            {paper.local && !paper.local.matched && (
+            {paper.local && !paper.local.matched && lookupError && (
+              <span className="inline-flex min-w-0 flex-wrap items-center gap-1 text-warn">
+                <FileText size={12} className="shrink-0" />
+                <span className="selectable break-words">Couldn't reach OpenAlex: {lookupError}</span>
+                <button type="button" onClick={onRetry} className={link}>
+                  Try again
+                </button>
+                {isRateLimited(lookupError) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onAdded();
+                      openKeySettings();
+                    }}
+                    className={link}
+                  >
+                    Add an OpenAlex key
+                  </button>
+                )}
+              </span>
+            )}
+            {paper.local && !paper.local.matched && !lookupError && (
               <span className="inline-flex items-center gap-1">
                 <FileText size={12} /> Not found online — using the PDF
+                {pdfTitle && (
+                  <button type="button" onClick={() => onSearchTitle(pdfTitle)} className={link}>
+                    Search by title
+                  </button>
+                )}
               </span>
             )}
             {!paper.local && citations && <span>{citations}</span>}
@@ -244,7 +284,8 @@ function PaperRow({
               return (
                 <button
                   key={r.itemId}
-                  onClick={() => {
+                  onClick={async () => {
+                    if (!(await canLeaveEditor())) return;
                     showItem(r.topicId, r.itemId);
                     onAdded();
                   }}
@@ -285,6 +326,7 @@ function AddButton({
   if (free.length === 0) return null;
 
   const add = async (t: Topic) => {
+    if (!(await canLeaveEditor())) return;
     setBusy(true);
     const ok = await addPaper(t.id, paper, localPath);
     setBusy(false);
@@ -334,12 +376,14 @@ function MoreMenu({
 }) {
   const workId = paper.openalexId;
   // The paper as shown (kept even after "Not this paper?"), with the PDF that goes with it.
-  const newTopic = () => {
+  const newTopic = async () => {
+    if (!(await canLeaveEditor())) return;
     onLeave();
     useApp.getState().startTopicFromPaper({ kind: "paper", paper }, localPath);
   };
   // Scored for the topic the paper is in, else the topic being viewed (or one picked there).
-  const explore = () => {
+  const explore = async () => {
+    if (!(await canLeaveEditor())) return;
     onLeave();
     const topic = paper.inInbox[0]?.topicId ?? useApp.getState().selectedTopicId;
     exploreCitations({ kind: "paper", paper }, topic);
@@ -354,11 +398,11 @@ function MoreMenu({
       </DM.Trigger>
       <DM.Portal>
         <DM.Content side="bottom" align="end" sideOffset={4} className={`${menuContent} max-w-[320px]`}>
-          <DM.Item className={menuItem} onSelect={newTopic}>
-            <FilePlus2 size={13} /> Create topic from this paper
+          <DM.Item className={menuItem} onSelect={() => void newTopic()}>
+            <FilePlus2 size={13} /> New topic from this paper
           </DM.Item>
           {canExplore && (
-            <DM.Item className={menuItem} onSelect={explore}>
+            <DM.Item className={menuItem} onSelect={() => void explore()}>
               <Network size={13} /> Explore citations
             </DM.Item>
           )}

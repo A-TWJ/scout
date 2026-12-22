@@ -654,6 +654,11 @@ pub struct LocalPaper {
     pub file_id: String,
     /// Whether the paper was found on OpenAlex (its metadata then comes from there).
     pub matched: bool,
+    /// The title the PDF itself prints; empty when none could be read. Kept when OpenAlex
+    /// matches the paper, so a wrong match can be searched again by the PDF's own title.
+    pub pdf_title: String,
+    /// Why OpenAlex could not be asked about the paper (offline, rate limit, timeout).
+    pub lookup_error: Option<String>,
     /// The reference list as printed in the PDF.
     pub references: Vec<ParsedRef>,
 }
@@ -702,6 +707,8 @@ pub struct TopicFromPaper {
     pub paper: Paper,
     /// Why the AI could not refine the draft, when a provider is set up but failed.
     pub ai_error: Option<String>,
+    /// Why OpenAlex could not be asked about the paper, when that failed.
+    pub lookup_error: Option<String>,
 }
 
 /// The papers around one paper: the works it cites and the works citing it, a few levels deep.

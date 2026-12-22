@@ -10,7 +10,8 @@ import { RadarSweep } from "../../components/forms/brand";
 import { Note } from "../../components/forms/layout";
 import { Button, Kbd, Spinner, cx } from "../../components/ui";
 import { useAiReady } from "../../hooks/useAiReady";
-import { api, errMsg } from "../../lib/api";
+import { canLeaveEditor } from "../../components/inbox/actions";
+import { api, errMsg, isRateLimited } from "../../lib/api";
 import { useApp, type PaperStart } from "../../lib/store";
 import type { Paper, PaperRef, Topic } from "../../lib/types";
 import { EXAMPLE_TOPICS } from "./topicMeta";
@@ -25,6 +26,8 @@ export interface TopicSeed {
   paper: Paper;
   /** A PDF from the user's computer to keep as the item's document. */
   localPath: string | null;
+  /** Why OpenAlex could not be asked about the paper, when that failed. */
+  lookupError?: string | null;
 }
 
 /** Whether the text is a paper reference rather than a description: an OpenAlex work id, an
@@ -77,7 +80,28 @@ export function TopicHero({
     try {
       const res = await api.generateTopicFromPaper(ref);
       if (res.aiError) toast.warning("Drafted without AI", { description: res.aiError });
-      onGenerated(res.topic, res.topic.description, { paper: res.paper, localPath: localPath ?? res.paper.local?.path ?? null });
+      // Without keywords the topic's sources search for nothing.
+      if (res.topic.keywords.length === 0) {
+        const why = res.lookupError ? `Scout couldn't reach OpenAlex (${res.lookupError}), so it has no keywords for this paper.` : "Scout found no keywords for this paper.";
+        const offerKey = isRateLimited(res.lookupError) && useApp.getState().route.name === "topic-editor";
+        toast.warning("Add keywords before saving", {
+          description: `${why} The topic's sources search for its keywords.`,
+          duration: 10_000,
+          action: offerKey
+            ? {
+                label: "Add an OpenAlex key",
+                onClick: async () => {
+                  if (await canLeaveEditor()) navigate({ name: "settings", tab: "general" });
+                },
+              }
+            : undefined,
+        });
+      }
+      onGenerated(res.topic, res.topic.description, {
+        paper: res.paper,
+        localPath: localPath ?? res.paper.local?.path ?? null,
+        lookupError: res.lookupError,
+      });
     } catch (e) {
       toast.error(`Couldn't set up the topic: ${errMsg(e)}`);
     } finally {
@@ -203,23 +227,23 @@ export function TopicHero({
         </Note>
       )}
 
-      {onManual && (
-        <div className="mt-8 border-t border-border pt-5">
-          <button type="button" onClick={onManual} className="group inline-flex items-center gap-2 text-[13px] text-muted hover:text-fg">
+      <div className="mt-8 border-t border-border pt-5">
+        {onManual && (
+          <button type="button" onClick={onManual} className="group mb-2 inline-flex items-center gap-2 text-[13px] text-muted hover:text-fg">
             <PencilLine size={14} />
             Set up manually instead
             <ArrowRight size={13} className="transition-transform group-hover:translate-x-0.5" />
           </button>
-          <button
-            type="button"
-            onClick={() => void startFromPdf()}
-            className="mt-2 flex items-center gap-2 pl-[22px] text-[12.5px] text-faint hover:text-fg"
-          >
-            <FileText size={13} />
-            or start from a PDF
-          </button>
-        </div>
-      )}
+        )}
+        <button
+          type="button"
+          onClick={() => void startFromPdf()}
+          className={cx("flex items-center gap-2 text-[12.5px] text-faint hover:text-fg", onManual && "pl-[22px]")}
+        >
+          <FileText size={13} />
+          {onManual ? "or start from a PDF" : "Or start from a PDF"}
+        </button>
+      </div>
     </div>
   );
 }

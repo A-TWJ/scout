@@ -461,6 +461,10 @@ export interface LocalPaper {
   fileId: string;
   /** Whether the paper was found on OpenAlex. */
   matched: boolean;
+  /** The title the PDF itself prints; empty when none could be read. */
+  pdfTitle: string;
+  /** Why OpenAlex could not be asked about the paper (offline, rate limit, timeout). */
+  lookupError: string | null;
   /** The reference list as printed in the PDF. */
   references: ParsedRef[];
 }
@@ -498,6 +502,8 @@ export interface TopicFromPaper {
   paper: Paper;
   /** Why the AI could not refine the draft, when a provider is set up but failed. */
   aiError: string | null;
+  /** Why OpenAlex could not be asked about the paper, when that failed. */
+  lookupError: string | null;
 }
 
 /** The papers around one paper, a few levels deep (models.rs CitationGraph). */

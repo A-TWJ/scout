@@ -75,7 +75,8 @@ pub fn parse(text: &str) -> PdfMeta {
     let body_lines = &lines[..refs_at.unwrap_or(lines.len())];
     let body = body_lines.join("\n");
     let head: String = body.chars().take(HEAD_CHARS).collect();
-    let doi = own_doi(text, &head);
+    let refs = refs_at.map(|i| lines[i + 1..].join("\n")).unwrap_or_default();
+    let doi = own_doi(&body, &refs, &head);
     let references = refs_at.map(|i| parse_references(&lines[i + 1..], doi.as_deref())).unwrap_or_default();
     let stamp = ARXIV_STAMP_RE.captures(&head);
     PdfMeta {
@@ -107,11 +108,12 @@ fn clean_doi(raw: &str) -> Option<String> {
     util::normalize_doi(s)
 }
 
-/// The paper's own DOI: one printed on several pages (publishers put it in every footer,
-/// while a cited DOI appears once), else the first one before the references.
-fn own_doi(text: &str, head: &str) -> Option<String> {
+/// The paper's own DOI: one printed several times before the references (publishers put it
+/// in every header or footer, while a cited DOI appears once there), else the first one on
+/// the first pages that the reference list does not cite.
+fn own_doi(body: &str, refs: &str, head: &str) -> Option<String> {
     let mut counts: Vec<(String, usize)> = vec![];
-    for m in DOI_RE.find_iter(text) {
+    for m in DOI_RE.find_iter(body) {
         let Some(d) = clean_doi(m.as_str()) else { continue };
         match counts.iter_mut().find(|(x, _)| *x == d) {
             Some((_, n)) => *n += 1,
@@ -123,7 +125,8 @@ fn own_doi(text: &str, head: &str) -> Option<String> {
     if let [only] = repeated.as_slice() {
         return Some((*only).clone());
     }
-    DOI_RE.find_iter(head).find_map(|m| clean_doi(m.as_str()))
+    let cited: Vec<String> = DOI_RE.find_iter(refs).filter_map(|m| clean_doi(m.as_str())).collect();
+    DOI_RE.find_iter(head).filter_map(|m| clean_doi(m.as_str())).find(|d| !cited.contains(d))
 }
 
 /// The first lines of the first page that read like a title, before the abstract.
@@ -322,6 +325,16 @@ transformers for language understanding,” in NAACL, 2019.
         // Without repeats, the first DOI before the references.
         let once = "Title Words Here\nhttps://doi.org/10.1145/3292500.3330701.\nAbstract\nText.";
         assert_eq!(parse(once).doi.as_deref(), Some("10.1145/3292500.3330701"));
+    }
+
+    #[test]
+    fn a_doi_cited_in_the_body_and_the_references_is_not_the_papers_own() {
+        let text = "A Study of Things\nAbstract\nAs shown by Smith (doi:10.1000/cited.one), things matter.\n\
+            1 Introduction\nMore text.\nReferences\n1. Smith, J. A cited work about things. doi:10.1000/cited.one.\n\
+            2. Doe, A. Another cited work about things, 2019.";
+        let m = parse(text);
+        assert_eq!(m.doi, None);
+        assert_eq!(m.references[0].doi.as_deref(), Some("10.1000/cited.one"), "still a cited DOI");
     }
 
     #[test]

@@ -36,6 +36,7 @@ use anyhow::Result;
 
 pub use error::AiError;
 pub use pdf::{extract_text as pdf_text, is_pdf};
+pub use prompts::digest_text;
 pub use topic_gen::default_source;
 
 use crate::models::{

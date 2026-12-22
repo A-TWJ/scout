@@ -125,11 +125,13 @@ pub(super) fn file_id(bytes: &[u8]) -> String {
     format!("file:{}", hash.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>())
 }
 
-/// The paper as the PDF itself describes it, without looking it up online.
+/// The paper as the PDF itself describes it, without looking it up online. Without a
+/// readable title the file name is shown instead, but never searched for or sent to the AI.
 fn local_paper(path: &Path, id: String, text: &str) -> Paper {
     let meta = pdf_meta::parse(text);
     let stem = path.file_stem().map(|s| s.to_string_lossy().replace(['_', '-'], " ")).unwrap_or_default();
-    let title = Some(util::clean_text(&meta.title)).filter(|t| !t.is_empty()).unwrap_or_else(|| stem.trim().into());
+    let pdf_title = util::clean_text(&meta.title);
+    let title = if pdf_title.is_empty() { stem.trim().to_string() } else { pdf_title.clone() };
     // The link carries the identifier, so the item groups with copies from arXiv or a journal.
     let url = match (&meta.arxiv_id, &meta.doi) {
         (Some(a), _) => format!("https://arxiv.org/abs/{a}"),
@@ -151,6 +153,8 @@ fn local_paper(path: &Path, id: String, text: &str) -> Paper {
             path: path.to_string_lossy().into(),
             file_id: id,
             matched: false,
+            pdf_title,
+            lookup_error: None,
             references: meta.references,
         }),
         ..Default::default()
@@ -184,19 +188,21 @@ fn same_title(a: &str, b: &str) -> bool {
     shared as f64 / (a.len() + b.len() - shared) as f64 >= SAME_TITLE
 }
 
-/// Looks a paper read from a PDF up on OpenAlex: by the DOI or arXiv id it prints, else by
-/// its title. A found paper takes OpenAlex's metadata; otherwise it stays as the PDF says.
+/// Looks a paper read from a PDF up on OpenAlex: by the DOI or arXiv id it prints, else (or
+/// when OpenAlex doesn't know that id) by the title it prints. A found paper takes OpenAlex's
+/// metadata; otherwise it stays as the PDF says.
 pub async fn resolve_local(core: &Arc<Core>, paper: Paper) -> Result<Paper> {
     let ctx = lookup_ctx(core).await;
     let id = sources::known_id_from_url(&paper.item.url).and_then(|id| sources::parse_work_ref(&id));
-    let found = match id {
+    let mut found = match id {
         Some(work) => timed(sources::lookup_work(&ctx, &work)).await?,
-        None if title_words(&paper.item.title).len() >= 3 => {
-            let hits = timed(sources::search_works(&ctx, &paper.item.title, TITLE_MATCHES)).await?;
-            hits.into_iter().find(|w| same_title(&w.item.title, &paper.item.title))
-        }
         None => None,
     };
+    let title = paper.local.as_ref().map(|l| l.pdf_title.as_str()).unwrap_or_default();
+    if found.is_none() && title_words(title).len() >= 3 {
+        let hits = timed(sources::search_works(&ctx, title, TITLE_MATCHES)).await?;
+        found = hits.into_iter().find(|w| same_title(&w.item.title, title));
+    }
     let Some(work) = found else { return Ok(paper) };
     let mut resolved = paper_of(work);
     if resolved.item.abstract_text.is_empty() {
@@ -208,7 +214,7 @@ pub async fn resolve_local(core: &Arc<Core>, paper: Paper) -> Result<Paper> {
 }
 
 /// Reads a PDF and, when `online`, looks it up on OpenAlex; marks where it already is.
-/// When OpenAlex can't be reached the paper is described by the PDF alone.
+/// When OpenAlex can't be reached the paper is described by the PDF alone, with the error.
 pub async fn open_local(core: &Arc<Core>, path: &Path, online: bool) -> Result<Paper> {
     let paper = read_local(path).await?;
     let mut paper = if online {
@@ -216,6 +222,10 @@ pub async fn open_local(core: &Arc<Core>, path: &Path, online: bool) -> Result<P
             Ok(p) => p,
             Err(e) => {
                 core.warn(None, format!("Couldn't look “{}” up on OpenAlex: {e:#}", paper.item.title));
+                let mut paper = paper;
+                if let Some(l) = &mut paper.local {
+                    l.lookup_error = Some(format!("{e:#}"));
+                }
                 paper
             }
         }
@@ -226,26 +236,36 @@ pub async fn open_local(core: &Arc<Core>, path: &Path, online: bool) -> Result<P
     Ok(paper)
 }
 
-/// The paper an item, a typed reference, a PDF or a found paper names. An item OpenAlex does
-/// not know (or can't be asked about) stays as it is; a typed reference must be found.
-pub async fn resolve(core: &Arc<Core>, source: PaperRef) -> Result<Paper> {
+/// The paper an item, a typed reference, a PDF or a found paper names, and why OpenAlex could
+/// not be asked about it, if it couldn't. An item or PDF OpenAlex does not know (or can't be
+/// asked about) stays as it is; a typed reference must be found. Callers that need OpenAlex's
+/// answer (citation graphs) treat the returned error as their own.
+pub async fn resolve(core: &Arc<Core>, source: PaperRef) -> Result<(Paper, Option<String>)> {
     match source {
-        PaperRef::Paper { paper } => Ok(*paper),
-        PaperRef::File { path } => open_local(core, Path::new(&path), true).await,
+        PaperRef::Paper { paper } => Ok((*paper, None)),
+        PaperRef::File { path } => {
+            let paper = open_local(core, Path::new(&path), true).await?;
+            let error = paper.local.as_ref().and_then(|l| l.lookup_error.clone());
+            Ok((paper, error))
+        }
         PaperRef::Ref { input } => {
             let work = query_ref(&input)?;
             let ctx = lookup_ctx(core).await;
             let found = timed(sources::lookup_work(&ctx, &work)).await?;
-            found.map(paper_of).ok_or_else(|| anyhow!("OpenAlex has no paper matching “{}”.", input.trim()))
+            let paper =
+                found.map(paper_of).ok_or_else(|| anyhow!("OpenAlex has no paper matching “{}”.", input.trim()))?;
+            Ok((paper, None))
         }
         PaperRef::Item { id } => {
             let item = core.db.call(move |c| items::require(c, id)).await?;
             let urls: Vec<&str> = [Some(item.url.as_str()), item.pdf_url.as_deref()].into_iter().flatten().collect();
+            let mut error = None;
             let found = match sources::item_work_ref(&item.external_id, &urls, &item.title) {
                 Some(work) => {
                     let ctx = lookup_ctx(core).await;
                     timed(sources::lookup_work(&ctx, &work)).await.unwrap_or_else(|e| {
                         core.warn(Some(item.topic_id), format!("Couldn't look “{}” up on OpenAlex: {e:#}", item.title));
+                        error = Some(format!("{e:#}"));
                         None
                     })
                 }
@@ -270,7 +290,7 @@ pub async fn resolve(core: &Arc<Core>, source: PaperRef) -> Result<Paper> {
                 paper.item.abstract_text = item.abstract_text;
             }
             paper.year = paper.year.or_else(|| item.published.as_deref().and_then(|p| p.get(..4)?.parse().ok()));
-            Ok(paper)
+            Ok((paper, error))
         }
     }
 }
@@ -286,8 +306,18 @@ async fn keep_document(core: &Arc<Core>, item_id: ItemId, bytes: Vec<u8>) -> Res
     let topic = core.db.call(move |c| topics::require(c, topic_id)).await?;
     let dir = core.topic_docs_dir(&topic);
     tokio::fs::create_dir_all(&dir).await.with_context(|| format!("cannot create the folder {}", dir.display()))?;
-    let dest = dir.join(format!("{}.pdf", sanitize(&item.external_id, 80)));
-    tokio::fs::write(&dest, bytes).await.with_context(|| format!("cannot write {}", dest.display()))?;
+    let stem = sanitize(&item.external_id, 80);
+    let dest = dir.join(format!("{stem}.pdf"));
+    // Written aside and renamed, so a failed copy leaves no partial PDF behind.
+    let tmp = dir.join(format!("{stem}.{}.part", uuid::Uuid::new_v4().simple()));
+    let written = match tokio::fs::write(&tmp, bytes).await {
+        Ok(()) => tokio::fs::rename(&tmp, &dest).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = written {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(e).with_context(|| format!("cannot write {}", dest.display()));
+    }
     let stored = dest.to_string_lossy().to_string();
     core.db.call(move |c| items::set_doc_path(c, item_id, Some(&stored))).await
 }
@@ -403,9 +433,11 @@ mod tests {
         assert!(!local.matched);
         assert_eq!(local.references.len(), 2);
         assert_eq!(local.references[1].doi.as_deref(), Some("10.1000/xyz"));
-        // Without a readable title, the file name stands in.
+        assert_eq!(local.pdf_title, "Sparse Attention for Long Documents");
+        // Without a readable title, the file name stands in, but only for display.
         let p = local_paper(Path::new("/papers/my_paper-v2.pdf"), "file:1".into(), "12\n%%\n");
         assert_eq!((p.item.title.as_str(), p.item.url.as_str()), ("my paper v2", ""));
+        assert_eq!(p.local.unwrap().pdf_title, "");
     }
 
     #[test]

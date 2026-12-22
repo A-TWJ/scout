@@ -5,7 +5,8 @@ import { confirmDestructive } from "../../components/forms/confirm";
 import { BackToInbox, Note } from "../../components/forms/layout";
 import { refreshItems, showItem } from "../../components/inbox/actions";
 import { Button, Spinner, cx } from "../../components/ui";
-import { api, errMsg } from "../../lib/api";
+import { useUi } from "../../hooks/useUi";
+import { api, errMsg, isRateLimited } from "../../lib/api";
 import { useApp, type Route } from "../../lib/store";
 import type { Topic, TopicId } from "../../lib/types";
 import { AutomationSection } from "./sections/AutomationSection";
@@ -37,6 +38,10 @@ export default function TopicEditor({ topicId }: { topicId: number | null }) {
 
   const isNew = !draft || draft.id === 0;
   const dirty = draft !== null && JSON.stringify(draft) !== baseline;
+
+  // Shared, so actions elsewhere ("New topic from this paper") ask before dropping changes.
+  useEffect(() => useUi.getState().setEditorDirty(dirty), [dirty]);
+  useEffect(() => () => useUi.getState().setEditorDirty(false), []);
 
   const load = useCallback(
     (t: Topic, markClean: boolean) => {
@@ -187,7 +192,7 @@ export default function TopicEditor({ topicId }: { topicId: number | null }) {
           topic={draft}
           set={set}
           onAddChannel={() => void leave({ name: "settings", tab: "notifications" })}
-          notice={isNew && seed ? <SeedNote seed={seed} /> : null}
+          notice={isNew && seed ? <SeedNote seed={seed} keywords={draft.keywords.length} /> : null}
         />
       )}
 
@@ -215,12 +220,18 @@ export default function TopicEditor({ topicId }: { topicId: number | null }) {
   );
 }
 
-/** What a topic drafted from a paper starts with, and why it can't follow an unknown paper's citations. */
-function SeedNote({ seed }: { seed: TopicSeed }) {
+/** What a topic drafted from a paper starts with, why it can't follow an unknown paper's
+ *  citations, and that a topic without keywords finds nothing. */
+function SeedNote({ seed, keywords }: { seed: TopicSeed; keywords: number }) {
   return (
-    <Note className="mb-6">
+    <Note className="mb-6" tone={keywords === 0 ? "warn" : undefined}>
       Built around “{seed.paper.title}”, which becomes the topic's first item.
-      {!seed.paper.openalexId && " Scout couldn't find this paper online, so it can't follow its citations yet."}
+      {!seed.paper.openalexId &&
+        (seed.lookupError
+          ? " Scout couldn't reach OpenAlex, so it can't follow the paper's citations yet."
+          : " Scout couldn't find this paper online, so it can't follow its citations yet.")}
+      {keywords === 0 && " Add keywords before saving: the topic's sources search for them."}
+      {isRateLimited(seed.lookupError) && " An OpenAlex key (Settings → General) raises its limits."}
     </Note>
   );
 }

@@ -78,7 +78,11 @@ export function TopicStep({
   return (
     <div>
       <TopicSummary topic={draft} />
-      <p className="mt-3 text-[12px] text-faint">You can fine-tune everything later from the topic's settings.</p>
+      <p className="mt-3 text-[12px] text-faint">
+        {draft.keywords.length === 0
+          ? "This draft has no keywords yet, so its sources won't find anything. Add some from the topic's settings once it's created."
+          : "You can fine-tune everything later from the topic's settings."}
+      </p>
       <StepNav
         onBack={() => setDraft(null)}
         onSkip={() => setDraft(null)}

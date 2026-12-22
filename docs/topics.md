@@ -14,9 +14,11 @@ Good descriptions say **what** to follow and **who you are**:
 
 ### Starting from a paper
 
-If one paper sums up what you want to follow, start from it. Paste its DOI, arXiv id or link in the description box (the button changes to **Set up from this paper**), or click **or start from a PDF** and pick a PDF on your computer. You can also pick **New topic from this paper** in the reader's **Follow** menu, in the **…** menu of a paper in [Find a paper](#finding-a-paper), or on a paper in a [citation graph](#exploring-citations).
+If one paper sums up what you want to follow, start from it. Paste its DOI, arXiv id or link in the description box (the button changes to **Set up from this paper**), or click **or start from a PDF** and pick a PDF on your computer (also offered in onboarding). You can also pick **New topic from this paper** in the reader's **Follow** menu, in the **…** menu of a paper in [Find a paper](#finding-a-paper), or on a paper in a [citation graph](#exploring-citations).
 
 Scout looks the paper up on OpenAlex and drafts a topic for following its line of work: the problem it addresses, its methods, follow-up work and competing approaches. The AI reads the paper's title, authors, venue, year, OpenAlex keywords and abstract (one deep-model call). Without an AI provider, or if the call fails, you still get a simpler draft: named after the paper, with up to 12 of its OpenAlex keywords and keyword searches on arXiv and OpenAlex. Either way the topic uses research scoring and, when OpenAlex knows the paper, gets a **New citations of a paper** source for it. When you save, the paper becomes the topic's first item (with your PDF as its document, if you started from one).
+
+A PDF that OpenAlex doesn't know (or can't be asked about) has no OpenAlex keywords, so without AI the draft has no keywords and its sources would find nothing: Scout says so, and you add keywords before saving. A PDF whose title Scout can't read is not sent to the AI. If you have unsaved changes to a topic open, Scout asks before replacing them with the new draft.
 
 ## Topic settings
 
@@ -135,14 +137,15 @@ On a paper (an item with a DOI, arXiv, OpenAlex, PubMed or Semantic Scholar id),
 
 **Find a paper** looks up one paper on OpenAlex and adds it to a topic. Open it from the command palette (**Find a paper online**, or type a few words and pick **Find paper "…" online**), or from **Search online for "…"** when an inbox search finds nothing. Type a DOI, an arXiv id, an OpenAlex id, a link that contains a DOI or arXiv id, or words from the title. An id finds that one paper; title words list the 10 most relevant matches, with authors, venue, year, abstract and citation count.
 
-Papers already in one of your topics show **In <topic>** with their Value score; click it to open the item. **Add to <topic>** adds the paper as a new item (labelled **Found by search**), triaged like any new item when the topic has auto triage on. The **…** menu offers **Create topic from this paper**, **Explore citations**, **Open link** and **Follow new citations in** one of your topics.
+Papers already in one of your topics show **In <topic>** with their Value score; click it to open the item. **Add to <topic>** adds the paper as a new item (labelled **Found by search**), triaged like any new item when the topic has auto triage on. The **…** menu offers **New topic from this paper**, **Explore citations**, **Open link** and **Follow new citations in** one of your topics.
 
 ### Papers from PDFs on your computer
 
-Drop a PDF anywhere on Scout's window, or click **Open a PDF…** in Find a paper. Scout reads the PDF on your computer (it must have a text layer and be at most 60 MB): the DOI or arXiv id it prints, its title, abstract, year and reference list. It then looks the paper up on OpenAlex, by the DOI or arXiv id, otherwise by the title.
+Drop a PDF anywhere on Scout's window, or click **Open a PDF…** in Find a paper. Scout reads the PDF on your computer (it must have a text layer and be at most 60 MB): the DOI or arXiv id it prints, its title, abstract, year and reference list. It then looks the paper up on OpenAlex, by the DOI or arXiv id, otherwise (or when OpenAlex doesn't know that id) by the title the PDF prints. A PDF whose title Scout can't read is shown under its file name, which is never searched for.
 
-- **Matched on OpenAlex**: the paper takes OpenAlex's details. If Scout picked the wrong one, click **Not this paper?** to search by the title instead.
-- **Not found online**: the paper is described by what Scout read from the PDF, which can be rough.
+- **Matched on OpenAlex**: the paper takes OpenAlex's details. If Scout picked the wrong one, click **Not this paper?** to search by the title printed in the PDF.
+- **Not found online**: the paper is described by what Scout read from the PDF, which can be rough. **Search by title** searches OpenAlex for the PDF's title, to pick the paper yourself.
+- **Couldn't reach OpenAlex**: Scout is offline or OpenAlex refused the request (for example its rate limit). **Try again** asks once more; when the limit is the problem, **Add an OpenAlex key** opens Settings.
 
 When you add it to a topic, Scout copies the PDF into the topic's documents folder as the item's document, so deep analysis and questions read it without downloading anything. Your original file is left alone. The item is labelled **Your files**. The same file read twice is recognised as the same paper.
 

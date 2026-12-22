@@ -2,11 +2,10 @@ import * as DM from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronDown, FilePlus2, Quote, RefreshCw, UserPlus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, errMsg } from "../../../lib/api";
-import { useApp } from "../../../lib/store";
 import type { FollowKind, FollowTargets, Item } from "../../../lib/types";
 import { menuContent, menuItem, menuLabel, menuSeparator } from "../../layout/menu";
 import { Spinner } from "../../ui";
-import { followSource } from "../actions";
+import { followSource, newTopicFromPaper } from "../actions";
 
 /** Ids that name a paper (DOI, arXiv, OpenAlex, PubMed, Semantic Scholar). */
 const PAPER_ID = /^(doi|arxiv|openalex|pubmed|s2):/;
@@ -105,7 +104,7 @@ export function FollowMenu({ item }: { item: Item }) {
             </>
           )}
           <DM.Separator className={menuSeparator} />
-          <DM.Item className={menuItem} onSelect={() => useApp.getState().startTopicFromPaper({ kind: "item", id: item.id })}>
+          <DM.Item className={menuItem} onSelect={() => void newTopicFromPaper({ kind: "item", id: item.id })}>
             <FilePlus2 size={13} /> New topic from this paper
           </DM.Item>
         </DM.Content>
