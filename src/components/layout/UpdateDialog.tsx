@@ -4,12 +4,12 @@
 
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { check, type Update } from "@tauri-apps/plugin-updater";
+import { Update } from "@tauri-apps/plugin-updater";
 import { Download, ExternalLink } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { create } from "zustand";
-import { errMsg } from "../../lib/api";
+import { api, errMsg } from "../../lib/api";
 import type { UpdateInfo } from "../../lib/types";
 import { Markdown } from "../forms/Markdown";
 import { Note } from "../forms/layout";
@@ -19,6 +19,15 @@ const useUpdateDialog = create<{ info: UpdateInfo | null }>(() => ({ info: null 
 
 /** Opens the update dialog for a release found by `api.checkUpdates`. */
 export const showUpdate = (info: UpdateInfo) => useUpdateDialog.setState({ info });
+
+/** The notice for a newer release, with an Update button that opens the dialog. */
+export function announceUpdate(info: UpdateInfo) {
+  toast(`Scout ${info.latest} is available`, {
+    description: `You have ${info.current}.`,
+    duration: 15000,
+    action: { label: "Update", onClick: () => showUpdate(info) },
+  });
+}
 
 type Step =
   | { name: "checking" }
@@ -45,7 +54,9 @@ export function UpdateDialog() {
       return;
     }
     setStep({ name: "checking" });
-    check()
+    api
+      .prepareUpdate()
+      .then((meta) => meta && new Update(meta))
       .then((update) => {
         if (cancelled) {
           void update?.close();
@@ -139,6 +150,9 @@ export function UpdateDialog() {
       }
     >
       <div className="space-y-3">
+        {info.prerelease && (
+          <Note>This is a beta version, for trying new features before everyone else. It may have bugs.</Note>
+        )}
         {notes ? (
           <div className="max-h-64 overflow-y-auto rounded-lg border border-border bg-subtle px-3.5 py-3">
             <Markdown>{notes}</Markdown>

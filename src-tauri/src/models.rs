@@ -915,6 +915,8 @@ pub struct Settings {
     pub max_notifications_per_hour: u32,
     pub template: MessageTemplate,
     pub check_updates: bool,
+    /// Also offer beta versions (GitHub pre-releases).
+    pub beta_updates: bool,
     /// Monthly AI spend warning in USD. 0 = off.
     pub monthly_budget_usd: f64,
     pub onboarding_done: bool,
@@ -936,6 +938,7 @@ impl Default for Settings {
             max_notifications_per_hour: 20,
             template: MessageTemplate::default(),
             check_updates: true,
+            beta_updates: false,
             monthly_budget_usd: 0.0,
             onboarding_done: false,
             zotero: ZoteroSettings::default(),
@@ -1069,4 +1072,6 @@ pub struct UpdateInfo {
     pub notes: String,
     /// The in-app updater can install it (false on Linux .deb/.rpm installs).
     pub installable: bool,
+    /// The release is a beta version.
+    pub prerelease: bool,
 }

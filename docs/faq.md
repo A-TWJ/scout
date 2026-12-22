@@ -24,6 +24,10 @@ Only where you point it: to the sources you enabled, to OpenAlex when you look u
 
 Click **Update** on the notice Scout shows when a new version is out, or go to **Settings → About → Check now**. Scout shows what changed; **Download and install** downloads the new version, checks its signature, installs it and restarts. On Linux this works for the AppImage; with the `.deb` or `.rpm` package Scout opens the release page and you install the new package by hand. See [Updating](../README.md#updating).
 
+### Can I try new features early?
+
+Turn on **Settings → General → Get beta versions**. Scout then also offers beta versions, which get new features before everyone else and may have bugs. They update the same way. When you turn it off, you keep the beta you have and get the next regular release that is newer than it.
+
 If you are on 0.2.x, install 0.3.0 by hand once from the [Releases page](https://github.com/A-TWJ/scout/releases/latest), over your current install (your data is kept). From then on, updates are one click.
 
 ### Windows says "Windows protected your PC" / macOS says the app "is damaged" or "can't be opened".

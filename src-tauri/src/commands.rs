@@ -517,7 +517,33 @@ pub async fn usage_summary(core: St<'_>, days: u32) -> Res<UsageSummary> {
 
 #[tauri::command]
 pub async fn check_updates(core: St<'_>) -> Res<UpdateInfo> {
-    updates::check(&core.http).await.map_err(err)
+    updates::check(&core.http, core.settings().beta_updates).await.map_err(err)
+}
+
+/// Readies the update `check_updates` reports for the signed updater, from that
+/// release's own manifest so beta versions install too. Returns what the
+/// updater's JS `Update` is built from, or None when nothing newer is signed.
+#[tauri::command]
+pub async fn prepare_update(webview: tauri::Webview, core: St<'_>) -> Res<Option<Value>> {
+    use tauri::Manager as _;
+    use tauri_plugin_updater::UpdaterExt as _;
+    let Some(release) = updates::latest_release(&core.http, core.settings().beta_updates).await.map_err(err)? else {
+        return Ok(None);
+    };
+    let manifest = release.manifest_url().parse().map_err(|e| format!("Bad update address: {e}"))?;
+    let updater =
+        webview.updater_builder().endpoints(vec![manifest]).and_then(|b| b.build()).map_err(|e| e.to_string())?;
+    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let mut meta = serde_json::json!({
+        "currentVersion": update.current_version.clone(),
+        "version": update.version.clone(),
+        "body": update.body.clone(),
+        "rawJson": update.raw_json.clone(),
+    });
+    meta["rid"] = webview.resources_table().add(update).into();
+    Ok(Some(meta))
 }
 
 #[tauri::command]

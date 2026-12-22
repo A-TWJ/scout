@@ -2,6 +2,7 @@
 // src-tauri/src/commands.rs: the command name and argument names must match.
 // Tauri converts camelCase argument keys here to snake_case Rust parameters.
 
+import type { Update } from "@tauri-apps/plugin-updater";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
@@ -172,6 +173,8 @@ export const api = {
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
   usageSummary: (days: number) => invoke<UsageSummary>("usage_summary", { days }),
   checkUpdates: () => invoke<UpdateInfo>("check_updates"),
+  /** The signed update for the release `checkUpdates` reports, as the updater's `Update` takes it. */
+  prepareUpdate: () => invoke<ConstructorParameters<typeof Update>[0] | null>("prepare_update"),
   dataDir: () => invoke<string>("data_dir"),
   appVersion: () => invoke<string>("app_version"),
 };

@@ -16,7 +16,10 @@ name: Release
 # In-app updates: tag builds sign the updater bundles with the minisign key in the
 # TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD secrets (its public
 # key is `plugins.updater.pubkey` in src-tauri/tauri.conf.json). The publish job
-# writes `latest.json`, which the app reads from the latest published release.
+# writes `latest.json`, which the app reads from the release it updates to.
+#
+# Beta versions: a version with a pre-release part, such as `v0.5.0-beta.1`, becomes
+# a GitHub pre-release. Only copies with "Get beta versions" turned on offer it.
 on:
   push:
     tags: ["v*"]
@@ -172,6 +175,17 @@ jobs:
         run: |
           args=()
           if [ -n "${{ matrix.target }}" ]; then args+=(--target "${{ matrix.target }}"); fi
+          # MSI versions are numbers only: 0.5.0-beta.2 is built as 0.5.0.2. The MSI
+          # replaces any other version on install, so 0.5.0 still replaces it.
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [ "${version}" != "${version%%-*}" ]; then
+            build="${version##*[!0-9]}"
+            if [ -z "${build}" ]; then
+              echo "::error::A pre-release version must end in a number, like 0.5.0-beta.1 (got ${version})"
+              exit 1
+            fi
+            args+=(--config "{\"bundle\":{\"windows\":{\"wix\":{\"version\":\"${version%%-*}.${build}\"}}}}")
+          fi
           # Without a key (manual runs on forks) skip the signed updater bundles.
           if [ -z "${TAURI_SIGNING_PRIVATE_KEY}" ]; then
             args+=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
@@ -267,7 +281,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -l installers
+          prerelease=()
+          beta_note=""
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            prerelease=(--prerelease)
+            beta_note="**This is a beta version** for trying new features before they reach everyone. It may have bugs. Copies of Scout offer it only with **Settings → General → Get beta versions** turned on."
+          fi
           cat > notes.md <<EOF
+          ${beta_note}
+
           See [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/CHANGELOG.md) for what changed in this release.
 
           ### Downloads
@@ -287,6 +309,7 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" installers/* \
             --repo "${GITHUB_REPOSITORY}" \
             --draft \
+            "${prerelease[@]}" \
             --verify-tag \
             --title "Scout ${GITHUB_REF_NAME}" \
             --notes-file notes.md

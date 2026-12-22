@@ -197,6 +197,7 @@ pub fn run(minimized: bool) {
             commands::save_settings,
             commands::usage_summary,
             commands::check_updates,
+            commands::prepare_update,
             commands::data_dir,
             commands::app_version,
         ])

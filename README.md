@@ -122,6 +122,7 @@ When a new version is out, Scout shows a notice on start (turn it off in **Setti
 
 - **Windows** and **macOS**: updates install in place, from the `.exe`, `.msi` or `.dmg` install alike.
 - **Linux**: the AppImage updates itself. The `.deb` and `.rpm` packages can't, so Scout links to the release page instead; install the new package the same way as the first one.
+- **Beta versions**: turn on **Settings → General → Get beta versions** to be offered betas too, to try new features before everyone else and help find problems. Betas may have bugs. Turn it off to go back to regular releases: you keep the beta you have until a regular release is newer.
 - **Coming from 0.2.x?** Versions before 0.3.0 can only link to the release page. Install 0.3.0 by hand once (over your current install; your data is kept), and later updates are one click.
 
 ## Quick start

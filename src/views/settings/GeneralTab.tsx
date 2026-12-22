@@ -6,8 +6,9 @@ import { toast } from "sonner";
 import { CommitNumber, Segmented } from "../../components/forms/controls";
 import { SourceKeysGroup } from "./SourceKeysGroup";
 import { Group, PageHeader, Row } from "../../components/forms/layout";
+import { announceUpdate } from "../../components/layout/UpdateDialog";
 import { Button, Input, Switch } from "../../components/ui";
-import { errMsg } from "../../lib/api";
+import { api, errMsg } from "../../lib/api";
 import { applyTheme, useApp } from "../../lib/store";
 import type { Settings } from "../../lib/types";
 import { useSettingsPatch } from "./useSettingsPatch";
@@ -17,6 +18,15 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export default function GeneralTab() {
   const settings = useApp((s) => s.settings) as Settings;
   const patch = useSettingsPatch();
+
+  // Turning betas on looks for one right away, so the choice has a visible effect.
+  const setBeta = async (betaUpdates: boolean) => {
+    if (!(await patch({ betaUpdates })) || !betaUpdates) return;
+    api
+      .checkUpdates()
+      .then((u) => (u.available ? announceUpdate(u) : toast.success(`No newer version than ${u.current} yet`)))
+      .catch((e) => toast.error(`Couldn't check for updates: ${errMsg(e)}`));
+  };
 
   const setTheme = (theme: Settings["theme"]) => {
     applyTheme(theme);
@@ -78,6 +88,12 @@ export default function GeneralTab() {
       <Group title="Updates">
         <Row label="Check for updates" help="Look for a new release on start. Nothing else is sent.">
           <Switch checked={settings.checkUpdates} onChange={(v) => void patch({ checkUpdates: v })} />
+        </Row>
+        <Row
+          label="Get beta versions"
+          help="Try new features before everyone else and help find problems. Betas may have bugs. When you turn this off, you keep the beta you have until a regular release is newer."
+        >
+          <Switch checked={settings.betaUpdates} onChange={(v) => void setBeta(v)} />
         </Row>
       </Group>
     </>

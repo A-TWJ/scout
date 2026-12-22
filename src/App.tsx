@@ -5,7 +5,7 @@ import { Toaster, toast } from "sonner";
 import { AppShell } from "./components/layout/AppShell";
 import { Spinner } from "./components/ui";
 import { DropOverlay } from "./components/layout/DropOverlay";
-import { UpdateDialog, showUpdate } from "./components/layout/UpdateDialog";
+import { UpdateDialog, announceUpdate } from "./components/layout/UpdateDialog";
 import { useBackendEvents } from "./hooks/useBackendEvents";
 import { useFileDrop } from "./hooks/useFileDrop";
 import { useGlobalHotkeys } from "./hooks/useHotkeys";
@@ -90,14 +90,7 @@ function useInitialLoad() {
         if (settings?.checkUpdates) {
           api
             .checkUpdates()
-            .then((u) => {
-              if (u.available)
-                toast(`Scout ${u.latest} is available`, {
-                  description: `You have ${u.current}.`,
-                  duration: 15000,
-                  action: { label: "Update", onClick: () => showUpdate(u) },
-                });
-            })
+            .then((u) => u.available && announceUpdate(u))
             .catch(() => {});
         }
       })

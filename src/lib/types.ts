@@ -334,6 +334,8 @@ export interface Settings {
   maxNotificationsPerHour: number;
   template: MessageTemplate;
   checkUpdates: boolean;
+  /** Also offer beta versions (GitHub pre-releases). */
+  betaUpdates: boolean;
   monthlyBudgetUsd: number;
   onboardingDone: boolean;
   zotero: ZoteroSettings;
@@ -419,6 +421,8 @@ export interface UpdateInfo {
   notes: string;
   /** The in-app updater can install it (false on Linux .deb/.rpm installs). */
   installable: boolean;
+  /** The release is a beta version. */
+  prerelease: boolean;
 }
 
 export type ExportFormat = "markdown" | "bibtex" | "csv" | "json";
