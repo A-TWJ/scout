@@ -770,6 +770,8 @@ pub struct GraphScores {
     pub scores: Vec<GraphScore>,
     /// The run is over: finished, stopped or failed.
     pub done: bool,
+    /// Papers of the run that could not be scored (set when `done`).
+    pub errors: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

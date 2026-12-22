@@ -22,7 +22,7 @@ use super::{jobs, papers, providers};
 use crate::ai::{self, AiClient};
 use crate::models::{
     CitationGraph, FeedbackExample, GraphEdge, GraphNode, GraphScore, GraphScores, GraphScoring, Item, Paper, PaperRef,
-    Topic, TopicId,
+    Topic, TopicId, Triage,
 };
 use crate::sources::{self, FetchCtx, WorkRecord, IDS_PER_REQUEST};
 
@@ -321,7 +321,11 @@ async fn seed_paper(core: &Arc<Core>, topic_id: Option<TopicId>, seed: PaperRef)
             return Ok(paper);
         }
     }
-    papers::resolve(core, seed).await.map(|(paper, _)| paper)
+    // Without OpenAlex's answer the graph would wrongly say it doesn't know the paper.
+    match papers::resolve(core, seed).await? {
+        (_, Some(e)) => bail!("Couldn't reach OpenAlex: {e}"),
+        (paper, None) => Ok(paper),
+    }
 }
 
 /// The graph's papers marked where they are in the inbox, with the topic's scores: those of
@@ -446,13 +450,14 @@ impl Outbox {
     fn push(&mut self, core: &Core, s: GraphScore) {
         self.scores.push(s);
         if self.last.elapsed() >= SCORES_EVERY {
-            self.send(core, false);
+            self.send(core, false, 0);
         }
     }
 
-    fn send(&mut self, core: &Core, done: bool) {
+    /// Sends what is waiting; `errors` counts the papers of the run left unscored, when it is done.
+    fn send(&mut self, core: &Core, done: bool, errors: u32) {
         let scores = std::mem::take(&mut self.scores);
-        core.sink.graph_scores(&GraphScores { run: self.run, topic_id: self.topic_id, scores, done });
+        core.sink.graph_scores(&GraphScores { run: self.run, topic_id: self.topic_id, scores, done, errors });
         self.last = Instant::now();
     }
 }
@@ -475,6 +480,18 @@ pub async fn score(core: &Arc<Core>, topic_id: TopicId, mut graph: CitationGraph
         run_scores(&core, &client, &topic, &feedback, todo, run).await;
     });
     Ok(GraphScoring { graph, run, pending })
+}
+
+fn score_of(work_id: String, t: Triage) -> GraphScore {
+    GraphScore {
+        work_id,
+        value: Some(t.value),
+        risk: Some(t.risk),
+        relevance: Some(t.relevance),
+        one_liner: t.one_liner,
+        reason: t.reason,
+        error: None,
+    }
 }
 
 async fn run_scores(
@@ -501,6 +518,12 @@ async fn run_scores(
                 if !live() {
                     return None;
                 }
+                // A run started before this one (and stopped) may have scored it meanwhile.
+                let (tid, wid) = (topic.id, work_id.clone());
+                if let Ok(Some(t)) = core.db.call(move |c| cache::triage(c, tid, &wid)).await {
+                    outbox.lock().unwrap_or_else(|e| e.into_inner()).push(core, score_of(work_id, t));
+                    return None;
+                }
                 let res = tokio::time::timeout(jobs::TRIAGE_TIMEOUT, ai::triage(client, topic, feedback, &item))
                     .await
                     .unwrap_or_else(|_| Err(anyhow!("no answer within {} s", jobs::TRIAGE_TIMEOUT.as_secs())));
@@ -511,16 +534,7 @@ async fn run_scores(
                         if let Err(e) = core.db.call(move |c| cache::save_triage(c, tid, &wid, &kept, now())).await {
                             core.warn(Some(topic.id), format!("cannot keep a graph paper's score: {e:#}"));
                         }
-                        let score = GraphScore {
-                            work_id,
-                            value: Some(t.value),
-                            risk: Some(t.risk),
-                            relevance: Some(t.relevance),
-                            one_liner: t.one_liner,
-                            reason: t.reason,
-                            error: None,
-                        };
-                        (score, None)
+                        (score_of(work_id, t), None)
                     }
                     Err(e) => {
                         let msg = format!("{e:#}");
@@ -535,7 +549,7 @@ async fn run_scores(
         .filter_map(|e| async move { e })
         .collect()
         .await;
-    outbox.lock().unwrap_or_else(|e| e.into_inner()).send(core, true);
+    outbox.lock().unwrap_or_else(|e| e.into_inner()).send(core, true, errors.len() as u32);
     if let Some(first) = errors.first() {
         core.warn(Some(topic.id), format!("Couldn't score {} citation graph paper(s): {first}", errors.len()));
     }

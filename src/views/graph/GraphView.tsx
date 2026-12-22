@@ -12,10 +12,10 @@ import { BackToInbox, Note } from "../../components/forms/layout";
 import { usd } from "../../components/inbox/format";
 import { Button, NativeSelect } from "../../components/ui";
 import { useAiReady } from "../../hooks/useAiReady";
-import { api, errMsg, onGraphScores } from "../../lib/api";
+import { api, errMsg, isRateLimited, onGraphScores } from "../../lib/api";
 import { useApp } from "../../lib/store";
 import type { CitationGraph, GraphNode, GraphScores, InboxRef, PaperRef, ProviderConfig, TopicId } from "../../lib/types";
-import { layout } from "./layout";
+import { canExpand, layout } from "./layout";
 import { NodePanel } from "./NodePanel";
 import { CaptionNode, PaperNode, type CaptionFlowNode, type PaperFlowNode } from "./PaperNode";
 
@@ -26,20 +26,6 @@ const TRIAGE_OUT = 300;
 const MINIMAP_FROM = 25;
 
 const nodeTypes = { paper: PaperNode, caption: CaptionNode };
-
-/** A stable key for a seed, so a new seed starts a fresh view. */
-export function graphKey(seed: PaperRef): string {
-  switch (seed.kind) {
-    case "item":
-      return `item:${seed.id}`;
-    case "ref":
-      return `ref:${seed.input}`;
-    case "file":
-      return `file:${seed.path}`;
-    case "paper":
-      return `paper:${seed.paper.openalexId ?? seed.paper.local?.fileId ?? seed.paper.externalId}`;
-  }
-}
 
 /** Applies arriving scores to the graph's papers. */
 function withScores(g: CitationGraph, s: GraphScores): CitationGraph {
@@ -68,6 +54,8 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
   const [selected, setSelected] = useState<string | null>(null);
   const [pending, setPending] = useState<Set<string>>(new Set());
   const [scoreTotal, setScoreTotal] = useState(0);
+  /** Why papers of the current scoring run could not be scored, by paper. */
+  const [scoreErrors, setScoreErrors] = useState<Map<string, string>>(new Map());
   const [provider, setProvider] = useState<ProviderConfig | null>(null);
   const run = useRef(0);
   const load = useRef(0);
@@ -78,6 +66,7 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
     try {
       const res = await api.scoreGraph(t, g);
       run.current = res.run;
+      setScoreErrors(new Map());
       setGraph(res.graph);
       setPending(new Set(res.pending));
       setScoreTotal(res.pending.length);
@@ -112,6 +101,17 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
     const off = onGraphScores((s) => {
       if (s.run !== run.current) return;
       setGraph((g) => (g ? withScores(g, s) : g));
+      const failed = s.scores.filter((x) => x.error);
+      if (failed.length > 0) {
+        setScoreErrors((m) => {
+          const next = new Map(m);
+          for (const x of failed) next.set(x.workId, x.error!);
+          return next;
+        });
+      }
+      if (s.done && s.errors > 0) {
+        toast.warning(`Couldn't score ${s.errors} paper${s.errors === 1 ? "" : "s"}`, { description: "Select one to see why." });
+      }
       setPending((p) => {
         if (s.done) return new Set();
         const next = new Set(p);
@@ -158,18 +158,21 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
   const expand = async (id: string) => {
     if (!graph || loading) return;
     const node = graph.nodes.find((n) => n.id === id);
-    if (!node?.paper.openalexId) return;
+    if (!node || !canExpand(node)) return;
+    // A depth change meanwhile replaces the graph; this answer is then stale.
+    const n = ++load.current;
     setLoading("Adding the papers around it…");
     try {
       const g = await api.expandGraph(graph, id);
+      if (n !== load.current) return;
       const added = g.nodes.length - graph.nodes.length;
       setGraph(g);
       if (added === 0) toast("No more papers to add here", { description: g.truncated ? "The graph is as large as Scout shows." : undefined });
       void score(g, topicId);
     } catch (e) {
-      toast.error(errMsg(e));
+      if (n === load.current) toast.error(errMsg(e));
     } finally {
-      setLoading(null);
+      if (n === load.current) setLoading(null);
     }
   };
 
@@ -186,7 +189,7 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
   const selectedNode = graph?.nodes.find((n) => n.id === selected) ?? null;
   const title = seedNode?.paper.title ?? (seed.kind === "paper" ? seed.paper.title : "Citations");
   const local = !!seedNode?.paper.local && !seedNode.paper.openalexId;
-  const rateLimited = !!error && /HTTP 429|rate limit|budget/i.test(error);
+  const rateLimited = isRateLimited(error);
 
   return (
     <div className="flex h-full flex-col bg-bg animate-fade-in">
@@ -262,6 +265,7 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
             node={selectedNode}
             topic={topic}
             scoring={pending.has(selectedNode.id)}
+            scoreError={scoreErrors.get(selectedNode.id) ?? null}
             aiReady={ai === "ready"}
             onClose={() => setSelected(null)}
             onAdded={onAdded}

@@ -556,6 +556,8 @@ export interface GraphScores {
   scores: GraphScore[];
   /** The run is over: finished, stopped or failed. */
   done: boolean;
+  /** Papers of the run that could not be scored (set when done). */
+  errors: number;
 }
 
 export interface GraphScore {

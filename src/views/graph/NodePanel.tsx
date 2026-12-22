@@ -6,13 +6,16 @@ import { exploreCitations, followSource, newTopicFromPaper, openLink, refreshIte
 import { itemDate, longDate } from "../../components/inbox/format";
 import { Button, ScorePill, Spinner } from "../../components/ui";
 import { api, errMsg } from "../../lib/api";
+import { useApp } from "../../lib/store";
 import type { GraphNode, InboxRef, ItemId, Topic } from "../../lib/types";
+import { canExpand } from "./layout";
 
 /** Details and actions for the paper selected on the canvas. */
 export function NodePanel({
   node,
   topic,
   scoring,
+  scoreError,
   aiReady,
   onClose,
   onAdded,
@@ -21,12 +24,15 @@ export function NodePanel({
   topic: Topic | null;
   /** The paper is being scored. */
   scoring: boolean;
+  /** Why the paper could not be scored in the latest run. */
+  scoreError: string | null;
   aiReady: boolean;
   onClose: () => void;
   /** The paper became an item of `topic`. */
   onAdded: (node: GraphNode, ref: InboxRef) => void;
 }) {
   const [adding, setAdding] = useState(false);
+  const hasTopics = useApp((s) => s.topics.length > 0);
   const p = node.paper;
   const date = itemDate(p.published);
   const when = date ? longDate(date) : p.year ? String(p.year) : "";
@@ -76,8 +82,16 @@ export function NodePanel({
           {scoring && <Spinner className="h-3 w-3 text-muted" />}
         </div>
         {node.value == null && !scoring && (
-          <p className="mt-2 text-[12px] text-faint">
-            {!topic ? "Pick a topic to score this paper." : aiReady ? "Not scored yet." : "Set up an AI provider to score this paper."}
+          <p className="selectable mt-2 break-words text-[12px] text-faint">
+            {!topic
+              ? hasTopics
+                ? "Pick a topic to score this paper."
+                : "Create a topic to score these papers."
+              : scoreError
+                ? `Couldn't score this paper: ${scoreError}`
+                : aiReady
+                  ? "Not scored yet."
+                  : "Set up an AI provider to score this paper."}
           </p>
         )}
 
@@ -124,7 +138,7 @@ export function NodePanel({
             New topic from this paper
           </Button>
         </div>
-        {p.openalexId && <p className="mt-2 text-[11.5px] text-faint">Double-click a paper to add the papers around it.</p>}
+        {canExpand(node) && <p className="mt-2 text-[11.5px] text-faint">Double-click a paper to add the papers around it.</p>}
 
         <AbstractDisclosure abstract={p.abstract} />
       </div>

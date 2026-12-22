@@ -34,7 +34,7 @@ Scout is a single desktop process built with [Tauri 2](https://v2.tauri.app). A 
 | `src/lib/store.ts` | App state (zustand): current route, selection, filters, topics, settings, scan status. |
 | `src/components/ui.tsx` | Shared UI primitives (buttons, inputs, dialogs, score pills, ...). |
 | `src/styles/index.css` | Design tokens for the light and dark themes. |
-| `src/views/` | Screens: onboarding, inbox, topic editor, citation graph (`views/graph/`, drawn with React Flow), settings (AI, notifications, usage). |
+| `src/views/` | Screens: onboarding, inbox, topic editor, citation graph (`views/graph/`, drawn with [React Flow](https://reactflow.dev) by xyflow, MIT; its in-canvas attribution link is hidden because it would open inside the app window, so it is credited here; the view loads lazily, keeping React Flow out of the startup bundle), settings (AI, notifications, usage). |
 | `src-tauri/src/models.rs` | All shared data types, serialized as camelCase JSON. |
 | `src-tauri/src/events.rs` | The `EventSink` trait used to report progress to the UI or to stdout. |
 | `src-tauri/src/commands.rs` | The Tauri commands behind `api.ts`. |

@@ -23,8 +23,9 @@ export interface Caption {
   y: number;
 }
 
-export function columnLabel(level: number): string {
-  if (level === 0) return "Seed";
+/** `count` is the number of papers in the column: the seed's column fills up from depth 2 on. */
+export function columnLabel(level: number, count = 1): string {
+  if (level === 0) return count === 1 ? "Seed" : "Same generation";
   const side = level < 0 ? "Cites" : "Cited by";
   return Math.abs(level) === 1 ? side : `${side} · ${Math.abs(level)} steps`;
 }
@@ -55,7 +56,13 @@ export function layout(graph: CitationGraph): { placed: Placed[]; captions: Capt
     const x = level * COL_STEP;
     const start = -((col.length - 1) * ROW_STEP) / 2;
     col.forEach((node, i) => placed.push({ node, x, y: start + i * ROW_STEP - NODE_H / 2 }));
-    captions.push({ level, label: columnLabel(level), x, y: top - NODE_H / 2 - CAPTION_GAP });
+    captions.push({ level, label: columnLabel(level, col.length), x, y: top - NODE_H / 2 - CAPTION_GAP });
   }
   return { placed, captions };
+}
+
+/** Whether double-clicking a paper can add the papers around it: it is on OpenAlex, or it is
+ *  a PDF whose references were found there. */
+export function canExpand(n: GraphNode): boolean {
+  return !!n.paper.openalexId || n.paper.referencedWorks.length > 0;
 }

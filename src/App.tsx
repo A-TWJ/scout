@@ -1,8 +1,9 @@
 // Routes between the inbox and the views owned by the settings UI.
 import * as RTooltip from "@radix-ui/react-tooltip";
-import { useEffect, useRef } from "react";
+import { Suspense, lazy, useEffect, useRef } from "react";
 import { Toaster, toast } from "sonner";
 import { AppShell } from "./components/layout/AppShell";
+import { Spinner } from "./components/ui";
 import { DropOverlay } from "./components/layout/DropOverlay";
 import { UpdateDialog, showUpdate } from "./components/layout/UpdateDialog";
 import { useBackendEvents } from "./hooks/useBackendEvents";
@@ -11,11 +12,14 @@ import { useGlobalHotkeys } from "./hooks/useHotkeys";
 import { useTheme } from "./hooks/useTheme";
 import { api, errMsg } from "./lib/api";
 import { useApp } from "./lib/store";
-import GraphView, { graphKey } from "./views/graph/GraphView";
+import { graphKey } from "./views/graph/graphKey";
 import InboxView from "./views/inbox/InboxView";
 import Onboarding from "./views/onboarding/Onboarding";
 import SettingsView from "./views/settings/SettingsView";
 import TopicEditor from "./views/topic/TopicEditor";
+
+// The citation graph brings React Flow, loaded the first time a graph is opened.
+const GraphView = lazy(() => import("./views/graph/GraphView"));
 
 export default function App() {
   const route = useApp((s) => s.route);
@@ -34,7 +38,17 @@ export default function App() {
           {route.name === "settings" && <SettingsView initialTab={route.tab} />}
           {route.name === "topic-editor" && <TopicEditor topicId={route.topicId} />}
           {route.name === "inbox" && <InboxView />}
-          {route.name === "graph" && <GraphView key={graphKey(route.seed)} topicId={route.topicId} seed={route.seed} />}
+          {route.name === "graph" && (
+            <Suspense
+              fallback={
+                <div className="flex h-full items-center justify-center text-muted">
+                  <Spinner />
+                </div>
+              }
+            >
+              <GraphView key={graphKey(route.seed)} topicId={route.topicId} seed={route.seed} />
+            </Suspense>
+          )}
         </AppShell>
       )}
       <UpdateDialog />
