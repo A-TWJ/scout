@@ -93,7 +93,7 @@ export function ReaderEmpty({ hasItems }: { hasItems: boolean }) {
       </div>
       <div className="mt-6 text-[14px] font-semibold text-fg">{hasItems ? "Select an item to read" : "Nothing to read yet"}</div>
       <div className="mt-1 max-w-[300px] text-[12.5px] leading-snug text-muted">
-        {hasItems ? "Scores, the summary and red flags open here." : "Scan a topic and the best finds will show up in the list."}
+        {hasItems ? "Scores, the summary and red flags open here." : "Scan a topic or find a paper, and it shows up in the list."}
       </div>
       <div className="mt-6 grid grid-cols-[auto_auto] gap-x-4 gap-y-1.5 text-left text-[12px] text-muted">
         <span className="flex gap-1">

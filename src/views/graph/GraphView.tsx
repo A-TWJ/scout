@@ -13,7 +13,7 @@ import { usd } from "../../components/inbox/format";
 import { Button, NativeSelect } from "../../components/ui";
 import { useAiReady } from "../../hooks/useAiReady";
 import { api, errMsg, isRateLimited, onGraphScores } from "../../lib/api";
-import { useApp } from "../../lib/store";
+import { placeLabel, useApp, usePlaces } from "../../lib/store";
 import type { CitationGraph, GraphNode, GraphScores, InboxRef, PaperRef, ProviderConfig, TopicId } from "../../lib/types";
 import { canExpand, layout } from "./layout";
 import { NodePanel } from "./NodePanel";
@@ -41,11 +41,14 @@ function withScores(g: CitationGraph, s: GraphScores): CitationGraph {
 }
 
 export default function GraphView({ topicId: routeTopic, seed }: { topicId: TopicId | null; seed: PaperRef }) {
-  const topics = useApp((s) => s.topics);
+  // Papers are scored for a topic, or on their own merits for My papers.
+  const topics = usePlaces();
   const selectedTopic = useApp((s) => s.selectedTopicId);
   const activeProvider = useApp((s) => s.settings?.activeProvider ?? null);
   const ai = useAiReady();
-  const [topicId, setTopicId] = useState<TopicId | null>(routeTopic ?? selectedTopic ?? topics[0]?.id ?? null);
+  const [topicId, setTopicId] = useState<TopicId | null>(
+    () => routeTopic ?? selectedTopic ?? (topics.find((t) => t.kind === "topic") ?? topics[0])?.id ?? null,
+  );
   const topic = topics.find((t) => t.id === topicId) ?? null;
   const [depth, setDepth] = useState(1);
   const [graph, setGraph] = useState<CitationGraph | null>(null);
@@ -229,11 +232,11 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
           options={[1, 2, 3].map((d) => ({ value: d, label: String(d) }))}
           className="shrink-0"
         />
-        {routeTopic == null && topics.length > 0 && (
+        {routeTopic == null && topics.length > 1 && (
           <NativeSelect
             value={topicId == null ? "" : String(topicId)}
             onChange={(v) => changeTopic(Number(v))}
-            options={topics.map((t) => ({ value: String(t.id), label: `${t.icon ? `${t.icon} ` : ""}${t.name}` }))}
+            options={topics.map((t) => ({ value: String(t.id), label: placeLabel(t) }))}
             className="!h-7 w-44 shrink-0 text-[12.5px]"
           />
         )}

@@ -11,23 +11,27 @@ import { useItemRows } from "../../hooks/useItemRows";
 import { useListKeyboard } from "../../hooks/useListKeyboard";
 import { useNow } from "../../hooks/useNow";
 import { useSelection } from "../../hooks/useSelection";
-import { useApp } from "../../lib/store";
+import { useUi } from "../../hooks/useUi";
+import { placeLabel, useApp, usePlaces } from "../../lib/store";
 import type { ItemRow } from "../../lib/types";
 
 export default function ItemList() {
   const { rows, loading, error, truncated } = useItemRows();
   const busyItems = useApp((s) => s.busyItems);
-  const topics = useApp((s) => s.topics);
+  const all = usePlaces();
   const selectedTopicId = useApp((s) => s.selectedTopicId);
+  const search = useApp((s) => s.filter.search ?? "");
   const { selection, selectedSet, focusedId, targets, focus, onRowClick } = useSelection(rows);
   const now = useNow(60_000);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const busy = useMemo(() => new Set(busyItems), [busyItems]);
-  // Label rows with their topic only when several topics are mixed in the list.
+  // Label rows with their topic (or My papers) only when several are mixed in the list.
+  // My papers counts once it holds a paper.
+  const mixed = useApp((s) => s.topics.length + (s.stats.some((x) => x.topicId === s.library?.id && x.total > 0) ? 1 : 0) > 1);
   const topicLabels = useMemo(
-    () => (selectedTopicId == null && topics.length > 1 ? new Map(topics.map((t) => [t.id, `${t.icon ? `${t.icon} ` : ""}${t.name}`])) : null),
-    [selectedTopicId, topics],
+    () => (selectedTopicId == null && mixed ? new Map(all.map((t) => [t.id, placeLabel(t)])) : null),
+    [selectedTopicId, mixed, all],
   );
 
   const virtualizer = useVirtualizer({
@@ -81,6 +85,14 @@ export default function ItemList() {
           </div>
           {truncated && (
             <div className="px-4 py-3 text-center text-[11.5px] text-faint">Showing the first {rows.length} items. Narrow the filter to see more.</div>
+          )}
+          {search && (
+            <div className="px-4 py-3 text-center text-[11.5px] text-faint">
+              Not here?{" "}
+              <button className="font-medium text-muted underline underline-offset-2 hover:text-fg" onClick={() => useUi.getState().setFindPaper(search)}>
+                Find “{search.length > 40 ? `${search.slice(0, 40)}…` : search}” online
+              </button>
+            </div>
           )}
         </div>
       </ItemContextMenu>

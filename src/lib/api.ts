@@ -46,7 +46,10 @@ import type {
 
 export const api = {
   // ---- topics
+  /** The topics the user follows; My papers is not among them. */
   listTopics: () => invoke<Topic[]>("list_topics"),
+  /** My papers: where papers saved without a topic are kept. */
+  getLibrary: () => invoke<Topic>("get_library"),
   getTopic: (id: TopicId) => invoke<Topic>("get_topic", { id }),
   /** Insert (id 0) or update. Returns the saved topic. */
   saveTopic: (topic: Topic) => invoke<Topic>("save_topic", { topic }),

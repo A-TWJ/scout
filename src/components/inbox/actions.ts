@@ -7,8 +7,8 @@ import { toast } from "sonner";
 import { useUi } from "../../hooks/useUi";
 import { api, errMsg } from "../../lib/api";
 import { confirmDestructive } from "../forms/confirm";
-import { useApp } from "../../lib/store";
-import type { ExportFormat, Feedback, FollowKind, ItemId, ItemStatus, Paper, PaperRef, TopicId, ZoteroSendResult } from "../../lib/types";
+import { placeOf, useApp } from "../../lib/store";
+import type { ExportFormat, Feedback, FollowKind, ItemId, ItemStatus, Paper, PaperRef, Topic, TopicId, ZoteroSendResult } from "../../lib/types";
 
 async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
   try {
@@ -66,7 +66,7 @@ export async function setFeedback(ids: ItemId[], feedback: Feedback | null) {
   refreshItems();
   if (feedback === "down") {
     toast("Marked not relevant", {
-      description: "Scout uses this to calibrate future scores for this topic.",
+      description: "Scout uses this to calibrate future scores.",
       action: { label: "Archive", onClick: () => void setStatus(ids, "archived") },
     });
   }
@@ -187,9 +187,15 @@ export async function sendStarredToZotero(topicId: TopicId | null) {
 // ---------------------------------------------------------------- topics & scanning
 
 export async function scanNow(topicId: TopicId | null) {
-  const ok = await attempt(() => api.scanNow(topicId));
+  // My papers is never scanned: from there, scanning means every topic.
+  const topics = useApp.getState().topics;
+  if (topics.length === 0) {
+    toast("No topics to scan yet", { description: "A scan fetches new items for your topics. Create one, or find a paper to read it now." });
+    return;
+  }
+  const topic = topics.find((t) => t.id === topicId);
+  const ok = await attempt(() => api.scanNow(topic?.id ?? null));
   if (ok === undefined) return;
-  const topic = topicId == null ? null : useApp.getState().topics.find((t) => t.id === topicId);
   toast(topic ? `Scanning ${topic.name}` : "Scanning all topics");
 }
 
@@ -216,17 +222,22 @@ export function showItem(topicId: TopicId, itemId: ItemId) {
   useUi.getState().setSelection([itemId], itemId);
 }
 
-/** Adds a found paper to a topic and shows it there; `localPath` is a PDF from the user's
- *  computer to keep as its document. Resolves true on success. */
+/** Adds a found paper to a topic, or to My papers, and shows it there; `localPath` is a PDF
+ *  from the user's computer to keep as its document. Resolves true on success. */
 export async function addPaper(topicId: TopicId, paper: Paper, localPath: string | null = null): Promise<boolean> {
   const id = await attempt(() => api.addPaper(topicId, paper, localPath));
   if (id === undefined) return false;
-  const topic = useApp.getState().topics.find((t) => t.id === topicId);
+  const topic = placeOf(useApp.getState(), topicId);
   refreshItems();
   showItem(topicId, id);
-  toast.success(topic ? `Added to ${topic.name}` : "Paper added", { description: paper.title });
+  toast.success(topic ? addedTo(topic) : "Paper added", { description: paper.title });
   return true;
 }
+
+/** "Save to My papers", "Add to <topic>". */
+export const addTo = (place: Topic) => `${place.kind === "library" ? "Save" : "Add"} to ${place.name}`;
+/** "Saved to My papers", "Added to <topic>". */
+export const addedTo = (place: Topic) => `${place.kind === "library" ? "Saved" : "Added"} to ${place.name}`;
 
 /** Whether the screen may change: no topic editor with unsaved changes is open, or the user
  *  chose to discard them. */

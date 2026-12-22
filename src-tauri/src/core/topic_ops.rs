@@ -2,12 +2,14 @@
 
 use std::sync::Arc;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 
 use super::app::{now, Core};
 use super::db::{config, items, topics};
 use super::{export, follow, papers, providers, scheduler};
-use crate::models::{Paper, PaperRef, SourceInfo, Topic, TopicFromPaper, TopicId, TopicSuggestion};
+use crate::models::{
+    Paper, PaperRef, SourceInfo, Topic, TopicFromPaper, TopicId, TopicKind, TopicSuggestion, LIBRARY_NAME,
+};
 
 /// Reactions needed before suggesting changes to a topic.
 pub const MIN_FEEDBACK_FOR_SUGGESTIONS: usize = 5;
@@ -56,11 +58,28 @@ pub fn normalize(mut t: Topic) -> Result<Topic> {
     Ok(t)
 }
 
+/// "My papers", created on first use.
+pub async fn library(core: &Arc<Core>) -> Result<Topic> {
+    core.db.call(|c| topics::library(c, now())).await
+}
+
 pub async fn save(core: &Arc<Core>, topic: Topic) -> Result<Topic> {
-    let t = normalize(topic)?;
+    let mut t = normalize(topic)?;
+    // Only Scout makes "My papers": whatever is saved, imported or drafted is a topic.
+    t.kind = TopicKind::Topic;
     let is_new = t.id == 0;
-    let saved =
-        core.db.call(move |c| if t.id == 0 { topics::insert(c, &t, now()) } else { topics::update(c, &t) }).await?;
+    let saved = core
+        .db
+        .call(move |c| {
+            if t.id == 0 {
+                return topics::insert(c, &t, now());
+            }
+            if topics::get(c, t.id)?.is_some_and(|old| old.is_library()) {
+                bail!("{LIBRARY_NAME} isn't a topic: it has no sources or settings.");
+            }
+            topics::update(c, &t)
+        })
+        .await?;
     if is_new {
         core.info(Some(saved.id), format!("Topic created: {}", saved.name));
     }
@@ -70,7 +89,14 @@ pub async fn save(core: &Arc<Core>, topic: Topic) -> Result<Topic> {
 }
 
 pub async fn delete(core: &Arc<Core>, id: TopicId) -> Result<()> {
-    core.db.call(move |c| topics::delete(c, id)).await?;
+    core.db
+        .call(move |c| {
+            if topics::get(c, id)?.is_some_and(|t| t.is_library()) {
+                bail!("{LIBRARY_NAME} can't be deleted. Delete the papers in it instead.");
+            }
+            topics::delete(c, id)
+        })
+        .await?;
     scheduler::refresh_next(core).await;
     core.sink.items_changed(None);
     core.info(None, "Topic deleted.");

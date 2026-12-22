@@ -71,7 +71,9 @@ pub fn registry() -> Vec<SourceInfo> {
 }
 
 pub use download::MAX_DOC_BYTES;
-pub use follow::{arxiv_doi, followed_key, item_work_ref, parse_work_ref, source_config as follow_source, WorkRef};
+pub use follow::{
+    arxiv_doi, doi_in_link, followed_key, item_work_ref, parse_work_ref, source_config as follow_source, WorkRef,
+};
 pub use openalex::{WorkRecord, IDS_PER_REQUEST};
 pub use util::known_id_from_url;
 

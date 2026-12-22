@@ -32,6 +32,12 @@ pub async fn list_topics(core: St<'_>) -> Res<Vec<Topic>> {
     core.db.call(|c| topics::list(c)).await.map_err(err)
 }
 
+/// "My papers": where papers saved without a topic are kept. Not part of `list_topics`.
+#[tauri::command]
+pub async fn get_library(core: St<'_>) -> Res<Topic> {
+    topic_ops::library(&core).await.map_err(err)
+}
+
 #[tauri::command]
 pub async fn get_topic(core: St<'_>, id: TopicId) -> Res<Topic> {
     core.db.call(move |c| topics::require(c, id)).await.map_err(err)

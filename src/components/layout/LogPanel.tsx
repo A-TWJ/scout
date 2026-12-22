@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useUi } from "../../hooks/useUi";
 import { api, errMsg } from "../../lib/api";
-import { useApp } from "../../lib/store";
+import { usePlaces } from "../../lib/store";
 import type { LogEntry } from "../../lib/types";
 import { clockTime, toMs } from "../inbox/format";
 import { cx } from "../ui";
@@ -23,7 +23,7 @@ export function LogPanel() {
   const setOpen = useUi((s) => s.setLogOpen);
   const logs = useUi((s) => s.logs);
   const clearLocal = useUi((s) => s.clearLogs);
-  const topics = useApp((s) => s.topics);
+  const topics = usePlaces();
   const [level, setLevel] = useState<Level>("all");
   const [q, setQ] = useState("");
   const scroller = useRef<HTMLDivElement>(null);

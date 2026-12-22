@@ -135,9 +135,23 @@ On a paper (an item with a DOI, arXiv, OpenAlex, PubMed or Semantic Scholar id),
 
 ## Finding a paper
 
-**Find a paper** looks up one paper on OpenAlex and adds it to a topic. Open it from the command palette (**Find a paper online**, or type a few words and pick **Find paper "…" online**), or from **Search online for "…"** when an inbox search finds nothing. Type a DOI, an arXiv id, an OpenAlex id, a link that contains a DOI or arXiv id, or words from the title. An id finds that one paper; title words list the 10 most relevant matches, with authors, venue, year, abstract and citation count.
+**Find a paper** looks up one paper on OpenAlex. Type a DOI, an arXiv id, an OpenAlex id, a link that contains a DOI or arXiv id, or words from the title. An id finds that one paper; title words list the 10 most relevant matches, with authors, venue, year, abstract and citation count.
 
-Papers already in one of your topics show **In <topic>** with their Value score; click it to open the item. **Add to <topic>** adds the paper as a new item (labelled **Found by search**), triaged like any new item when the topic has auto triage on. The **…** menu offers **New topic from this paper**, **Explore citations**, **Open link** and **Follow new citations in** one of your topics.
+Open it from:
+
+- **the inbox search box.** The list below it shows what Scout already has, also when you paste a DOI, an arXiv id or a link. Press **Enter** (or click **Find online**) to look the same text up on OpenAlex. **Find "…" online** under the results and in the empty list does the same.
+- **the + next to My papers** in the sidebar.
+- **the command palette**: **Find a paper online**, or type something and pick **Find paper "…" online**. A DOI, arXiv id or link puts that row first.
+
+Papers Scout already has show **In <topic>** with their Value score; click it to open the item. The button next to a paper adds it where you are: **Add to <topic>** when you came from a topic (or have only one), **Save to My papers** when you came from My papers or have several topics and none selected. The arrow beside it lists the other places. The paper becomes a new item (labelled **Found by search**), triaged like any new item when the topic has auto triage on. The **…** menu offers **New topic from this paper**, **Explore citations**, **Open link** and **Follow new citations in** one of your topics.
+
+### My papers: papers without a topic
+
+You don't need a topic to work with a paper. **My papers**, in the sidebar, holds the papers you saved yourself. Find a paper or drop a PDF, click **Save to My papers**, and you can read it, open its document, triage it, run a deep analysis, ask questions about it, explore its citations, send it to Zotero and export it, exactly as in a topic.
+
+My papers has no sources, scans or notifications, and nothing to set up. Since there is no topic to match, Scout scores these papers on their own merits: **Value** is what an expert in the paper's own field gains from reading it, **Risk** is the same credibility risk as everywhere else, and there is no Relevance score. Thumbs up and down still calibrate the Value of the papers you save later.
+
+To keep up with what follows from a saved paper, open its **Follow** menu: **New topic from this paper** drafts a topic around it, and **Follow its new citations in** adds the paper's citations as a source of a topic you already have.
 
 ### Papers from PDFs on your computer
 
@@ -147,17 +161,17 @@ Drop a PDF anywhere on Scout's window, or click **Open a PDF…** in Find a pape
 - **Not found online**: the paper is described by what Scout read from the PDF, which can be rough. **Search by title** searches OpenAlex for the PDF's title, to pick the paper yourself.
 - **Couldn't reach OpenAlex**: Scout is offline or OpenAlex refused the request (for example its rate limit). **Try again** asks once more; when the limit is the problem, **Add an OpenAlex key** opens Settings.
 
-When you add it to a topic, Scout copies the PDF into the topic's documents folder as the item's document, so deep analysis and questions read it without downloading anything. Your original file is left alone. The item is labelled **Your files**. The same file read twice is recognised as the same paper.
+When you save it to My papers or add it to a topic, Scout copies the PDF into that place's documents folder as the item's document, so deep analysis and questions read it without downloading anything. Your original file is left alone. The item is labelled **Your files**. The same file read twice is recognised as the same paper.
 
 ## Exploring citations
 
-A **citation graph** shows a paper with the papers it cites on its left and the papers citing it on its right, each scored for one of your topics. Open it with **Citations** in the reader's header, **Explore citations** in a paper's right-click menu or in Find a paper, or **Explore citations of "…"** in the command palette for the selected item.
+A **citation graph** shows a paper with the papers it cites on its left and the papers citing it on its right, each scored for one of your topics, or on its own merits for My papers. Open it with **Citations** in the reader's header, **Explore citations** in a paper's right-click menu or in Find a paper, or **Explore citations of "…"** in the command palette for the selected item.
 
 - **Depth** 1 shows the 10 most cited papers it cites and the 10 most cited papers citing it. Depth 2 and 3 add up to 25 papers per level around the papers just added. A graph holds at most 80 papers; when some are left out, the status line says **showing the most cited**.
 - **Double-click** a paper to add the papers around it. Click a paper to see its details, scores and the reason for them, and to **Add to <topic>**, **Explore from here** (a new graph starting from it), **Follow new citations** or start a **New topic from this paper**.
 - Columns are sorted by Value, then by citations. Papers already in your inbox are marked.
 
-**Scores.** Papers that are already items of the topic show their scores. The others are scored in the background with the topic's triage, the same cheap call used for new items (title, authors, venue, abstract), as long as an AI provider is set up. The status line shows the progress and an estimated cost; **Stop** ends it. When some papers can't be scored, Scout says how many; select one to see why. Each paper is scored once per topic: opening the graph again, or adding the paper to the topic later, reuses that score. When you open the graph from outside a topic, pick the topic to score for in the header.
+**Scores.** Papers that are already items of the topic show their scores. The others are scored in the background with the topic's triage, the same cheap call used for new items (title, authors, venue, abstract), as long as an AI provider is set up. The status line shows the progress and an estimated cost; **Stop** ends it. When some papers can't be scored, Scout says how many; select one to see why. Each paper is scored once per topic: opening the graph again, or adding the paper to the topic later, reuses that score. When you open the graph from outside a topic, pick what to score for in the header: one of your topics, or My papers. Without any topic, the graph is scored for My papers.
 
 **From a PDF.** For a PDF that OpenAlex knows, the graph is the same as for any paper. For one it doesn't know, Scout can only show what the PDF cites: references that give a DOI or arXiv id are looked up on OpenAlex, and the status line says how many were found and how many were not. Papers citing it can't be found.
 

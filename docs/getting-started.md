@@ -38,6 +38,8 @@ Scout's AI turns this into a full draft:
 
 Review the draft, use **Preview** on a source to see what it would fetch, change whatever you like and save. Everything about topics: [topics.md](topics.md).
 
+Only want to read a paper or two? You can skip the topic. Type the paper's title, DOI or link in the inbox search box and press **Enter**, or drop a PDF on the window, then **Save to My papers**. See [My papers](topics.md#my-papers-papers-without-a-topic).
+
 ## 4. Scan
 
 Press **Scan now**. Scout collects new items from every source, removes duplicates and items matching an excluded keyword, and triages each one. Watch the progress at the top of the window. After that, the topic is scanned automatically on its schedule (every 6 hours by default) as long as Scout is running, including when it sits in the tray.

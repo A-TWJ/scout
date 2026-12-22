@@ -64,7 +64,11 @@ pub async fn scan(topic: Option<TopicId>) -> Result<i32> {
     let core = open_core()?;
     let ids: Vec<TopicId> = match topic {
         Some(id) => {
-            core.db.call(move |c| topics::require(c, id)).await.map_err(|_| anyhow!("No topic with id {id}."))?;
+            // "My papers" has an id but is no topic: it has nothing to scan.
+            let found = core.db.call(move |c| topics::get(c, id)).await?;
+            if !found.is_some_and(|t| !t.is_library()) {
+                return Err(anyhow!("No topic with id {id}."));
+            }
             vec![id]
         }
         None => {

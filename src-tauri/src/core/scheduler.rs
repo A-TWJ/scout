@@ -155,8 +155,11 @@ fn queue_unless_running(core: &Core, id: TopicId) {
 pub async fn scan_now(core: &Arc<Core>, topic: Option<TopicId>) -> Result<()> {
     match topic {
         Some(id) => {
-            if core.db.call(move |c| topics::get(c, id)).await?.is_none() {
+            let Some(topic) = core.db.call(move |c| topics::get(c, id)).await? else {
                 return Err(anyhow!("Topic not found."));
+            };
+            if topic.is_library() {
+                return Err(anyhow!("{} has nothing to scan: scans fetch new items for topics.", topic.name));
             }
             queue_unless_running(core, id);
         }

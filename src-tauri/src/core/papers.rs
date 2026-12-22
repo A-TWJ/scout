@@ -5,8 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
-use once_cell::sync::Lazy;
-use regex::Regex;
 use sha2::{Digest, Sha256};
 
 use super::app::{now, Core};
@@ -32,8 +30,6 @@ const TITLE_MATCHES: usize = 5;
 /// Share of title words two titles must have in common to name the same paper.
 const SAME_TITLE: f64 = 0.9;
 
-static DOI_IN_URL_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"10\.\d{4,9}/[^\s?#]+").expect("valid regex"));
-
 pub fn paper_of(w: WorkRecord) -> Paper {
     Paper {
         item: w.item,
@@ -53,12 +49,10 @@ fn query_ref(input: &str) -> Result<WorkRef> {
     let work = sources::parse_work_ref(input)
         .ok_or_else(|| anyhow!("Enter a DOI, arXiv id, link or words from the title."))?;
     match work {
-        WorkRef::Title(t) if t.starts_with("http://") || t.starts_with("https://") => {
-            match DOI_IN_URL_RE.find(&t).and_then(|m| util::normalize_doi(m.as_str())) {
-                Some(doi) => Ok(WorkRef::Doi(doi)),
-                None => bail!("This link names no DOI or arXiv id. Search by the paper's title instead."),
-            }
-        }
+        WorkRef::Title(t) if t.starts_with("http://") || t.starts_with("https://") => match sources::doi_in_link(&t) {
+            Some(doi) => Ok(WorkRef::Doi(doi)),
+            None => bail!("This link names no DOI or arXiv id. Search by the paper's title instead."),
+        },
         w => Ok(w),
     }
 }

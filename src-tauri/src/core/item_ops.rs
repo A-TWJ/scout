@@ -19,7 +19,7 @@ const PREVIEW_MAX: u32 = 10;
 const PREVIEW_TIMEOUT: Duration = Duration::from_secs(60);
 
 async fn topic_names(core: &Arc<Core>) -> Result<HashMap<TopicId, String>> {
-    let list = core.db.call(|c| topics::list(c)).await?;
+    let list = core.db.call(|c| topics::list_all(c)).await?;
     Ok(list.into_iter().map(|t| (t.id, t.name)).collect())
 }
 

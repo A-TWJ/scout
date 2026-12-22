@@ -22,10 +22,25 @@ fn decode((id, json, created_at, last_scan): (TopicId, String, i64, Option<i64>)
     t
 }
 
-pub fn list(c: &Connection) -> Result<Vec<Topic>> {
+/// Every topic row, "My papers" included.
+pub fn list_all(c: &Connection) -> Result<Vec<Topic>> {
     let mut st = c.prepare("SELECT id, json, created_at, last_scan FROM topics ORDER BY id")?;
     let rows = st.query_map([], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows.into_iter().map(decode).collect())
+}
+
+/// The topics the user follows. "My papers" is not one of them: it is never scanned,
+/// edited or deleted (see [`library`]).
+pub fn list(c: &Connection) -> Result<Vec<Topic>> {
+    Ok(list_all(c)?.into_iter().filter(|t| !t.is_library()).collect())
+}
+
+/// "My papers", created the first time it is asked for.
+pub fn library(c: &Connection, now: i64) -> Result<Topic> {
+    match list_all(c)?.into_iter().find(Topic::is_library) {
+        Some(t) => Ok(t),
+        None => insert(c, &Topic::library(), now),
+    }
 }
 
 pub fn get(c: &Connection, id: TopicId) -> Result<Option<Topic>> {

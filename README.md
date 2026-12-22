@@ -19,7 +19,8 @@ Scout is a desktop app that keeps up with a field so you don't have to. Describe
 
 - **Plain-language topics.** One sentence in, a complete topic out: reader profile, keywords, excluded keywords, sources and scoring criteria. Edit anything, preview any source before saving.
 - **13 kinds of sources.** arXiv, OpenAlex, Semantic Scholar, PubMed, Crossref, RSS/Atom, Google News, Hacker News, Reddit, GitHub (repository search and releases) and YouTube, plus following a paper's new citations or an author's new work.
-- **Find any paper.** Look a paper up on OpenAlex by DOI, arXiv id, link or title, or drop a PDF from your computer on the window, and add it to a topic. Or start a whole topic from one paper.
+- **Find any paper.** Look a paper up on OpenAlex by DOI, arXiv id, link or title, right from the inbox search, or drop a PDF from your computer on the window. Add it to a topic, or start a whole topic from it.
+- **Papers without a topic.** Just want to read one paper? Save it to **My papers** and score it, analyze it, ask questions about it and explore its citations, with nothing to set up.
 - **Citation graphs.** See the papers a paper cites and the papers citing it, a few levels deep, each scored for your topic.
 - **Two-stage scoring.** Cheap triage of every new item (relevance, Value, Risk, a one-liner and tags), then deep analysis of the full document on demand or automatically: TL;DR, key points, claims, red flags, a risk breakdown, questions to verify and a read priority.
 - **Bring your own AI.** Anthropic Claude, OpenAI, OpenRouter, Ollama, LM Studio or any OpenAI-compatible endpoint, with separate models for triage and deep analysis.

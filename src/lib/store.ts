@@ -1,5 +1,6 @@
 // Global UI state shared by all views.
 
+import { useMemo } from "react";
 import { create } from "zustand";
 import { api } from "./api";
 import type { ItemFilter, ItemId, PaperRef, ScanStatus, Settings, Topic, TopicId, TopicStats } from "./types";
@@ -20,7 +21,10 @@ export interface PaperStart {
 
 interface AppState {
   route: Route;
+  /** The topics the user follows. */
   topics: Topic[];
+  /** My papers: papers saved without a topic. Selected and listed like a topic, never scanned or edited. */
+  library: Topic | null;
   stats: TopicStats[];
   settings: Settings | null;
   scan: ScanStatus | null;
@@ -55,6 +59,7 @@ interface AppState {
 export const useApp = create<AppState>((set, get) => ({
   route: { name: "inbox" },
   topics: [],
+  library: null,
   stats: [],
   settings: null,
   scan: null,
@@ -76,7 +81,12 @@ export const useApp = create<AppState>((set, get) => ({
     set({ topicFromPaper: { ref, localPath }, route: { name: "topic-editor", topicId: null } }),
   clearTopicFromPaper: () => set({ topicFromPaper: null }),
 
-  loadTopics: async () => set({ topics: await api.listTopics() }),
+  loadTopics: async () => {
+    // My papers is loaded on its own, so the topics show even if it can't be.
+    const library = api.getLibrary().catch(() => get().library);
+    set({ topics: await api.listTopics() });
+    set({ library: await library });
+  },
   loadStats: async () => set({ stats: await api.topicStats() }),
   loadSettings: async () => set({ settings: await api.getSettings() }),
   updateSettings: async (patch) => {
@@ -86,6 +96,23 @@ export const useApp = create<AppState>((set, get) => ({
     set({ settings: saved });
   },
 }));
+
+/** Everywhere an item can be: My papers first, then the topics. */
+export const places = (s: Pick<AppState, "topics" | "library">): Topic[] => (s.library ? [s.library, ...s.topics] : s.topics);
+
+/** The topic, or My papers, with this id. */
+export const placeOf = (s: Pick<AppState, "topics" | "library">, id: TopicId | null | undefined): Topic | undefined =>
+  id == null ? undefined : s.library?.id === id ? s.library : s.topics.find((t) => t.id === id);
+
+/** "📚 My papers": a topic's name with its icon. */
+export const placeLabel = (t: Topic) => `${t.icon ? `${t.icon} ` : ""}${t.name}`;
+
+/** My papers and the topics, for lists and menus. */
+export function usePlaces(): Topic[] {
+  const topics = useApp((s) => s.topics);
+  const library = useApp((s) => s.library);
+  return useMemo(() => places({ topics, library }), [topics, library]);
+}
 
 /** Apply Settings.theme to <html>. Call on load and when settings change. */
 export function applyTheme(theme: Settings["theme"] | undefined) {

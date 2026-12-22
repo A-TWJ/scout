@@ -2,6 +2,7 @@ import * as DM from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronDown, FilePlus2, Quote, RefreshCw, UserPlus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, errMsg } from "../../../lib/api";
+import { useApp } from "../../../lib/store";
 import type { FollowKind, FollowTargets, Item } from "../../../lib/types";
 import { menuContent, menuItem, menuLabel, menuSeparator } from "../../layout/menu";
 import { Spinner } from "../../ui";
@@ -14,8 +15,12 @@ export function isFollowable(item: Item): boolean {
   return PAPER_ID.test(item.externalId);
 }
 
-/** "Follow" dropdown on research items: the paper's new citations, or an author's new work. */
+/** "Follow" dropdown on research items: the paper's new citations, or an author's new work.
+ *  New items arrive with a topic's scans, so a paper in My papers is followed in a topic the
+ *  reader picks, or in a new topic drafted from it. */
 export function FollowMenu({ item }: { item: Item }) {
+  const inLibrary = useApp((s) => s.library?.id === item.topicId);
+  const topics = useApp((s) => s.topics);
   const [targets, setTargets] = useState<FollowTargets | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -48,14 +53,71 @@ export function FollowMenu({ item }: { item: Item }) {
   };
 
   const paper = targets?.paper;
+  const trigger = (
+    <DM.Trigger asChild>
+      <button className="flex h-7 items-center gap-1 rounded-md px-2 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg data-[state=open]:bg-hover">
+        Follow <ChevronDown size={12} />
+      </button>
+    </DM.Trigger>
+  );
+  const retry = (
+    <>
+      <div className="px-2 py-1.5 text-[12px] leading-snug text-muted">{error}</div>
+      <DM.Item
+        className={menuItem}
+        onSelect={(e) => {
+          e.preventDefault();
+          void load();
+        }}
+      >
+        <RefreshCw size={13} /> Try again
+      </DM.Item>
+    </>
+  );
+  const newTopic = (
+    <DM.Item className={menuItem} onSelect={() => void newTopicFromPaper({ kind: "item", id: item.id })}>
+      <FilePlus2 size={13} /> New topic from this paper
+    </DM.Item>
+  );
+
+  if (inLibrary) {
+    // Nothing to look up without a topic to follow it in.
+    const needed = topics.length > 0;
+    return (
+      <DM.Root onOpenChange={(open) => open && needed && !targets && !loading && void load()}>
+        {trigger}
+        <DM.Portal>
+          <DM.Content side="bottom" align="end" sideOffset={4} className={`${menuContent} max-w-[340px]`}>
+            {newTopic}
+            {needed && (
+              <>
+                <DM.Separator className={menuSeparator} />
+                <DM.Label className={menuLabel}>Follow its new citations in</DM.Label>
+                {loading && (
+                  <div className="flex items-center gap-2 px-2 py-1.5 text-[12.5px] text-muted">
+                    <Spinner /> Looking up the paper…
+                  </div>
+                )}
+                {error && retry}
+                {targets && !paper && <div className="px-2 py-1.5 text-[12px] text-muted">This paper isn't on OpenAlex.</div>}
+                {paper &&
+                  topics.map((t) => (
+                    <DM.Item key={t.id} className={menuItem} onSelect={() => void followSource(t.id, "citations", paper.id, paper.title)}>
+                      <Quote size={13} />
+                      <span className="truncate">{t.name}</span>
+                    </DM.Item>
+                  ))}
+              </>
+            )}
+          </DM.Content>
+        </DM.Portal>
+      </DM.Root>
+    );
+  }
 
   return (
     <DM.Root onOpenChange={(open) => open && !targets && !loading && void load()}>
-      <DM.Trigger asChild>
-        <button className="flex h-7 items-center gap-1 rounded-md px-2 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg data-[state=open]:bg-hover">
-          Follow <ChevronDown size={12} />
-        </button>
-      </DM.Trigger>
+      {trigger}
       <DM.Portal>
         <DM.Content side="bottom" align="end" sideOffset={4} className={`${menuContent} max-w-[340px]`}>
           <DM.Label className={menuLabel}>Get new items from OpenAlex</DM.Label>
@@ -64,20 +126,7 @@ export function FollowMenu({ item }: { item: Item }) {
               <Spinner /> Looking up the paper…
             </div>
           )}
-          {error && (
-            <>
-              <div className="px-2 py-1.5 text-[12px] leading-snug text-muted">{error}</div>
-              <DM.Item
-                className={menuItem}
-                onSelect={(e) => {
-                  e.preventDefault();
-                  void load();
-                }}
-              >
-                <RefreshCw size={13} /> Try again
-              </DM.Item>
-            </>
-          )}
+          {error && retry}
           {targets && (
             <>
               {paper ? (
@@ -104,9 +153,7 @@ export function FollowMenu({ item }: { item: Item }) {
             </>
           )}
           <DM.Separator className={menuSeparator} />
-          <DM.Item className={menuItem} onSelect={() => void newTopicFromPaper({ kind: "item", id: item.id })}>
-            <FilePlus2 size={13} /> New topic from this paper
-          </DM.Item>
+          {newTopic}
         </DM.Content>
       </DM.Portal>
     </DM.Root>

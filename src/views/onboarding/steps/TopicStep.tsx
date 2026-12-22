@@ -70,6 +70,9 @@ export function TopicStep({
           }}
           onConfigureAi={onConfigureAi}
         />
+        <p className="mt-6 text-[12.5px] leading-relaxed text-faint">
+          Only here to read papers? Skip this step. You can look papers up and open PDFs without a topic, and Scout keeps them in My papers.
+        </p>
         <StepNav onBack={onBack} onSkip={onNext} skipLabel="Skip for now" />
       </div>
     );

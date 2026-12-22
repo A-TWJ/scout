@@ -3,13 +3,13 @@ import { Check, ChevronDown, ExternalLink, FilePlus2, FileText, FileUp, Inbox, M
 import { useEffect, useRef, useState } from "react";
 import { useUi } from "../../hooks/useUi";
 import { api, errMsg, isRateLimited } from "../../lib/api";
-import { useApp } from "../../lib/store";
+import { placeLabel, useApp, usePlaces } from "../../lib/store";
 import type { Paper, Topic } from "../../lib/types";
 import { RadarSweep } from "../forms/brand";
 import { Note } from "../forms/layout";
 import { menuContent, menuItem, menuLabel, menuSeparator } from "../layout/menu";
 import { Button, Dialog, EmptyState, Input, ScorePill } from "../ui";
-import { addPaper, canLeaveEditor, exploreCitations, followSource, openLink, pickPdf, showItem } from "./actions";
+import { addPaper, addTo, canLeaveEditor, exploreCitations, followSource, openLink, pickPdf, showItem } from "./actions";
 
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 
@@ -106,7 +106,7 @@ export function FindPaperDialog() {
       onOpenChange={(o) => !o && close()}
       width={720}
       title="Find a paper"
-      description="Search OpenAlex or open a PDF, and add the paper to one of your topics."
+      description="Search OpenAlex or open a PDF. Save the paper to My papers, or add it to a topic."
     >
       <form
         className="flex gap-2"
@@ -224,6 +224,7 @@ function PaperRow({
   onRetry: () => void;
 }) {
   const topics = useApp((s) => s.topics);
+  const all = usePlaces();
   const year = paper.year ?? paper.published?.slice(0, 4);
   const meta = [paper.authors, paper.venue, year].filter(Boolean).join(", ");
   const citations = paper.citedByCount > 0 ? `${paper.citedByCount.toLocaleString()} citations` : "";
@@ -282,7 +283,7 @@ function PaperRow({
             )}
             {!paper.local && citations && <span>{citations}</span>}
             {paper.inInbox.map((r) => {
-              const t = topics.find((x) => x.id === r.topicId);
+              const t = all.find((x) => x.id === r.topicId);
               return (
                 <button
                   key={r.itemId}
@@ -294,7 +295,7 @@ function PaperRow({
                   className="inline-flex items-center gap-1.5 rounded px-1 text-muted hover:bg-hover hover:text-fg"
                   title="Open in the inbox"
                 >
-                  <Inbox size={12} /> In {t ? `${t.icon ? `${t.icon} ` : ""}${t.name}` : "your inbox"}
+                  <Inbox size={12} /> In {t ? placeLabel(t) : "your inbox"}
                   {r.value != null && <ScorePill score={r.value} kind="value" />}
                 </button>
               );
@@ -302,7 +303,7 @@ function PaperRow({
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <AddButton paper={paper} localPath={localPath} topics={topics} onAdded={onAdded} />
+          <AddButton paper={paper} localPath={localPath} onAdded={onAdded} />
           <MoreMenu paper={paper} localPath={localPath} topics={topics} onLeave={onAdded} />
         </div>
       </div>
@@ -310,22 +311,27 @@ function PaperRow({
   );
 }
 
-/** "Add to <topic>" when there is one topic left to add to, else a menu of topics. */
+/** One click adds the paper where the reader is: the place the dialog was opened from, else
+ *  the topic being viewed, else the only topic there is, else My papers, which needs no
+ *  topic. The arrow lists the other places it isn't in yet. */
 function AddButton({
   paper,
   localPath,
-  topics,
   onAdded,
 }: {
   paper: Paper;
   localPath: string | null;
-  topics: Topic[];
   onAdded: () => void;
 }) {
+  const all = usePlaces();
+  const target = useUi((s) => s.findPaper?.target);
   const selected = useApp((s) => s.selectedTopicId);
+  const onlyTopic = useApp((s) => (s.topics.length === 1 ? s.topics[0].id : null));
   const [busy, setBusy] = useState(false);
-  const free = topics.filter((t) => !paper.inInbox.some((r) => r.topicId === t.id));
+  const free = all.filter((t) => !paper.inInbox.some((r) => r.topicId === t.id));
   if (free.length === 0) return null;
+  const preferred = target ?? selected ?? onlyTopic;
+  const [first, ...rest] = [...free].sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred));
 
   const add = async (t: Topic) => {
     if (!(await canLeaveEditor())) return;
@@ -335,32 +341,39 @@ function AddButton({
     if (ok) onAdded();
   };
 
-  if (free.length === 1) {
-    return (
-      <Button size="sm" variant="outline" icon={<Plus size={13} />} loading={busy} onClick={() => void add(free[0])}>
-        Add to {free[0].name}
-      </Button>
-    );
-  }
-  const ordered = [...free].sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
   return (
-    <DM.Root>
-      <DM.Trigger asChild>
-        <Button size="sm" variant="outline" icon={<Plus size={13} />} loading={busy}>
-          Add to topic <ChevronDown size={12} />
-        </Button>
-      </DM.Trigger>
-      <DM.Portal>
-        <DM.Content side="bottom" align="end" sideOffset={4} className={`${menuContent} max-w-[300px]`}>
-          {ordered.map((t) => (
-            <DM.Item key={t.id} className={menuItem} onSelect={() => void add(t)}>
-              <span className="w-3.5 text-center text-[12px] leading-none">{t.icon || "•"}</span>
-              <span className="truncate">{t.name}</span>
-            </DM.Item>
-          ))}
-        </DM.Content>
-      </DM.Portal>
-    </DM.Root>
+    <div className="flex items-center">
+      <Button
+        size="sm"
+        variant="outline"
+        icon={<Plus size={13} />}
+        loading={busy}
+        onClick={() => void add(first)}
+        className={rest.length > 0 ? "rounded-r-none" : undefined}
+      >
+        <span className="max-w-[160px] truncate">{addTo(first)}</span>
+      </Button>
+      {rest.length > 0 && (
+        <DM.Root>
+          <DM.Trigger asChild>
+            <Button size="sm" variant="outline" disabled={busy} aria-label="Add somewhere else" className="rounded-l-none border-l-0 !px-1.5">
+              <ChevronDown size={12} />
+            </Button>
+          </DM.Trigger>
+          <DM.Portal>
+            <DM.Content side="bottom" align="end" sideOffset={4} className={`${menuContent} max-w-[300px]`}>
+              <DM.Label className={menuLabel}>Or add it to</DM.Label>
+              {rest.map((t) => (
+                <DM.Item key={t.id} className={menuItem} onSelect={() => void add(t)}>
+                  <span className="w-3.5 text-center text-[12px] leading-none">{t.icon || "•"}</span>
+                  <span className="truncate">{t.name}</span>
+                </DM.Item>
+              ))}
+            </DM.Content>
+          </DM.Portal>
+        </DM.Root>
+      )}
+    </div>
   );
 }
 

@@ -2,7 +2,7 @@ import { ExternalLink, FilePlus2, Inbox, Network, Plus, Quote, X } from "lucide-
 import { useState } from "react";
 import { toast } from "sonner";
 import { AbstractDisclosure } from "../../components/inbox/reader/AnalysisBody";
-import { exploreCitations, followSource, newTopicFromPaper, openLink, refreshItems, showItem } from "../../components/inbox/actions";
+import { addTo, addedTo, exploreCitations, followSource, newTopicFromPaper, openLink, refreshItems, showItem } from "../../components/inbox/actions";
 import { itemDate, longDate } from "../../components/inbox/format";
 import { Button, ScorePill, Spinner } from "../../components/ui";
 import { api, errMsg } from "../../lib/api";
@@ -48,7 +48,7 @@ export function NodePanel({
       const id: ItemId = await api.addPaper(topic.id, p, localPath);
       refreshItems();
       onAdded(node, { topicId: topic.id, itemId: id, value: node.value, risk: node.risk });
-      toast.success(`Added to ${topic.name}`, {
+      toast.success(addedTo(topic), {
         description: p.title,
         action: { label: "Open", onClick: () => showItem(topic.id, id) },
       });
@@ -116,7 +116,7 @@ export function NodePanel({
           ) : null}
           {topic && !inTopic && (
             <Button size="sm" variant="primary" icon={<Plus size={13} />} loading={adding} onClick={() => void add()}>
-              <span className="truncate">Add to {topic.name}</span>
+              <span className="truncate">{addTo(topic)}</span>
             </Button>
           )}
           {node.round > 0 && (
@@ -124,7 +124,7 @@ export function NodePanel({
               Explore from here
             </Button>
           )}
-          {topic && p.openalexId && (
+          {topic?.kind === "topic" && p.openalexId && (
             <Button size="sm" variant="outline" icon={<Quote size={13} />} onClick={() => void followSource(topic.id, "citations", p.openalexId!, p.title)}>
               Follow new citations
             </Button>

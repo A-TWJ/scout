@@ -27,7 +27,7 @@ export function DoneStep({
       <p className="mt-2 max-w-[46ch] text-[13.5px] leading-relaxed text-muted">
         {topic
           ? `The first scan of ${topic.name} starts when you open the inbox. New items appear as they're found and scored.`
-          : "Create your first topic from the inbox whenever you're ready."}
+          : "Create a topic whenever you're ready, or find a paper or drop a PDF to read it right away: no topic needed."}
       </p>
 
       <ul className="mt-8 w-full max-w-sm divide-y divide-border rounded-xl border border-border bg-surface text-left shadow-card">

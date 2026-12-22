@@ -133,7 +133,7 @@ export function ReaderHeader({ item, busy, costHint }: { item: Item; busy: boole
           </button>
         </Tip>
         {isFollowable(item) && (
-          <Tip label="Papers it cites and papers citing it, scored for this topic">
+          <Tip label="Papers it cites and papers citing it, each with Value and Risk">
             <button
               onClick={() => exploreCitations({ kind: "item", id: item.id }, item.topicId)}
               className="flex h-7 items-center gap-1 rounded-md px-2 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg"

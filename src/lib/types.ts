@@ -50,6 +50,8 @@ export interface NotifyRules {
 
 export interface Topic {
   id: TopicId;
+  /** "library" is My papers: the built-in place for papers saved without a topic. */
+  kind: "topic" | "library";
   name: string;
   description: string;
   profile: string;

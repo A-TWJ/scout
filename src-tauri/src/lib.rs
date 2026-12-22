@@ -128,6 +128,7 @@ pub fn run(minimized: bool) {
         })
         .invoke_handler(tauri::generate_handler![
             commands::list_topics,
+            commands::get_library,
             commands::get_topic,
             commands::save_topic,
             commands::delete_topic,

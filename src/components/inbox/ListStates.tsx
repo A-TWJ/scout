@@ -1,9 +1,9 @@
-import { AlertTriangle, FileSearch, Plus, RefreshCw, SearchX } from "lucide-react";
+import { AlertTriangle, FileSearch, FileUp, Plus, RefreshCw, SearchX } from "lucide-react";
 import { useUi } from "../../hooks/useUi";
-import { useApp } from "../../lib/store";
+import { placeOf, useApp } from "../../lib/store";
 import type { ItemView } from "../../lib/types";
 import { Button, EmptyState } from "../ui";
-import { scanNow } from "./actions";
+import { pickPdf, scanNow } from "./actions";
 
 export function ListSkeleton() {
   return (
@@ -53,27 +53,27 @@ const VIEW_COPY: Record<ItemView, { title: string; body: string }> = {
   archived: { title: "Archive is empty", body: "Press E on an item to archive it." },
 };
 
+/** "Find a paper" and "Open a PDF…": the two ways a paper gets into Scout without a scan. */
+function PaperActions({ primary }: { primary?: boolean }) {
+  return (
+    <>
+      <Button size="sm" variant={primary ? "primary" : "outline"} icon={<FileSearch size={13} />} onClick={() => useUi.getState().setFindPaper("")}>
+        Find a paper
+      </Button>
+      <Button size="sm" variant="outline" icon={<FileUp size={13} />} onClick={() => void pickPdf()}>
+        Open a PDF…
+      </Button>
+    </>
+  );
+}
+
 export function ListEmpty() {
-  const topics = useApp((s) => s.topics);
+  const hasTopics = useApp((s) => s.topics.length > 0);
   const topicId = useApp((s) => s.selectedTopicId);
+  const inLibrary = useApp((s) => placeOf(s, topicId)?.kind === "library");
   const filter = useApp((s) => s.filter);
   const setFilter = useApp((s) => s.setFilter);
   const navigate = useApp((s) => s.navigate);
-
-  if (topics.length === 0) {
-    return (
-      <EmptyState
-        title="Start by creating a topic"
-        action={
-          <Button variant="primary" size="sm" icon={<Plus size={14} />} onClick={() => navigate({ name: "topic-editor", topicId: null })}>
-            New topic
-          </Button>
-        }
-      >
-        A topic is anything you want to follow. Scout finds sources for it, scores every new item and tells you what's worth reading.
-      </EmptyState>
-    );
-  }
 
   const narrowed = !!filter.search || filter.minValue != null || filter.maxRisk != null;
   if (narrowed) {
@@ -85,7 +85,7 @@ export function ListEmpty() {
           <div className="flex flex-wrap justify-center gap-2">
             {filter.search && (
               <Button size="sm" variant="outline" icon={<FileSearch size={13} />} onClick={() => useUi.getState().setFindPaper(filter.search ?? "")}>
-                Search online for “{filter.search.length > 40 ? `${filter.search.slice(0, 40)}…` : filter.search}”
+                Find “{filter.search.length > 40 ? `${filter.search.slice(0, 40)}…` : filter.search}” online
               </Button>
             )}
             <Button size="sm" variant="outline" onClick={() => setFilter({ search: null, minValue: null, maxRisk: null })}>
@@ -99,19 +99,56 @@ export function ListEmpty() {
     );
   }
 
+  if (inLibrary && (filter.view === "all" || filter.view === "unread")) {
+    return (
+      <EmptyState
+        title={filter.view === "all" ? "No papers yet" : "You're all caught up"}
+        action={
+          <div className="flex flex-wrap justify-center gap-2">
+            <PaperActions primary={filter.view === "all"} />
+          </div>
+        }
+      >
+        {filter.view === "all"
+          ? "Look a paper up by title, DOI, arXiv id or link, or drop a PDF anywhere in Scout. Papers you save are kept here, with no topic to set up."
+          : "Papers you save land here until you open them."}
+      </EmptyState>
+    );
+  }
+
+  // Nothing anywhere yet: a topic brings items on its own, a paper needs no setup.
+  if (!hasTopics && topicId == null && filter.view === "all") {
+    return (
+      <EmptyState
+        title="Start with a topic or a paper"
+        action={
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button variant="primary" size="sm" icon={<Plus size={14} />} onClick={() => navigate({ name: "topic-editor", topicId: null })}>
+              New topic
+            </Button>
+            <PaperActions />
+          </div>
+        }
+      >
+        A topic is anything you want to follow: Scout finds sources for it, scores every new item and tells you what's worth reading. Or look up a single paper,
+        or drop a PDF, and read it here without setting anything up.
+      </EmptyState>
+    );
+  }
+
   const copy = VIEW_COPY[filter.view] ?? VIEW_COPY.all;
   return (
     <EmptyState
-      title={copy.title}
+      title={!hasTopics && filter.view === "unread" ? "Nothing unread" : copy.title}
       action={
-        filter.view === "all" ? (
+        filter.view === "all" && hasTopics && !inLibrary ? (
           <Button size="sm" variant="outline" icon={<RefreshCw size={13} />} onClick={() => void scanNow(topicId)}>
             Scan now
           </Button>
         ) : undefined
       }
     >
-      {copy.body}
+      {!hasTopics && filter.view === "unread" ? "Papers you save land here until you open them." : copy.body}
     </EmptyState>
   );
 }

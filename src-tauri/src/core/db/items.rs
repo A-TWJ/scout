@@ -9,7 +9,7 @@ use crate::models::{
     Analysis, Feedback, FeedbackExample, InboxRef, Item, ItemCopy, ItemFilter, ItemId, ItemRow, ItemStatus, NewItem,
     TopicId, Triage,
 };
-use crate::sources;
+use crate::sources::{self, WorkRef};
 
 const DEFAULT_LIMIT: u32 = 500;
 const MAX_LIMIT: u32 = 5000;
@@ -388,6 +388,16 @@ fn row_from_item(it: Item, also_on: Vec<String>) -> ItemRow {
     }
 }
 
+/// The stored id a search names when it is a DOI, an arXiv or OpenAlex id, or a link to one,
+/// a publisher's page that carries the DOI included ("doi:…", "arxiv:…", "openalex:W…").
+fn searched_id(q: &str) -> Option<String> {
+    match sources::parse_work_ref(q)? {
+        WorkRef::Doi(doi) => Some(sources::util::doi_external_id(&doi)),
+        WorkRef::OpenAlex(id) => Some(format!("openalex:{id}")),
+        WorkRef::Title(t) => sources::doi_in_link(&t).map(|doi| sources::util::doi_external_id(&doi)),
+    }
+}
+
 /// Builds the WHERE / ORDER BY / LIMIT part of the list query.
 fn filter_sql(f: &ItemFilter) -> (String, Vec<SqlValue>) {
     // Copies are shown on their primary, never as rows of their own.
@@ -416,11 +426,29 @@ fn filter_sql(f: &ItemFilter) -> (String, Vec<SqlValue>) {
         args.push(SqlValue::Integer(r as i64));
         wh.push(format!("risk <= ?{}", args.len()));
     }
-    if let Some(q) = &f.search {
+    if let Some(q) = f.search.as_deref().filter(|q| !q.trim().is_empty()) {
+        let mut words: Vec<String> = vec![];
         for word in q.split_whitespace() {
             args.push(SqlValue::Text(escape_like(&word.to_lowercase())));
-            wh.push(format!("search_text LIKE ?{} ESCAPE '\\'", args.len()));
+            words.push(format!("search_text LIKE ?{} ESCAPE '\\'", args.len()));
         }
+        let mut clause = words.join(" AND ");
+        // A DOI, an arXiv id or a link to either finds the paper it names, whichever source
+        // reported it: by its id (or a copy's "<id>@<kind>"), else by a link that carries it.
+        if let Some(id) = searched_id(q) {
+            args.push(SqlValue::Text(id.clone()));
+            let ext = args.len();
+            let mut named =
+                format!("external_id = ?{ext} OR (external_id >= ?{ext} || '@' AND external_id < ?{ext} || 'A')");
+            // A DOI or arXiv id is long enough to look for inside links; "W3" would match any.
+            if let Some((_, bare)) = id.split_once(':').filter(|(kind, _)| *kind != "openalex") {
+                args.push(SqlValue::Text(escape_like(bare)));
+                let link = args.len();
+                named.push_str(&format!(" OR url LIKE ?{link} ESCAPE '\\' OR pdf_url LIKE ?{link} ESCAPE '\\'"));
+            }
+            clause = format!("(({clause}) OR id IN (SELECT COALESCE(duplicate_of, id) FROM items WHERE {named}))");
+        }
+        wh.push(clause);
     }
     let order = match f.sort.as_str() {
         "fetched" => "fetched_at DESC, id DESC",
@@ -844,6 +872,39 @@ mod tests {
         let stats = db.with(|c| topics::stats(c)).unwrap();
         assert_eq!(stats[0].total, 2);
         assert_eq!(stats[0].must_read, 1);
+    }
+
+    #[test]
+    fn search_finds_a_paper_by_its_id_or_link() {
+        let (db, t) = setup();
+        let mut by_link = new_item("openalex:W77", "Speculative execution in small cores");
+        by_link.url = "https://doi.org/10.1145/ABC.123".into();
+        by_link.pdf_url = Some("https://example.org/w7/paper.pdf".into());
+        let mut copy = new_item("arxiv:2401.01234", "A story about sparse attention models");
+        copy.source_kind = "hackernews".into();
+        let ids = db
+            .with(|c| {
+                let first = insert_new(c, t, &[new_item("x", "A story about sparse attention models"), by_link], 100)?;
+                insert_new(c, t, &[copy], 101).map(|second| (first.new, second.linked))
+            })
+            .unwrap();
+        assert_eq!((ids.0.len(), ids.1), (2, 1));
+        let found = |q: &str| {
+            let f = ItemFilter { search: Some(q.into()), ..Default::default() };
+            db.with(|c| list(c, &f)).unwrap().into_iter().map(|r| r.id).collect::<Vec<_>>()
+        };
+        // The copy's id finds the item it is shown under.
+        assert_eq!(found("arXiv:2401.01234v2"), vec![ids.0[0]]);
+        assert_eq!(found("https://arxiv.org/abs/2401.01234"), vec![ids.0[0]]);
+        assert_eq!(found("10.1145/abc.123"), vec![ids.0[1]]);
+        assert_eq!(found("https://doi.org/10.1145/ABC.123"), vec![ids.0[1]]);
+        assert_eq!(found("https://dl.acm.org/doi/full/10.1145/abc.123?af=R"), vec![ids.0[1]]);
+        assert_eq!(found("W77"), vec![ids.0[1]]);
+        assert!(found("10.1145/none").is_empty());
+        // A short OpenAlex id is not looked for inside links.
+        assert!(found("W7").is_empty());
+        // Words still search as before.
+        assert_eq!(found("sparse attention"), vec![ids.0[0]]);
     }
 
     #[test]

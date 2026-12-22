@@ -103,6 +103,15 @@ fn openalex_id(s: &str, prefix: char) -> Option<String> {
     id.starts_with(prefix).then_some(id)
 }
 
+static DOI_IN_LINK_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"10\.\d{4,9}/[^\s?#]+").expect("valid regex"));
+
+/// The DOI a link to a publisher's page carries (".../doi/10.1145/..."), if any.
+pub fn doi_in_link(link: &str) -> Option<String> {
+    let link = link.trim();
+    let web = link.starts_with("http://") || link.starts_with("https://");
+    web.then(|| DOI_IN_LINK_RE.find(link).and_then(|m| util::normalize_doi(m.as_str()))).flatten()
+}
+
 /// The DataCite DOI arXiv gives a paper: "10.48550/arxiv.<id>".
 pub fn arxiv_doi(id: &str) -> String {
     format!("10.48550/arxiv.{}", id.to_ascii_lowercase())

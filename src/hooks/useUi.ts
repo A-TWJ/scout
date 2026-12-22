@@ -2,7 +2,7 @@
 // and the inbox multi-selection.
 
 import { create } from "zustand";
-import type { ItemId, LogEntry } from "../lib/types";
+import type { ItemId, LogEntry, TopicId } from "../lib/types";
 
 const MAX_LOGS = 1000;
 
@@ -14,8 +14,9 @@ interface UiState {
   selection: ItemId[];
   /** Anchor for shift-click ranges. */
   anchor: ItemId | null;
-  /** "Find a paper" dialog: open with a query (may be empty) or a PDF to read, or closed. */
-  findPaper: { query: string } | { file: string } | null;
+  /** "Find a paper" dialog: open with a query (may be empty) or a PDF to read, or closed.
+   *  `target` is where the paper should go when the dialog was opened from that place. */
+  findPaper: (({ query: string } | { file: string }) & { target?: TopicId }) | null;
   /** The open topic editor has unsaved changes. */
   editorDirty: boolean;
 
@@ -25,7 +26,7 @@ interface UiState {
   pushLog: (e: LogEntry) => void;
   clearLogs: () => void;
   setSelection: (ids: ItemId[], anchor?: ItemId | null) => void;
-  setFindPaper: (query: string | null) => void;
+  setFindPaper: (query: string | null, target?: TopicId) => void;
   /** Opens "Find a paper" on a PDF from the user's computer. */
   setFindPaperFile: (path: string) => void;
   setEditorDirty: (dirty: boolean) => void;
@@ -51,8 +52,9 @@ export const useUi = create<UiState>((set, get) => ({
   },
   clearLogs: () => set({ logs: [] }),
   setSelection: (selection, anchor) => set(anchor === undefined ? { selection } : { selection, anchor }),
-  setFindPaper: (query) => set({ findPaper: query === null ? null : { query } }),
-  setFindPaperFile: (file) => set({ findPaper: { file } }),
+  setFindPaper: (query, target) => set({ findPaper: query === null ? null : { query, target } }),
+  // Picking a PDF inside the open dialog keeps where the paper should go.
+  setFindPaperFile: (file) => set({ findPaper: { file, target: get().findPaper?.target } }),
   setEditorDirty: (editorDirty) => set({ editorDirty }),
 }));
 

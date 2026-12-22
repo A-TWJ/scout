@@ -13,11 +13,25 @@ pub type ItemId = i64;
 /// (Google News, YouTube) start refusing clients that poll more often.
 pub const MIN_SCAN_INTERVAL_MINUTES: u32 = 15;
 
+/// Name of the built-in place for papers saved without a topic.
+pub const LIBRARY_NAME: &str = "My papers";
+
+/// What a topic row is: a topic the user follows, or the built-in place for papers they
+/// saved themselves ("My papers"), which has no sources, scans or notifications.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TopicKind {
+    #[default]
+    Topic,
+    Library,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Topic {
     /// 0 for a topic that has not been saved yet.
     pub id: TopicId,
+    pub kind: TopicKind,
     pub name: String,
     /// The "main topic" statement the user wrote, e.g. "Quantum computing hardware".
     pub description: String,
@@ -48,6 +62,7 @@ impl Default for Topic {
     fn default() -> Self {
         Self {
             id: 0,
+            kind: TopicKind::Topic,
             name: String::new(),
             description: String::new(),
             profile: String::new(),
@@ -70,6 +85,25 @@ impl Default for Topic {
 }
 
 impl Topic {
+    /// "My papers" as it is first stored: never scanned, nothing to notify about, and papers
+    /// scored on their own merits (see the prompts) as there is no topic to match.
+    pub fn library() -> Self {
+        Self {
+            kind: TopicKind::Library,
+            name: LIBRARY_NAME.into(),
+            icon: "📚".into(),
+            enabled: false,
+            scoring: Scoring { kind: "research".into(), ..Default::default() },
+            automation: Automation { download_policy: DownloadPolicy::Manual, ..Default::default() },
+            notify: NotifyRules { enabled: false, ..Default::default() },
+            ..Default::default()
+        }
+    }
+
+    pub fn is_library(&self) -> bool {
+        self.kind == TopicKind::Library
+    }
+
     /// Splits keyword entries that hold several keywords ("a, b; c") and drops blanks and duplicates.
     pub fn normalize(&mut self) {
         self.keywords = split_keywords(&self.keywords);

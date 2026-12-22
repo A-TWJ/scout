@@ -1,9 +1,9 @@
 import * as DM from "@radix-ui/react-dropdown-menu";
 import * as Popover from "@radix-ui/react-popover";
-import { ArrowDownWideNarrow, Check, CheckCheck, LibraryBig, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowDownWideNarrow, Check, CheckCheck, LibraryBig, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { SEARCH_INPUT_ID } from "../../hooks/useUi";
-import { useApp } from "../../lib/store";
+import { SEARCH_INPUT_ID, useUi } from "../../hooks/useUi";
+import { placeOf, useApp } from "../../lib/store";
 import type { ItemSort, ItemView } from "../../lib/types";
 import { menuContent, menuItem, menuLabel, popoverContent } from "../layout/menu";
 import { Spinner, Tip, cx } from "../ui";
@@ -32,13 +32,13 @@ const iconBtn =
   "relative flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg data-[state=open]:bg-hover data-[state=open]:text-fg";
 
 export function FilterBar({ count }: { count: number }) {
-  const topics = useApp((s) => s.topics);
   const topicId = useApp((s) => s.selectedTopicId);
+  const topic = useApp((s) => placeOf(s, topicId));
+  const hasTopics = useApp((s) => s.topics.length > 0);
   const filter = useApp((s) => s.filter);
   const setFilter = useApp((s) => s.setFilter);
   const scan = useApp((s) => s.scan);
   const zoteroReady = useApp((s) => (s.settings?.zotero.userId ?? 0) > 0);
-  const topic = topics.find((t) => t.id === topicId);
   const title = topic ? topic.name : VIEW_TABS.find((v) => v.view === filter.view && v.view !== "all")?.label ?? "All items";
   const scanningThis = !!scan?.running && (topicId == null || scan.topicId === topicId);
 
@@ -49,11 +49,20 @@ export function FilterBar({ count }: { count: number }) {
         <h1 className="min-w-0 truncate text-[14px] font-semibold tracking-[-0.01em] text-fg">{title}</h1>
         <span className="ml-1.5 font-mono text-[11.5px] tabular-nums text-faint">{count}</span>
         <div className="flex-1" />
-        <Tip label={topic ? `Scan ${topic.name}` : "Scan all topics"}>
-          <button aria-label="Scan now" className={iconBtn} onClick={() => void scanNow(topicId)}>
-            {scanningThis ? <Spinner className="h-3.5 w-3.5" /> : <RefreshCw size={14} />}
-          </button>
-        </Tip>
+        {topic?.kind === "library" || !hasTopics ? (
+          // Nothing to scan here: papers arrive when the reader finds or opens one.
+          <Tip label="Find a paper or open a PDF">
+            <button aria-label="Find a paper" className={iconBtn} onClick={() => useUi.getState().setFindPaper("")}>
+              <Plus size={15} />
+            </button>
+          </Tip>
+        ) : (
+          <Tip label={topic ? `Scan ${topic.name}` : "Scan all topics"}>
+            <button aria-label="Scan now" className={iconBtn} onClick={() => void scanNow(topicId)}>
+              {scanningThis ? <Spinner className="h-3.5 w-3.5" /> : <RefreshCw size={14} />}
+            </button>
+          </Tip>
+        )}
         <Tip label="Mark all read">
           <button aria-label="Mark all read" className={iconBtn} onClick={() => void markAllRead(topicId)}>
             <CheckCheck size={15} />
@@ -111,6 +120,8 @@ function SearchBox() {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setFilter({ search: v.trim() || null }), 220);
   };
+  // The list shows what Scout already has; Enter looks the same words, DOI or link up online.
+  const findOnline = () => text.trim() && useUi.getState().setFindPaper(text.trim());
 
   return (
     <div className="relative">
@@ -123,19 +134,34 @@ function SearchBox() {
           if (e.key === "Escape") {
             if (text) update("");
             else e.currentTarget.blur();
+          } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+            findOnline();
           }
         }}
-        placeholder="Search titles, authors, abstracts"
-        className="h-7 w-full rounded-md border border-border bg-surface pl-7 pr-12 text-[12.5px] text-fg placeholder:text-faint transition-colors hover:border-border-strong focus:border-border-strong focus:outline-none focus:ring-2 focus:ring-fg/5"
+        placeholder="Search items, or find a paper by title, DOI or link"
+        className={cx(
+          "h-7 w-full rounded-md border border-border bg-surface pl-7 text-[12.5px] text-fg placeholder:text-faint transition-colors hover:border-border-strong focus:border-border-strong focus:outline-none focus:ring-2 focus:ring-fg/5",
+          text ? "pr-[118px]" : "pr-12",
+        )}
       />
       {text ? (
-        <button
-          aria-label="Clear search"
-          onClick={() => update("")}
-          className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-faint hover:bg-hover hover:text-fg"
-        >
-          <X size={12} />
-        </button>
+        <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
+          <Tip label="Look this paper up online (OpenAlex)">
+            <button
+              onClick={findOnline}
+              className="flex h-5 items-center gap-1 rounded px-1.5 text-[11px] text-muted transition-colors hover:bg-hover hover:text-fg"
+            >
+              Find online <span className="font-mono text-[10.5px] text-faint">↵</span>
+            </button>
+          </Tip>
+          <button
+            aria-label="Clear search"
+            onClick={() => update("")}
+            className="flex h-5 w-5 items-center justify-center rounded text-faint hover:bg-hover hover:text-fg"
+          >
+            <X size={12} />
+          </button>
+        </div>
       ) : (
         <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-border px-1 font-mono text-[10.5px] text-faint">/</span>
       )}

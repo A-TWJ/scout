@@ -275,6 +275,44 @@ async fn found_papers_are_added_once() {
 }
 
 #[tokio::test]
+async fn papers_are_saved_without_a_topic() {
+    let (core, _) = core();
+    let list = || async { core.db.call(|c| super::db::topics::list(c)).await.unwrap() };
+    assert!(list().await.is_empty());
+    let lib = topic_ops::library(&core).await.unwrap();
+    assert!(lib.is_library() && lib.id > 0 && !lib.enabled && lib.name == LIBRARY_NAME);
+    // Made once, and never one of the topics: not listed, scanned, edited or deleted.
+    assert_eq!(topic_ops::library(&core).await.unwrap().id, lib.id);
+    assert!(list().await.is_empty());
+    assert!(super::scheduler::scan_now(&core, None).await.is_err());
+    assert!(super::scheduler::scan_now(&core, Some(lib.id)).await.unwrap_err().to_string().contains("nothing to scan"));
+    assert!(topic_ops::save(&core, Topic { name: "Renamed".into(), ..lib.clone() }).await.is_err());
+    assert!(topic_ops::delete(&core, lib.id).await.is_err());
+    assert!(super::follow::follow(&core, lib.id, "citations", "W1", "A paper").await.is_err());
+    assert_eq!(topic_ops::library(&core).await.unwrap().name, LIBRARY_NAME);
+    // A topic can't be saved as a second "My papers".
+    let t = topic_ops::save(&core, Topic { name: "T".into(), kind: TopicKind::Library, ..Default::default() }).await;
+    assert_eq!(t.unwrap().kind, TopicKind::Topic);
+    assert_eq!(list().await.len(), 1);
+
+    let paper = Paper {
+        item: NewItem {
+            external_id: "doi:10.1/x".into(),
+            title: "A Paper Saved On Its Own".into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let id = super::papers::add_to_topic(&core, lib.id, paper.clone(), None).await.unwrap();
+    assert_eq!(super::papers::add_to_topic(&core, lib.id, paper, None).await.unwrap(), id);
+    let rows =
+        core.db.call(move |c| items::list(c, &ItemFilter { topic_id: Some(lib.id), ..Default::default() })).await;
+    assert_eq!(rows.unwrap().len(), 1);
+    let stats = core.db.call(|c| super::db::topics::stats(c)).await.unwrap();
+    assert_eq!(stats.iter().find(|s| s.topic_id == lib.id).map(|s| s.total), Some(1));
+}
+
+#[tokio::test]
 async fn local_pdfs_are_copied_into_the_documents_folder() {
     let (core, _) = core();
     let automation = Automation { auto_triage: false, ..Default::default() };

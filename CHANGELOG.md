@@ -9,7 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **My papers**: work with papers without setting up a topic. Find a paper or drop a PDF, click **Save to My papers**, and read, triage, analyze, ask about, export or send it to Zotero and explore its citations like any item. My papers sits in the sidebar, is never scanned and sends no notifications. With no topic to match, its papers are scored on their own merits, for an expert in the paper's own field, and show no Relevance score.
+- The inbox search box also finds a certain paper: paste a DOI, an arXiv or OpenAlex id, or a link to one, and the list shows the paper if Scout has it, whichever source reported it. Press **Enter** or click **Find online** to look the same text up on OpenAlex; **Find "…" online** also appears under the search results.
+- **Open a PDF from this computer** and **Go to My papers** in the command palette. A DOI, arXiv id or link typed there offers **Find paper online** first.
 - **Get beta versions** in **Settings → General**: also offers beta versions, to try new features before everyone else and help find problems. Turning it on checks for one right away. Betas are GitHub pre-releases and update like any other version; with the setting off, Scout offers regular releases only.
+
+### Changed
+
+- In Find a paper, one click adds the paper where you are: the topic you came from (or your only topic), otherwise My papers. The arrow next to the button lists the other places.
+- With no topics yet, the empty inbox offers **Find a paper** and **Open a PDF…** next to **New topic**, and the setup guide says the topic step can be skipped.
+- From a paper in My papers, the reader's **Follow** menu offers **New topic from this paper** and following its citations in a topic you pick.
 
 ## [0.4.0] - 2026-12-22
 

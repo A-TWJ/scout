@@ -1,4 +1,5 @@
 import { FileCheck2, FileText } from "lucide-react";
+import { useApp } from "../../../lib/store";
 import type { Item } from "../../../lib/types";
 import { cx, scoreTone } from "../../ui";
 
@@ -17,6 +18,8 @@ export function ScoreBoard({ item }: { item: Item }) {
   const risk = a?.risk ?? item.risk ?? t?.risk ?? null;
   const relevance = a?.relevance ?? item.relevance ?? t?.relevance ?? null;
   const priority = a?.readPriority ?? item.priority ?? null;
+  // A paper in My papers has no topic to be relevant to.
+  const inLibrary = useApp((s) => s.library?.id === item.topicId);
 
   return (
     <div className="rounded-lg border border-border bg-surface">
@@ -25,7 +28,7 @@ export function ScoreBoard({ item }: { item: Item }) {
         <Gauge label="Risk" hint="Credibility risk: hype, weak evidence, shaky assumptions" score={risk} kind="risk" approx={approx} />
       </div>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border px-4 py-2.5">
-        <Mini label="Relevance" score={relevance} approx={approx} />
+        {!inLibrary && <Mini label="Relevance" score={relevance} approx={approx} />}
         {a && <Mini label="Novelty" score={a.novelty} />}
         {a && <Mini label="Evidence" score={a.evidenceQuality} />}
         <div className="flex-1" />

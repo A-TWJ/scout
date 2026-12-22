@@ -1,12 +1,12 @@
 import * as RDialog from "@radix-ui/react-dialog";
-import { Contrast, FileSearch, Inbox, LibraryBig, Network, Plus, RefreshCw, Search, Settings, SquareTerminal } from "lucide-react";
+import { BookOpen, Contrast, FileSearch, FileUp, Inbox, LibraryBig, Network, Plus, RefreshCw, Search, Settings, SquareTerminal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MOD } from "../../hooks/useHotkeys";
 import { focusSearch, useUi } from "../../hooks/useUi";
 import { api } from "../../lib/api";
 import { useApp } from "../../lib/store";
 import type { Item } from "../../lib/types";
-import { exploreCitations, scanNow, sendStarredToZotero, toggleTheme } from "../inbox/actions";
+import { exploreCitations, pickPdf, scanNow, sendStarredToZotero, toggleTheme } from "../inbox/actions";
 import { isFollowable } from "../inbox/reader/FollowMenu";
 import { cx } from "../ui";
 
@@ -19,6 +19,9 @@ interface Command {
   keywords?: string;
   run: () => void;
 }
+
+/** A DOI, an arXiv id or a link: text that names one paper, not words to search for. */
+const PAPER_REF = /^(https?:\/\/\S+|(doi:\s*)?10\.\d{4,9}\/\S+|(arxiv:\s*)?\d{4}\.\d{4,5}(v\d+)?)$/i;
 
 function matches(cmd: Command, q: string): boolean {
   if (!q) return true;
@@ -128,6 +131,7 @@ export function CommandPalette() {
 
 function useCommands(q: string, open: boolean): Command[] {
   const topics = useApp((s) => s.topics);
+  const library = useApp((s) => s.library);
   const selectedTopicId = useApp((s) => s.selectedTopicId);
   const zoteroReady = useApp((s) => (s.settings?.zotero.userId ?? 0) > 0);
   const selectedItem = useSelectedPaper(open);
@@ -137,25 +141,30 @@ function useCommands(q: string, open: boolean): Command[] {
     const list: Command[] = [];
     const query = q.trim();
     if (query) {
-      list.push({
-        id: "search",
-        group: "Search",
-        label: `Search items for “${query}”`,
-        icon: <Search size={14} />,
-        run: () => {
-          app().navigate({ name: "inbox" });
-          app().setFilter({ search: query });
-          requestAnimationFrame(focusSearch);
+      const search: Command[] = [
+        {
+          id: "search",
+          group: "Search",
+          label: `Search items for “${query}”`,
+          icon: <Search size={14} />,
+          run: () => {
+            app().navigate({ name: "inbox" });
+            app().setFilter({ search: query });
+            requestAnimationFrame(focusSearch);
+          },
         },
-      });
-      list.push({
-        id: "find-paper",
-        group: "Search",
-        label: `Find paper “${query}” online`,
-        icon: <FileSearch size={14} />,
-        run: () => useUi.getState().setFindPaper(query),
-      });
+        {
+          id: "find-paper",
+          group: "Search",
+          label: `Find paper “${query}” online`,
+          icon: <FileSearch size={14} />,
+          run: () => useUi.getState().setFindPaper(query),
+        },
+      ];
+      // A DOI, arXiv id or link names one paper: looking it up comes first.
+      list.push(...(PAPER_REF.test(query) ? search.reverse() : search));
     }
+    // My papers is never scanned: with it selected, scanning means every topic.
     const current = topics.find((t) => t.id === selectedTopicId);
     list.push(
       {
@@ -212,6 +221,14 @@ function useCommands(q: string, open: boolean): Command[] {
         run: () => useUi.getState().setFindPaper(""),
       },
       {
+        id: "open-pdf",
+        group: "Actions",
+        label: "Open a PDF from this computer",
+        icon: <FileUp size={14} />,
+        keywords: "paper file local read add",
+        run: () => void pickPdf(),
+      },
+      {
         id: "new-topic",
         group: "Actions",
         label: "New topic",
@@ -227,6 +244,18 @@ function useCommands(q: string, open: boolean): Command[] {
         keywords: "inbox home",
         run: () => app().selectTopic(null),
       },
+      ...(library
+        ? [
+            {
+              id: "library",
+              group: "Actions",
+              label: `Go to ${library.name}`,
+              icon: <BookOpen size={14} />,
+              keywords: "saved papers library reading list",
+              run: () => app().selectTopic(library.id),
+            },
+          ]
+        : []),
       {
         id: "settings",
         group: "Actions",
@@ -267,7 +296,7 @@ function useCommands(q: string, open: boolean): Command[] {
       });
     }
     return list;
-  }, [q, topics, selectedTopicId, zoteroReady, selectedItem]);
+  }, [q, topics, library, selectedTopicId, zoteroReady, selectedItem]);
 }
 
 /** The item selected in the inbox while the palette is open, when it is a paper. */

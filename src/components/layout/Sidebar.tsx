@@ -1,4 +1,4 @@
-import { CircleDot, Flame, Inbox, Plus, RefreshCw, Search, Settings, Star } from "lucide-react";
+import { BookOpen, CircleDot, Flame, Inbox, Plus, RefreshCw, Search, Settings, Star } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { MOD } from "../../hooks/useHotkeys";
 import { useUi } from "../../hooks/useUi";
@@ -27,6 +27,8 @@ export function Sidebar() {
   const selectTopic = useApp((s) => s.selectTopic);
   const setFilter = useApp((s) => s.setFilter);
   const setPaletteOpen = useUi((s) => s.setPaletteOpen);
+  const setFindPaper = useUi((s) => s.setFindPaper);
+  const library = useApp((s) => s.library);
 
   const totals = useMemo(
     () =>
@@ -39,6 +41,8 @@ export function Sidebar() {
   const unreadByTopic = useMemo(() => new Map(stats.map((s) => [s.topicId, s.unread])), [stats]);
   const inInbox = route.name === "inbox";
   const scanning = !!scan?.running;
+  const inLibrary = inInbox && library != null && selectedTopicId === library.id;
+  const libraryUnread = library ? (unreadByTopic.get(library.id) ?? 0) : 0;
 
   return (
     <aside className="flex h-full min-w-0 flex-col bg-bg">
@@ -46,15 +50,17 @@ export function Sidebar() {
         <Logo size={20} />
         <span className="text-[14px] font-semibold tracking-[-0.01em] text-fg">Scout</span>
         <div className="flex-1" />
-        <Tip label={<span>Scan all topics <Kbd>{MOD}</Kbd> <Kbd>R</Kbd></span>}>
-          <button
-            aria-label="Scan all topics"
-            onClick={() => void scanNow(null)}
-            className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg"
-          >
-            {scanning ? <Spinner className="h-3.5 w-3.5" /> : <RefreshCw size={14} />}
-          </button>
-        </Tip>
+        {topics.length > 0 && (
+          <Tip label={<span>Scan all topics <Kbd>{MOD}</Kbd> <Kbd>R</Kbd></span>}>
+            <button
+              aria-label="Scan all topics"
+              onClick={() => void scanNow(null)}
+              className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg"
+            >
+              {scanning ? <Spinner className="h-3.5 w-3.5" /> : <RefreshCw size={14} />}
+            </button>
+          </Tip>
+        )}
       </div>
 
       <div className="px-2 pb-2">
@@ -91,6 +97,32 @@ export function Sidebar() {
           );
         })}
       </nav>
+
+      {library && (
+        <div className="mt-3 px-2">
+          <div
+            className={cx(
+              "flex h-7 items-center rounded-md pr-1 text-[13px] transition-colors",
+              inLibrary ? "bg-hover font-medium text-fg" : "text-muted hover:bg-hover/60 hover:text-fg",
+            )}
+          >
+            <button onClick={() => selectTopic(library.id)} className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md pl-2 text-left">
+              <BookOpen size={15} className={cx("shrink-0", inLibrary ? "text-fg" : "text-faint")} />
+              <span className="flex-1 truncate">{library.name}</span>
+              {libraryUnread > 0 && <span className="pr-1 font-mono text-[11px] font-normal tabular-nums text-faint">{libraryUnread > 999 ? "999+" : libraryUnread}</span>}
+            </button>
+            <Tip label="Find a paper or open a PDF">
+              <button
+                aria-label="Find a paper"
+                onClick={() => setFindPaper("", library.id)}
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-faint transition-colors hover:bg-hover hover:text-fg"
+              >
+                <Plus size={14} />
+              </button>
+            </Tip>
+          </div>
+        </div>
+      )}
 
       <div className="mt-4 flex items-center justify-between px-4 pb-1">
         <span className="text-[11.5px] font-medium text-faint">Topics</span>
