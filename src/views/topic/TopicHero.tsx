@@ -1,32 +1,61 @@
-// "What do you want to follow?" — describe a topic in one sentence and let the AI draft it.
+// "What do you want to follow?" — describe a topic in one sentence and let the AI draft it,
+// or start from a paper (a pasted DOI, arXiv id or link, a PDF, or "New topic from this paper").
 // Used by the topic editor for new topics and by onboarding.
 
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ArrowRight, FileText, PencilLine, Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { RadarSweep } from "../../components/forms/brand";
-import { pickPdf } from "../../components/inbox/actions";
 import { Note } from "../../components/forms/layout";
 import { Button, Kbd, Spinner, cx } from "../../components/ui";
 import { useAiReady } from "../../hooks/useAiReady";
 import { api, errMsg } from "../../lib/api";
-import { useApp } from "../../lib/store";
-import type { Topic } from "../../lib/types";
+import { useApp, type PaperStart } from "../../lib/store";
+import type { Paper, PaperRef, Topic } from "../../lib/types";
 import { EXAMPLE_TOPICS } from "./topicMeta";
 
 const MOD_KEY = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 
 const STAGES = ["Reading your description…", "Choosing sources…", "Picking keywords…", "Writing your profile…", "Tuning the scoring…"];
+const PAPER_STAGES = ["Looking up the paper…", "Reading the abstract…", "Choosing sources…", "Picking keywords…", "Writing your profile…"];
+
+/** The paper a new topic was drafted from: it becomes the topic's first item. */
+export interface TopicSeed {
+  paper: Paper;
+  /** A PDF from the user's computer to keep as the item's document. */
+  localPath: string | null;
+}
+
+/** Whether the text is a paper reference rather than a description: an OpenAlex work id, an
+ *  arXiv id, a DOI, or a link naming one (mirrors parse_work_ref in sources/follow.rs). */
+export function looksLikePaper(text: string): boolean {
+  const s = text.trim().replace(/^(arxiv|doi):\s+/i, "$1:");
+  if (!s || /\s/.test(s)) return false;
+  return (
+    /^(openalex:|https?:\/\/(api\.)?openalex\.org\/(works\/)?)?W\d+\/?$/i.test(s) ||
+    /^(arxiv:)?(\d{4}\.\d{4,5}|[a-z][a-z.-]*\/\d{7})(v\d+)?$/i.test(s) ||
+    /^https?:\/\/(www\.|export\.)?arxiv\.org\/(abs|pdf|html)\//i.test(s) ||
+    /^(doi:)?10\.\d{4,9}\/\S+$/i.test(s) ||
+    /^https?:\/\/\S*10\.\d{4,9}\/\S+$/i.test(s)
+  );
+}
+
+const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 
 export function TopicHero({
   onGenerated,
   onManual,
   onConfigureAi,
+  start,
   title = "What do you want to follow?",
   subtitle = "Describe it like you would to a colleague. Scout drafts the sources, keywords and scoring, and you review everything before saving.",
 }: {
-  onGenerated: (topic: Topic, description: string) => void;
+  /** `seed` is set when the topic was drafted from a paper. */
+  onGenerated: (topic: Topic, description: string, seed?: TopicSeed) => void;
   onManual?: () => void;
+  /** A paper to draft from right away ("New topic from this paper"). */
+  start?: PaperStart | null;
   /** Where "set up a provider" leads. Defaults to Settings → AI providers. */
   onConfigureAi?: () => void;
   title?: string;
@@ -35,24 +64,64 @@ export function TopicHero({
   const navigate = useApp((s) => s.navigate);
   const ai = useAiReady();
   const [text, setText] = useState("");
-  const [working, setWorking] = useState(false);
+  /** What is being drafted from, shown while it runs. */
+  const [working, setWorking] = useState<{ what: string; paper: boolean } | null>(null);
+  const started = useRef<PaperStart | null>(null);
 
-  const canGenerate = ai === "ready" && text.trim().length >= 3 && !working;
+  const isPaper = looksLikePaper(text);
+  // Starting from a paper works without AI (a simpler draft from its OpenAlex keywords).
+  const canGenerate = (isPaper || ai === "ready") && text.trim().length >= 3 && !working;
 
-  const generate = async () => {
-    if (!canGenerate) return;
-    setWorking(true);
+  const fromPaper = async (ref: PaperRef, what: string, localPath: string | null = null) => {
+    setWorking({ what, paper: true });
     try {
-      const topic = await api.generateTopic(text.trim());
-      onGenerated(topic, text.trim());
+      const res = await api.generateTopicFromPaper(ref);
+      if (res.aiError) toast.warning("Drafted without AI", { description: res.aiError });
+      onGenerated(res.topic, res.topic.description, { paper: res.paper, localPath: localPath ?? res.paper.local?.path ?? null });
     } catch (e) {
-      toast.error(`Couldn't draft the topic: ${errMsg(e)}`);
+      toast.error(`Couldn't set up the topic: ${errMsg(e)}`);
     } finally {
-      setWorking(false);
+      setWorking(null);
     }
   };
 
-  if (working) return <Drafting description={text.trim()} />;
+  // "New topic from this paper" from elsewhere: draft right away, once.
+  useEffect(() => {
+    if (!start || started.current === start) return;
+    started.current = start;
+    useApp.getState().clearTopicFromPaper();
+    const ref = start.ref;
+    const what = ref.kind === "paper" ? ref.paper.title : ref.kind === "file" ? fileName(ref.path) : ref.kind === "ref" ? ref.input : "this paper";
+    void fromPaper(ref, what, start.localPath);
+  }, [start]);
+
+  const generate = async () => {
+    if (!canGenerate) return;
+    const description = text.trim();
+    if (isPaper) return fromPaper({ kind: "ref", input: description }, description);
+    setWorking({ what: description, paper: false });
+    try {
+      const topic = await api.generateTopic(description);
+      onGenerated(topic, description);
+    } catch (e) {
+      toast.error(`Couldn't draft the topic: ${errMsg(e)}`);
+    } finally {
+      setWorking(null);
+    }
+  };
+
+  const startFromPdf = async () => {
+    let path: string | string[] | null;
+    try {
+      path = await openDialog({ multiple: false, filters: [{ name: "PDF", extensions: ["pdf"] }] });
+    } catch (e) {
+      toast.error(errMsg(e));
+      return;
+    }
+    if (typeof path === "string") void fromPaper({ kind: "file", path }, fileName(path), path);
+  };
+
+  if (working) return <Drafting description={working.what} stages={working.paper ? PAPER_STAGES : STAGES} />;
 
   return (
     <div className="mx-auto w-full max-w-[620px] animate-fade-in">
@@ -76,10 +145,22 @@ export function TopicHero({
         />
         <div className="flex items-center justify-between gap-3 px-3 pb-3 pt-1">
           <span className="pl-1 text-[11.5px] text-faint">
-            <Kbd>{MOD_KEY}</Kbd> <Kbd>Enter</Kbd> to draft
+            {isPaper ? (
+              "Looks like a paper. Scout reads it and builds the topic around it."
+            ) : (
+              <>
+                <Kbd>{MOD_KEY}</Kbd> <Kbd>Enter</Kbd> to draft
+              </>
+            )}
           </span>
-          <Button variant="primary" size="lg" icon={<Sparkles size={15} />} disabled={!canGenerate} onClick={generate}>
-            Set up with AI
+          <Button
+            variant="primary"
+            size="lg"
+            icon={isPaper ? <FileText size={15} /> : <Sparkles size={15} />}
+            disabled={!canGenerate}
+            onClick={generate}
+          >
+            {isPaper ? "Set up from this paper" : "Set up with AI"}
           </Button>
         </div>
       </div>
@@ -117,7 +198,7 @@ export function TopicHero({
             >
               Set one up
             </button>{" "}
-            or build the topic by hand.
+            or build the topic by hand. Starting from a paper (a DOI, arXiv id or PDF) works without AI.
           </div>
         </Note>
       )}
@@ -131,7 +212,7 @@ export function TopicHero({
           </button>
           <button
             type="button"
-            onClick={() => void pickPdf()}
+            onClick={() => void startFromPdf()}
             className="mt-2 flex items-center gap-2 pl-[22px] text-[12.5px] text-faint hover:text-fg"
           >
             <FileText size={13} />
@@ -143,24 +224,24 @@ export function TopicHero({
   );
 }
 
-function Drafting({ description }: { description: string }) {
+function Drafting({ description, stages }: { description: string; stages: string[] }) {
   const [stage, setStage] = useState(0);
   useEffect(() => {
-    const t = setInterval(() => setStage((s) => Math.min(s + 1, STAGES.length - 1)), 2200);
+    const t = setInterval(() => setStage((s) => Math.min(s + 1, stages.length - 1)), 2200);
     return () => clearInterval(t);
-  }, []);
+  }, [stages]);
 
   return (
     <div className="mx-auto flex w-full max-w-[520px] flex-col items-center py-10 text-center animate-fade-in" role="status" aria-live="polite">
       <RadarSweep size={132} />
       <div className="mt-8 h-6 text-[15px] font-medium text-fg">
         <span key={stage} className="inline-block animate-slide-up">
-          {STAGES[stage]}
+          {stages[stage]}
         </span>
       </div>
       <p className="mt-2 max-w-[44ch] text-[12.5px] leading-relaxed text-muted">“{description}”</p>
       <div className="mt-6 flex gap-1.5">
-        {STAGES.map((_, i) => (
+        {stages.map((_, i) => (
           <span key={i} className={cx("h-1 w-6 rounded-full transition-colors duration-500", i <= stage ? "bg-fg" : "bg-border")} />
         ))}
       </div>

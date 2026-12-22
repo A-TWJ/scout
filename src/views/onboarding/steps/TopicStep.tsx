@@ -5,7 +5,7 @@ import { Badge } from "../../../components/ui";
 import { api, errMsg } from "../../../lib/api";
 import { useApp } from "../../../lib/store";
 import type { Topic } from "../../../lib/types";
-import { TopicHero } from "../../topic/TopicHero";
+import { TopicHero, type TopicSeed } from "../../topic/TopicHero";
 import { fmtInterval } from "../../topic/topicMeta";
 import { StepNav } from "./StepChrome";
 
@@ -24,6 +24,8 @@ export function TopicStep({
 }) {
   const loadTopics = useApp((s) => s.loadTopics);
   const [draft, setDraft] = useState<Topic | null>(null);
+  /** The paper the draft was built around; it becomes the topic's first item. */
+  const [seed, setSeed] = useState<TopicSeed | null>(null);
   const [saving, setSaving] = useState(false);
 
   const create = async () => {
@@ -31,6 +33,11 @@ export function TopicStep({
     setSaving(true);
     try {
       const saved = await api.saveTopic({ ...draft, id: 0 });
+      if (seed) {
+        await api.addPaper(saved.id, seed.paper, seed.localPath).catch((e) => {
+          toast.warning(`Couldn't add “${seed.paper.title}” to the topic`, { description: errMsg(e) });
+        });
+      }
       await loadTopics().catch(() => undefined);
       onCreated(saved);
       toast.success(`${saved.name} created`);
@@ -57,7 +64,10 @@ export function TopicStep({
         <TopicHero
           title="What do you want to follow?"
           subtitle="One sentence is enough. Scout picks the sources, keywords and scoring for you."
-          onGenerated={(t, description) => setDraft({ ...t, id: 0, description: t.description || description })}
+          onGenerated={(t, description, from) => {
+            setSeed(from ?? null);
+            setDraft({ ...t, id: 0, description: t.description || description });
+          }}
           onConfigureAi={onConfigureAi}
         />
         <StepNav onBack={onBack} onSkip={onNext} skipLabel="Skip for now" />

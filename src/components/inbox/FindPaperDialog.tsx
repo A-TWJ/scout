@@ -1,5 +1,5 @@
 import * as DM from "@radix-ui/react-dropdown-menu";
-import { Check, ChevronDown, ExternalLink, FileText, FileUp, Inbox, MoreHorizontal, Plus, Quote, Search, X } from "lucide-react";
+import { Check, ChevronDown, ExternalLink, FilePlus2, FileText, FileUp, Inbox, MoreHorizontal, Plus, Quote, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useUi } from "../../hooks/useUi";
 import { api, errMsg } from "../../lib/api";
@@ -260,7 +260,7 @@ function PaperRow({
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <AddButton paper={paper} localPath={localPath} topics={topics} onAdded={onAdded} />
-          <MoreMenu paper={paper} topics={topics} />
+          <MoreMenu paper={paper} localPath={localPath} topics={topics} onLeave={onAdded} />
         </div>
       </div>
     </li>
@@ -320,9 +320,24 @@ function AddButton({
   );
 }
 
-function MoreMenu({ paper, topics }: { paper: Paper; topics: Topic[] }) {
+function MoreMenu({
+  paper,
+  localPath,
+  topics,
+  onLeave,
+}: {
+  paper: Paper;
+  localPath: string | null;
+  topics: Topic[];
+  /** Closes the dialog. */
+  onLeave: () => void;
+}) {
   const workId = paper.openalexId;
-  if (!paper.url && !(workId && topics.length > 0)) return null;
+  // The paper as shown (kept even after "Not this paper?"), with the PDF that goes with it.
+  const newTopic = () => {
+    onLeave();
+    useApp.getState().startTopicFromPaper({ kind: "paper", paper }, localPath);
+  };
   return (
     <DM.Root>
       <DM.Trigger asChild>
@@ -332,6 +347,9 @@ function MoreMenu({ paper, topics }: { paper: Paper; topics: Topic[] }) {
       </DM.Trigger>
       <DM.Portal>
         <DM.Content side="bottom" align="end" sideOffset={4} className={`${menuContent} max-w-[320px]`}>
+          <DM.Item className={menuItem} onSelect={newTopic}>
+            <FilePlus2 size={13} /> Create topic from this paper
+          </DM.Item>
           {paper.url && (
             <DM.Item className={menuItem} onSelect={() => void openLink(paper.url)}>
               <ExternalLink size={13} /> Open link
@@ -339,7 +357,7 @@ function MoreMenu({ paper, topics }: { paper: Paper; topics: Topic[] }) {
           )}
           {workId && topics.length > 0 && (
             <>
-              {paper.url && <DM.Separator className={menuSeparator} />}
+              <DM.Separator className={menuSeparator} />
               <DM.Label className={menuLabel}>Follow new citations in</DM.Label>
               {topics.map((t) => (
                 <DM.Item key={t.id} className={menuItem} onSelect={() => void followSource(t.id, "citations", workId, paper.title)}>

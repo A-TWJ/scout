@@ -1,7 +1,8 @@
 import * as DM from "@radix-ui/react-dropdown-menu";
-import { Check, ChevronDown, Quote, RefreshCw, UserPlus } from "lucide-react";
+import { Check, ChevronDown, FilePlus2, Quote, RefreshCw, UserPlus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, errMsg } from "../../../lib/api";
+import { useApp } from "../../../lib/store";
 import type { FollowKind, FollowTargets, Item } from "../../../lib/types";
 import { menuContent, menuItem, menuLabel, menuSeparator } from "../../layout/menu";
 import { Spinner } from "../../ui";
@@ -103,6 +104,10 @@ export function FollowMenu({ item }: { item: Item }) {
               )}
             </>
           )}
+          <DM.Separator className={menuSeparator} />
+          <DM.Item className={menuItem} onSelect={() => useApp.getState().startTopicFromPaper({ kind: "item", id: item.id })}>
+            <FilePlus2 size={13} /> New topic from this paper
+          </DM.Item>
         </DM.Content>
       </DM.Portal>
     </DM.Root>

@@ -1,8 +1,9 @@
 import { Download, Trash2, Upload } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { confirmDestructive } from "../../components/forms/confirm";
-import { BackToInbox } from "../../components/forms/layout";
+import { BackToInbox, Note } from "../../components/forms/layout";
+import { refreshItems, showItem } from "../../components/inbox/actions";
 import { Button, Spinner, cx } from "../../components/ui";
 import { api, errMsg } from "../../lib/api";
 import { useApp, type Route } from "../../lib/store";
@@ -15,13 +16,14 @@ import { ScheduleSection } from "./sections/ScheduleSection";
 import { ScoringSection } from "./sections/ScoringSection";
 import { SourcesSection } from "./sections/SourcesSection";
 import { ExportTopicDialog, ImportTopicDialog } from "./TopicJsonDialogs";
-import { TopicHero } from "./TopicHero";
+import { TopicHero, type TopicSeed } from "./TopicHero";
 import { SECTIONS } from "./topicMeta";
 
 export default function TopicEditor({ topicId }: { topicId: number | null }) {
   const navigate = useApp((s) => s.navigate);
   const loadTopics = useApp((s) => s.loadTopics);
   const selectTopic = useApp((s) => s.selectTopic);
+  const fromPaper = useApp((s) => s.topicFromPaper);
 
   const [draft, setDraft] = useState<Topic | null>(null);
   const [baseline, setBaseline] = useState<string>("");
@@ -30,6 +32,8 @@ export default function TopicEditor({ topicId }: { topicId: number | null }) {
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
+  /** The paper a new topic was drafted from; added as its first item on create. */
+  const [seed, setSeed] = useState<TopicSeed | null>(null);
 
   const isNew = !draft || draft.id === 0;
   const dirty = draft !== null && JSON.stringify(draft) !== baseline;
@@ -44,6 +48,7 @@ export default function TopicEditor({ topicId }: { topicId: number | null }) {
 
   useEffect(() => {
     setDraft(null);
+    setSeed(null);
     setLoadError(null);
     const req = topicId == null ? api.newTopicTemplate() : api.getTopic(topicId);
     req
@@ -55,6 +60,14 @@ export default function TopicEditor({ topicId }: { topicId: number | null }) {
       })
       .catch((e) => setLoadError(errMsg(e)));
   }, [topicId, load]);
+
+  // "New topic from this paper" while a new topic is open: start over from the paper.
+  useEffect(() => {
+    if (fromPaper && topicId == null) {
+      setDraft(null);
+      setSeed(null);
+    }
+  }, [fromPaper, topicId]);
 
   const leave = async (route: Route = { name: "inbox" }) => {
     if (dirty && !(await confirmDestructive("You have unsaved changes to this topic. Leave without saving?", "Discard changes?", "Discard"))) return;
@@ -77,7 +90,18 @@ export default function TopicEditor({ topicId }: { topicId: number | null }) {
       setBaseline(JSON.stringify(saved));
       await loadTopics().catch(() => undefined);
       toast.success(isNew ? `${saved.name} created` : `${saved.name} saved`);
-      selectTopic(saved.id);
+      // A topic drafted from a paper starts with that paper (and its PDF) as the first item.
+      const first =
+        isNew && seed
+          ? await api.addPaper(saved.id, seed.paper, seed.localPath).catch((e) => {
+              toast.warning(`Couldn't add “${seed.paper.title}” to the topic`, { description: errMsg(e) });
+              return null;
+            })
+          : null;
+      if (first != null) {
+        refreshItems();
+        showItem(saved.id, first);
+      } else selectTopic(saved.id);
     } catch (e) {
       toast.error(`Couldn't save the topic: ${errMsg(e)}`);
     } finally {
@@ -145,9 +169,13 @@ export default function TopicEditor({ topicId }: { topicId: number | null }) {
       ) : !draft && topicId == null ? (
         <div className="flex-1 overflow-y-auto px-8 py-16">
           <TopicHero
-            onGenerated={(t, description) => load({ ...t, id: 0, description: t.description || description }, false)}
+            onGenerated={(t, description, from) => {
+              setSeed(from ?? null);
+              load({ ...t, id: 0, description: t.description || description }, false);
+            }}
             onManual={() => template && load(template, false)}
             onConfigureAi={() => void leave({ name: "settings", tab: "ai" })}
+            start={fromPaper}
           />
         </div>
       ) : !draft ? (
@@ -155,7 +183,12 @@ export default function TopicEditor({ topicId }: { topicId: number | null }) {
           <Spinner />
         </div>
       ) : (
-        <EditorBody topic={draft} set={set} onAddChannel={() => void leave({ name: "settings", tab: "notifications" })} />
+        <EditorBody
+          topic={draft}
+          set={set}
+          onAddChannel={() => void leave({ name: "settings", tab: "notifications" })}
+          notice={isNew && seed ? <SeedNote seed={seed} /> : null}
+        />
       )}
 
       {draft && (
@@ -182,7 +215,27 @@ export default function TopicEditor({ topicId }: { topicId: number | null }) {
   );
 }
 
-function EditorBody({ topic, set, onAddChannel }: { topic: Topic; set: (p: Partial<Topic>) => void; onAddChannel: () => void }) {
+/** What a topic drafted from a paper starts with, and why it can't follow an unknown paper's citations. */
+function SeedNote({ seed }: { seed: TopicSeed }) {
+  return (
+    <Note className="mb-6">
+      Built around “{seed.paper.title}”, which becomes the topic's first item.
+      {!seed.paper.openalexId && " Scout couldn't find this paper online, so it can't follow its citations yet."}
+    </Note>
+  );
+}
+
+function EditorBody({
+  topic,
+  set,
+  onAddChannel,
+  notice,
+}: {
+  topic: Topic;
+  set: (p: Partial<Topic>) => void;
+  onAddChannel: () => void;
+  notice?: ReactNode;
+}) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState<string>(SECTIONS[0].id);
   const ids = useMemo(() => SECTIONS.map((s) => s.id), []);
@@ -225,6 +278,7 @@ function EditorBody({ topic, set, onAddChannel }: { topic: Topic; set: (p: Parti
       </nav>
       <div ref={scrollRef} onScroll={onScroll} className="min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[720px] px-8 pb-24 pt-8">
+          {notice}
           <BasicsSection topic={topic} set={set} />
           <ProfileSection topic={topic} set={set} />
           <KeywordsSection topic={topic} set={set} />
