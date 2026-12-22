@@ -126,7 +126,8 @@ pub(super) fn file_id(bytes: &[u8]) -> String {
 }
 
 /// The paper as the PDF itself describes it, without looking it up online. Without a
-/// readable title the file name is shown instead, but never searched for or sent to the AI.
+/// readable title the file name stands in. It is never searched for on OpenAlex or used to draft
+/// a topic, but it is the title when the paper is triaged (in a graph or after it is added).
 fn local_paper(path: &Path, id: String, text: &str) -> Paper {
     let meta = pdf_meta::parse(text);
     let stem = path.file_stem().map(|s| s.to_string_lossy().replace(['_', '-'], " ")).unwrap_or_default();
@@ -243,9 +244,15 @@ pub async fn open_local(core: &Arc<Core>, path: &Path, online: bool) -> Result<P
 pub async fn resolve(core: &Arc<Core>, source: PaperRef) -> Result<(Paper, Option<String>)> {
     match source {
         PaperRef::Paper { paper } => {
-            // A PDF read earlier whose lookup failed: OpenAlex may still know it.
-            let error = paper.local.as_ref().and_then(|l| l.lookup_error.clone());
-            Ok((*paper, error))
+            // A PDF read earlier whose lookup failed: ask OpenAlex again, it may know it by now.
+            match paper.local.as_ref().filter(|l| l.lookup_error.is_some() && !l.path.is_empty()) {
+                Some(l) => {
+                    let paper = open_local(core, Path::new(&l.path), true).await?;
+                    let error = paper.local.as_ref().and_then(|l| l.lookup_error.clone());
+                    Ok((paper, error))
+                }
+                None => Ok((*paper, None)),
+            }
         }
         PaperRef::File { path } => {
             let paper = open_local(core, Path::new(&path), true).await?;
@@ -438,7 +445,7 @@ mod tests {
         assert_eq!(local.references.len(), 2);
         assert_eq!(local.references[1].doi.as_deref(), Some("10.1000/xyz"));
         assert_eq!(local.pdf_title, "Sparse Attention for Long Documents");
-        // Without a readable title, the file name stands in, but only for display.
+        // Without a readable title, the file name stands in, and pdf_title stays empty.
         let p = local_paper(Path::new("/papers/my_paper-v2.pdf"), "file:1".into(), "12\n%%\n");
         assert_eq!((p.item.title.as_str(), p.item.url.as_str()), ("my paper v2", ""));
         assert_eq!(p.local.unwrap().pdf_title, "");
