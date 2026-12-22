@@ -14,7 +14,8 @@ use crate::sources::{self, FetchCtx, FOLLOW_KINDS};
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(30);
 
-async fn lookup_ctx(core: &Arc<Core>) -> FetchCtx {
+/// A context for one-off OpenAlex lookups.
+pub(super) async fn lookup_ctx(core: &Arc<Core>) -> FetchCtx {
     let settings = core.settings();
     FetchCtx {
         http: core.http.clone(),
@@ -27,7 +28,8 @@ async fn lookup_ctx(core: &Arc<Core>) -> FetchCtx {
     }
 }
 
-async fn timed<T>(work: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+/// Gives up on a lookup after [`LOOKUP_TIMEOUT`].
+pub(super) async fn timed<T>(work: impl std::future::Future<Output = Result<T>>) -> Result<T> {
     tokio::time::timeout(LOOKUP_TIMEOUT, work)
         .await
         .map_err(|_| anyhow!("OpenAlex did not answer within {} s.", LOOKUP_TIMEOUT.as_secs()))?

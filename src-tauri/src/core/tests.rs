@@ -248,3 +248,28 @@ async fn zotero_needs_setup_and_settings_round_trip() {
     assert_eq!(saved.zotero.user_id, 0);
     assert!(saved.zotero.username.is_empty() && !saved.zotero.include_tags);
 }
+
+#[tokio::test]
+async fn found_papers_are_added_once() {
+    let (core, _) = core();
+    let automation = Automation { auto_triage: false, ..Default::default() };
+    let t = topic_ops::save(&core, Topic { name: "T".into(), automation, ..Default::default() }).await.unwrap();
+    let paper = Paper {
+        item: NewItem {
+            external_id: "arxiv:1706.03762".into(),
+            source_kind: "openalex".into(),
+            source_label: "OpenAlex".into(),
+            title: "Attention Is All You Need".into(),
+            ..Default::default()
+        },
+        openalex_id: Some("W2626778328".into()),
+        ..Default::default()
+    };
+    let id = super::papers::add_to_topic(&core, t.id, paper.clone(), None).await.unwrap();
+    let item = core.db.call(move |c| items::require(c, id)).await.unwrap();
+    assert_eq!((item.source_kind.as_str(), item.source_label.as_str()), ("openalex", "Found by search"));
+    assert_eq!(super::papers::add_to_topic(&core, t.id, paper.clone(), None).await.unwrap(), id);
+    let found = core.db.call(|c| items::find_by_external_ids(c, &["arxiv:1706.03762".into()], None)).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(super::papers::add_to_topic(&core, t.id + 1, paper, None).await.is_err());
+}

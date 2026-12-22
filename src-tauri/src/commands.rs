@@ -12,7 +12,7 @@ use crate::core::db::{briefings, config, items, logs, topics};
 use crate::core::item_ops::DocTarget;
 use crate::core::jobs::{self, JobKind};
 use crate::core::{
-    ask, channel_ops, follow, item_ops, providers, scheduler, source_keys, topic_ops, updates, zotero, Core,
+    ask, channel_ops, follow, item_ops, papers, providers, scheduler, source_keys, topic_ops, updates, zotero, Core,
 };
 use crate::models::*;
 use crate::{ai, notify, sources};
@@ -145,6 +145,16 @@ pub async fn follow_source(
     name: String,
 ) -> Res<FollowResult> {
     follow::follow(&core, topic_id, &kind, &id, &name).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn search_papers(core: St<'_>, query: String) -> Res<Vec<Paper>> {
+    papers::search(&core, &query).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn add_paper(core: St<'_>, topic_id: TopicId, paper: Paper, local_path: Option<String>) -> Res<ItemId> {
+    papers::add_to_topic(&core, topic_id, paper, local_path.map(Into::into)).await.map_err(err)
 }
 
 // ------------------------------------------------------------------ items

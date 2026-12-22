@@ -437,6 +437,34 @@ export interface NewItemPreview {
   published: string | null;
 }
 
+/** A paper found by "Find a paper" (models.rs Paper): the item it would become plus OpenAlex metadata. */
+export interface Paper extends NewItemPreview {
+  /** OpenAlex work id, e.g. "W2741809807". */
+  openalexId: string | null;
+  year: number | null;
+  citedByCount: number;
+  /** OpenAlex ids of the works it cites. */
+  referencedWorks: string[];
+  /** OpenAlex keywords and topics. */
+  keywords: string[];
+  /** The items it already is, one per topic. */
+  inInbox: InboxRef[];
+}
+
+/** Where a paper already is in the inbox (models.rs InboxRef). */
+export interface InboxRef {
+  topicId: TopicId;
+  itemId: ItemId;
+  value: number | null;
+  risk: number | null;
+}
+
+/** A paper to start from: an item, a typed reference (DOI, arXiv id, URL, title) or a PDF. */
+export type PaperRef =
+  | { kind: "item"; id: ItemId }
+  | { kind: "ref"; input: string }
+  | { kind: "file"; path: string };
+
 /** A paper that can be followed for new citations (models.rs FollowPaper). */
 export interface FollowPaper {
   /** OpenAlex work id, e.g. "W2741809807". */

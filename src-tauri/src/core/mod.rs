@@ -13,6 +13,7 @@ pub mod grouping;
 pub mod item_ops;
 pub mod jobs;
 mod limiter;
+pub mod papers;
 pub mod paths;
 pub mod pipeline;
 pub mod providers;

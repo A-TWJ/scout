@@ -623,6 +623,44 @@ pub struct ApiKeyInfo {
     pub url: String,
 }
 
+/// A paper found on OpenAlex by "Find a paper": the item it would become plus what
+/// OpenAlex knows about it, and where it already is in the inbox.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Paper {
+    #[serde(flatten)]
+    pub item: NewItem,
+    /// OpenAlex work id, e.g. "W2741809807".
+    pub openalex_id: Option<String>,
+    pub year: Option<i32>,
+    pub cited_by_count: u32,
+    /// OpenAlex ids of the works it cites.
+    pub referenced_works: Vec<String>,
+    /// OpenAlex keywords and topics.
+    pub keywords: Vec<String>,
+    /// The items it already is, one per topic.
+    pub in_inbox: Vec<InboxRef>,
+}
+
+/// Where a paper already is in the inbox: a primary item and its best scores.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct InboxRef {
+    pub topic_id: TopicId,
+    pub item_id: ItemId,
+    pub value: Option<u8>,
+    pub risk: Option<u8>,
+}
+
+/// A paper to start from: an item, a typed reference (DOI, arXiv id, URL, title) or a PDF.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PaperRef {
+    Item { id: ItemId },
+    Ref { input: String },
+    File { path: String },
+}
+
 /// A paper that can be followed for new citations (OpenAlex work).
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]

@@ -6,8 +6,8 @@ use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row, Tra
 
 use crate::core::grouping::{self, GroupIndex};
 use crate::models::{
-    Analysis, Feedback, FeedbackExample, Item, ItemCopy, ItemFilter, ItemId, ItemRow, ItemStatus, NewItem, TopicId,
-    Triage,
+    Analysis, Feedback, FeedbackExample, InboxRef, Item, ItemCopy, ItemFilter, ItemId, ItemRow, ItemStatus, NewItem,
+    TopicId, Triage,
 };
 use crate::sources;
 
@@ -231,6 +231,56 @@ pub fn insert_new(c: &mut Connection, topic_id: TopicId, items: &[NewItem], now:
     }
     tx.commit()?;
     Ok(out)
+}
+
+/// Where these ids are stored, as items or as copies ("<id>@<kind>"), in every topic or in
+/// one: pairs of the id asked for and its primary item, at most one per id and topic.
+pub fn find_by_external_ids(
+    c: &Connection,
+    ids: &[String],
+    topic_id: Option<TopicId>,
+) -> Result<Vec<(String, InboxRef)>> {
+    // "<id>@" <= copy id < "<id>A", as '@' and 'A' are neighbours in ASCII.
+    let mut st = c.prepare(
+        "SELECT p.id, p.topic_id, p.value, p.risk
+         FROM items i JOIN items p ON p.id = COALESCE(i.duplicate_of, i.id)
+         WHERE (i.external_id = ?1 OR (i.external_id >= ?1 || '@' AND i.external_id < ?1 || 'A'))
+           AND (?2 IS NULL OR i.topic_id = ?2)
+         ORDER BY p.id",
+    )?;
+    let mut out: Vec<(String, InboxRef)> = vec![];
+    for ext in ids.iter().map(|e| e.trim()).filter(|e| !e.is_empty()) {
+        let found = st
+            .query_map(params![ext, topic_id], |r| {
+                Ok(InboxRef {
+                    item_id: r.get(0)?,
+                    topic_id: r.get(1)?,
+                    value: score(r.get(2)?),
+                    risk: score(r.get(3)?),
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for f in found {
+            if !out.iter().any(|(e, x)| e == ext && x.topic_id == f.topic_id) {
+                out.push((ext.to_string(), f));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The primary item a new item matches in the topic: by its id (or copy id), else by title.
+pub fn primary_of(c: &Connection, topic_id: TopicId, n: &NewItem) -> Result<Option<ItemId>> {
+    let ext = n.external_id.trim().to_string();
+    if let Some((_, r)) = find_by_external_ids(c, std::slice::from_ref(&ext), Some(topic_id))?.into_iter().next() {
+        return Ok(Some(r.item_id));
+    }
+    Ok(c.query_row(
+        "SELECT COALESCE(duplicate_of, id) FROM items WHERE topic_id = ?1 AND title_key = ?2",
+        params![topic_id, title_key(&n.title, &ext)],
+        |r| r.get(0),
+    )
+    .optional()?)
 }
 
 /// The copies of an item, oldest first.
@@ -598,6 +648,38 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         let t = db.with(|c| topics::insert(c, &Topic { name: "T".into(), ..Default::default() }, 1)).unwrap();
         (db, t.id)
+    }
+
+    #[test]
+    fn finds_items_and_copies_by_external_id() {
+        let (db, t) = setup();
+        let t2 = db.with(|c| topics::insert(c, &Topic { name: "U".into(), ..Default::default() }, 1)).unwrap().id;
+        let a = new_item("arxiv:2401.1", "A Study of Out-of-Order Cores");
+        let mut copy = a.clone();
+        copy.source_kind = "openalex".into();
+        let ids = db.with(|c| insert_new(c, t, &[a.clone(), copy], 10)).unwrap();
+        assert_eq!((ids.new.len(), ids.linked), (1, 1));
+        let other = db.with(|c| insert_new(c, t2, &[new_item("arxiv:2401.12", "Another Topic Entirely Here")], 10));
+        let other = other.unwrap().new[0];
+        let ask = |ids: &[&str], topic| {
+            let ids: Vec<String> = ids.iter().map(|s| s.to_string()).collect();
+            db.with(|c| find_by_external_ids(c, &ids, topic)).unwrap()
+        };
+        let found = ask(&["arxiv:2401.1", "arxiv:2401.12", "doi:10.1/none", " "], None);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!((found[0].0.as_str(), found[0].1.item_id, found[0].1.topic_id), ("arxiv:2401.1", ids.new[0], t));
+        assert_eq!((found[1].1.item_id, found[1].1.topic_id), (other, t2));
+        assert!(ask(&["arxiv:2401.12"], Some(t)).is_empty());
+        // Only the copy matches: it resolves to its primary.
+        db.with(|c| c.execute("UPDATE items SET external_id = 'x' WHERE id = ?1", [ids.new[0]]).map_err(Into::into))
+            .unwrap();
+        assert_eq!(ask(&["arxiv:2401.1"], Some(t))[0].1.item_id, ids.new[0]);
+
+        let mut retitled = a.clone();
+        retitled.external_id = "doi:10.9/elsewhere".into();
+        assert_eq!(db.with(|c| primary_of(c, t, &retitled)).unwrap(), Some(ids.new[0]));
+        retitled.title = "Nothing like it at all, really".into();
+        assert_eq!(db.with(|c| primary_of(c, t, &retitled)).unwrap(), None);
     }
 
     #[test]

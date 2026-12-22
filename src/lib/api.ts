@@ -20,6 +20,7 @@ import type {
   ItemRow,
   ItemStatus,
   LogEntry,
+  Paper,
   ProviderConfig,
   ScanStatus,
   Settings,
@@ -76,6 +77,11 @@ export const api = {
   /** Adds a source following this paper (id: OpenAlex work id) or author to the topic and saves it. */
   followSource: (topicId: TopicId, kind: FollowKind, id: string, name: string) =>
     invoke<FollowResult>("follow_source", { topicId, kind, id, name }),
+  /** Papers on OpenAlex matching a DOI, arXiv id, link or title words, marked when already in the inbox. */
+  searchPapers: (query: string) => invoke<Paper[]>("search_papers", { query }),
+  /** Adds a found paper to a topic (or returns the item it already is there). */
+  addPaper: (topicId: TopicId, paper: Paper, localPath: string | null = null) =>
+    invoke<ItemId>("add_paper", { topicId, paper, localPath }),
 
   // ---- items
   listItems: (filter: ItemFilter) => invoke<ItemRow[]>("list_items", { filter }),
