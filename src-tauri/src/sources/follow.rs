@@ -351,7 +351,7 @@ fn parse_page<T: serde::de::DeserializeOwned + Default>(body: &[u8]) -> Result<V
 }
 
 /// Letters and digits only, lowercased, for comparing titles.
-fn title_key(s: &str) -> String {
+pub(super) fn title_key(s: &str) -> String {
     clean_text(s).chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 

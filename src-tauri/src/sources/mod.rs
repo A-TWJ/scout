@@ -5,6 +5,7 @@
 //!   fetch(kind, ctx, params) -> Result<Vec<NewItem>>
 //!   download_document(http, url, dest_dir, file_stem, log) -> Result<Option<PathBuf>>
 //!   resolve_paper(ctx, work) / search_authors(ctx, query) -> what can be followed on OpenAlex
+//!   search_works / lookup_work / get_works / works_by_dois / citing_works -> OpenAlex work records
 //!
 //! Each source lives in its own module with `info()`, an async `fetch()` that does the
 //! network work and a pure `parse()` that is unit-tested against fixture payloads.
@@ -70,6 +71,7 @@ pub fn registry() -> Vec<SourceInfo> {
 }
 
 pub use follow::{followed_key, item_work_ref, parse_work_ref, source_config as follow_source, WorkRef};
+pub use openalex::WorkRecord;
 pub use util::known_id_from_url;
 
 /// Source kinds that follow one paper or author rather than searching.
@@ -135,6 +137,47 @@ pub async fn resolve_paper(ctx: &FetchCtx, work: &WorkRef) -> Result<FollowTarge
 pub async fn search_authors(ctx: &FetchCtx, query: &str) -> Result<Vec<FollowAuthor>> {
     let _one_at_a_time = kind_lock("openalex").lock_owned().await;
     follow::search_authors(ctx, query).await
+}
+
+// OpenAlex work lookups. Each waits for other OpenAlex requests, so it never runs beside a
+// scan's OpenAlex sources.
+
+/// Works matching words of a title or abstract, most relevant first, at most `n`.
+pub async fn search_works(ctx: &FetchCtx, query: &str, n: usize) -> Result<Vec<WorkRecord>> {
+    let _one_at_a_time = kind_lock("openalex").lock_owned().await;
+    openalex::search_works(ctx, query, n).await
+}
+
+/// The work an id names (OpenAlex id or DOI; arXiv ids as their DOI). A title is searched
+/// and only an exact title match counts. None when OpenAlex does not know it.
+pub async fn lookup_work(ctx: &FetchCtx, work: &WorkRef) -> Result<Option<WorkRecord>> {
+    let _one_at_a_time = kind_lock("openalex").lock_owned().await;
+    match work {
+        WorkRef::OpenAlex(id) | WorkRef::Doi(id) => openalex::get_work(ctx, id).await,
+        WorkRef::Title(title) => {
+            let want = follow::title_key(title);
+            let found = openalex::search_works(ctx, title, 10).await?;
+            Ok(found.into_iter().find(|w| !want.is_empty() && follow::title_key(&w.item.title) == want))
+        }
+    }
+}
+
+/// Works by short OpenAlex id ("W…"), unknown ones left out.
+pub async fn get_works(ctx: &FetchCtx, ids: &[String]) -> Result<Vec<WorkRecord>> {
+    let _one_at_a_time = kind_lock("openalex").lock_owned().await;
+    openalex::get_works(ctx, ids).await
+}
+
+/// Works by bare DOI, unknown ones left out.
+pub async fn works_by_dois(ctx: &FetchCtx, dois: &[String]) -> Result<Vec<WorkRecord>> {
+    let _one_at_a_time = kind_lock("openalex").lock_owned().await;
+    openalex::works_by_dois(ctx, dois).await
+}
+
+/// Works citing any of `ids` (short OpenAlex ids), most cited first, at most `n`.
+pub async fn citing_works(ctx: &FetchCtx, ids: &[String], n: usize) -> Result<Vec<WorkRecord>> {
+    let _one_at_a_time = kind_lock("openalex").lock_owned().await;
+    openalex::citing_works(ctx, ids, n).await
 }
 
 /// Download a PDF (or other document) to `dest_dir/<file_stem>.pdf`.
