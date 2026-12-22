@@ -242,7 +242,11 @@ pub async fn open_local(core: &Arc<Core>, path: &Path, online: bool) -> Result<P
 /// answer (citation graphs) treat the returned error as their own.
 pub async fn resolve(core: &Arc<Core>, source: PaperRef) -> Result<(Paper, Option<String>)> {
     match source {
-        PaperRef::Paper { paper } => Ok((*paper, None)),
+        PaperRef::Paper { paper } => {
+            // A PDF read earlier whose lookup failed: OpenAlex may still know it.
+            let error = paper.local.as_ref().and_then(|l| l.lookup_error.clone());
+            Ok((*paper, error))
+        }
         PaperRef::File { path } => {
             let paper = open_local(core, Path::new(&path), true).await?;
             let error = paper.local.as_ref().and_then(|l| l.lookup_error.clone());

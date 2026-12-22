@@ -59,19 +59,54 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
   const [provider, setProvider] = useState<ProviderConfig | null>(null);
   const run = useRef(0);
   const load = useRef(0);
+  const mounted = useRef(true);
+  /** The topic now chosen, read after awaits so a change meanwhile wins. */
+  const topicRef = useRef(topicId);
+  topicRef.current = topicId;
+  /** Scores that arrived before their run was known (it can finish before scoreGraph answers). */
+  const early = useRef<GraphScores[]>([]);
+
+  const applyScores = (s: GraphScores) => {
+    setGraph((g) => (g ? withScores(g, s) : g));
+    const failed = s.scores.filter((x) => x.error);
+    if (failed.length > 0) {
+      setScoreErrors((m) => {
+        const next = new Map(m);
+        for (const x of failed) next.set(x.workId, x.error!);
+        return next;
+      });
+    }
+    if (s.done && s.errors > 0) {
+      toast.warning(`Couldn't score ${s.errors} paper${s.errors === 1 ? "" : "s"}`, { description: "Select one to see why." });
+    }
+    setPending((p) => {
+      if (s.done) return new Set();
+      const next = new Set(p);
+      for (const x of s.scores) next.delete(x.workId);
+      return next;
+    });
+  };
 
   /** Fills in the topic's scores and scores the rest in the background. */
   const score = async (g: CitationGraph, t: TopicId | null) => {
     if (t == null) return;
     try {
       const res = await api.scoreGraph(t, g);
+      // Left the graph meanwhile: nothing would stop this run.
+      if (!mounted.current) {
+        void api.stopGraphScores().catch(() => {});
+        return;
+      }
       run.current = res.run;
       setScoreErrors(new Map());
       setGraph(res.graph);
       setPending(new Set(res.pending));
       setScoreTotal(res.pending.length);
+      const mine = early.current.filter((s) => s.run === res.run);
+      early.current = [];
+      mine.forEach(applyScores);
     } catch (e) {
-      toast.error(errMsg(e));
+      if (mounted.current) toast.error(errMsg(e));
     }
   };
 
@@ -84,7 +119,7 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
       if (n !== load.current) return;
       setGraph(g);
       setLoading(null);
-      void score(g, topicId);
+      void score(g, topicRef.current);
     } catch (e) {
       if (n !== load.current) return;
       setError(errMsg(e));
@@ -98,28 +133,15 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
 
   // Scores arrive in batches; a later run (or Stop) makes earlier ones stale.
   useEffect(() => {
+    mounted.current = true;
     const off = onGraphScores((s) => {
-      if (s.run !== run.current) return;
-      setGraph((g) => (g ? withScores(g, s) : g));
-      const failed = s.scores.filter((x) => x.error);
-      if (failed.length > 0) {
-        setScoreErrors((m) => {
-          const next = new Map(m);
-          for (const x of failed) next.set(x.workId, x.error!);
-          return next;
-        });
-      }
-      if (s.done && s.errors > 0) {
-        toast.warning(`Couldn't score ${s.errors} paper${s.errors === 1 ? "" : "s"}`, { description: "Select one to see why." });
-      }
-      setPending((p) => {
-        if (s.done) return new Set();
-        const next = new Set(p);
-        for (const x of s.scores) next.delete(x.workId);
-        return next;
-      });
+      if (s.run === run.current) applyScores(s);
+      else if (s.run > run.current) early.current.push(s);
     });
     return () => {
+      mounted.current = false;
+      // A fetch or expand still running must not start scoring.
+      load.current++;
       void off.then((f) => f());
       void api.stopGraphScores().catch(() => {});
     };
@@ -168,7 +190,7 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
       const added = g.nodes.length - graph.nodes.length;
       setGraph(g);
       if (added === 0) toast("No more papers to add here", { description: g.truncated ? "The graph is as large as Scout shows." : undefined });
-      void score(g, topicId);
+      void score(g, topicRef.current);
     } catch (e) {
       if (n === load.current) toast.error(errMsg(e));
     } finally {

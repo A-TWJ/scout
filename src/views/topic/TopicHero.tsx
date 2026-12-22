@@ -83,8 +83,10 @@ export function TopicHero({
       // Without keywords the topic's sources search for nothing.
       if (res.topic.keywords.length === 0) {
         const why = res.lookupError ? `Scout couldn't reach OpenAlex (${res.lookupError}), so it has no keywords for this paper.` : "Scout found no keywords for this paper.";
-        const offerKey = isRateLimited(res.lookupError) && useApp.getState().route.name === "topic-editor";
-        toast.warning("Add keywords before saving", {
+        // Onboarding has no keyword editor: keywords are added once the topic exists.
+        const inEditor = useApp.getState().route.name === "topic-editor";
+        const offerKey = isRateLimited(res.lookupError) && inEditor;
+        toast.warning(inEditor ? "Add keywords before saving" : "Add keywords once the topic is created", {
           description: `${why} The topic's sources search for its keywords.`,
           duration: 10_000,
           action: offerKey

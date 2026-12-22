@@ -18,7 +18,7 @@ If one paper sums up what you want to follow, start from it. Paste its DOI, arXi
 
 Scout looks the paper up on OpenAlex and drafts a topic for following its line of work: the problem it addresses, its methods, follow-up work and competing approaches. The AI reads the paper's title, authors, venue, year, OpenAlex keywords and abstract (one deep-model call). Without an AI provider, or if the call fails, you still get a simpler draft: named after the paper, with up to 12 of its OpenAlex keywords and keyword searches on arXiv and OpenAlex. Either way the topic uses research scoring and, when OpenAlex knows the paper, gets a **New citations of a paper** source for it. When you save, the paper becomes the topic's first item (with your PDF as its document, if you started from one).
 
-A PDF that OpenAlex doesn't know (or can't be asked about) has no OpenAlex keywords, so without AI the draft has no keywords and its sources would find nothing: Scout says so, and you add keywords before saving. A PDF whose title Scout can't read is not sent to the AI. If you have unsaved changes to a topic open, Scout asks before replacing them with the new draft.
+A PDF that OpenAlex doesn't know (or can't be asked about) has no OpenAlex keywords, so without AI the draft has no keywords and its sources would find nothing: Scout says so, and you add keywords before saving. A PDF whose title Scout can't read is not sent to the AI for the draft; the draft is named after the file, which you can change. If you have unsaved changes to a topic open, Scout asks before replacing them with the new draft.
 
 ## Topic settings
 

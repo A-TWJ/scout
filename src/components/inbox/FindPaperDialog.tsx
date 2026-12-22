@@ -169,7 +169,8 @@ export function FindPaperDialog() {
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => {
+                  onClick={async () => {
+                    if (!(await canLeaveEditor())) return;
                     close();
                     openKeySettings();
                   }}
@@ -257,7 +258,8 @@ function PaperRow({
                 {isRateLimited(lookupError) && (
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
+                      if (!(await canLeaveEditor())) return;
                       onAdded();
                       openKeySettings();
                     }}
