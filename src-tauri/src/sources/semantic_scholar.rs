@@ -21,7 +21,8 @@ pub fn info() -> SourceInfo {
         category: "research".into(),
         uses_keywords: true,
         api_key: util::key_info(
-            "Optional but recommended. Without a key Scout shares one public pool with every other keyless app and              is refused whenever it is busy. A free key gives you your own allowance of 1 request per second.",
+            "Optional but recommended. Without a key Scout shares one public pool with every other keyless app and \
+             is refused whenever it is busy. A free key gives you your own allowance of 1 request per second.",
             "https://www.semanticscholar.org/product/api#api-key-form",
         ),
         fields: vec![

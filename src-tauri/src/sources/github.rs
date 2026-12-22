@@ -25,7 +25,8 @@ pub fn info() -> SourceInfo {
         category: "code".into(),
         uses_keywords: true,
         api_key: util::key_info(
-            "Optional. A personal access token raises the search limit from 10 to 30 requests per minute. A              fine-grained token with read-only access to public repositories and no extra permissions is enough.",
+            "Optional. A personal access token raises the search limit from 10 to 30 requests per minute. A \
+             fine-grained token with read-only access to public repositories and no extra permissions is enough.",
             "https://github.com/settings/personal-access-tokens/new",
         ),
         fields: vec![
