@@ -116,3 +116,42 @@
     outline-offset: 1px;
   }
 }
+
+/* Citation graph canvas (React Flow, views/graph), drawn with the tokens in both themes. */
+.react-flow.scout-graph {
+  color-scheme: light;
+  --xy-background-color: var(--color-surface);
+  --xy-background-pattern-color: var(--color-border);
+  --xy-edge-stroke: var(--color-border-strong);
+  --xy-minimap-background-color: var(--color-elevated);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--color-subtle) 75%, transparent);
+  --xy-minimap-mask-stroke-color: var(--color-border-strong);
+  --xy-minimap-node-background-color: var(--color-border-strong);
+}
+.dark .react-flow.scout-graph {
+  color-scheme: dark;
+}
+.scout-graph .react-flow__controls,
+.scout-graph .react-flow__minimap {
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-elevated);
+  box-shadow: var(--shadow-card);
+}
+.scout-graph .react-flow__controls-button {
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-elevated);
+  color: var(--color-muted);
+}
+.scout-graph .react-flow__controls-button:last-child {
+  border-bottom: 0;
+}
+.scout-graph .react-flow__controls-button:hover {
+  background: var(--color-hover);
+  color: var(--color-fg);
+}
+.scout-graph .react-flow__node {
+  cursor: default;
+}

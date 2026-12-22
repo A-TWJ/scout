@@ -11,6 +11,7 @@ import { useGlobalHotkeys } from "./hooks/useHotkeys";
 import { useTheme } from "./hooks/useTheme";
 import { api, errMsg } from "./lib/api";
 import { useApp } from "./lib/store";
+import GraphView, { graphKey } from "./views/graph/GraphView";
 import InboxView from "./views/inbox/InboxView";
 import Onboarding from "./views/onboarding/Onboarding";
 import SettingsView from "./views/settings/SettingsView";
@@ -33,6 +34,7 @@ export default function App() {
           {route.name === "settings" && <SettingsView initialTab={route.tab} />}
           {route.name === "topic-editor" && <TopicEditor topicId={route.topicId} />}
           {route.name === "inbox" && <InboxView />}
+          {route.name === "graph" && <GraphView key={graphKey(route.seed)} topicId={route.topicId} seed={route.seed} />}
         </AppShell>
       )}
       <UpdateDialog />

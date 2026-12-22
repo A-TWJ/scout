@@ -1,5 +1,5 @@
 import * as DM from "@radix-ui/react-dropdown-menu";
-import { Check, ChevronDown, ExternalLink, FilePlus2, FileText, FileUp, Inbox, MoreHorizontal, Plus, Quote, Search, X } from "lucide-react";
+import { Check, ChevronDown, ExternalLink, FilePlus2, FileText, FileUp, Inbox, MoreHorizontal, Network, Plus, Quote, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useUi } from "../../hooks/useUi";
 import { api, errMsg } from "../../lib/api";
@@ -9,7 +9,7 @@ import { RadarSweep } from "../forms/brand";
 import { Note } from "../forms/layout";
 import { menuContent, menuItem, menuLabel, menuSeparator } from "../layout/menu";
 import { Button, Dialog, EmptyState, Input, ScorePill } from "../ui";
-import { addPaper, followSource, openLink, pickPdf, showItem } from "./actions";
+import { addPaper, exploreCitations, followSource, openLink, pickPdf, showItem } from "./actions";
 
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 
@@ -338,6 +338,13 @@ function MoreMenu({
     onLeave();
     useApp.getState().startTopicFromPaper({ kind: "paper", paper }, localPath);
   };
+  // Scored for the topic the paper is in, else the topic being viewed (or one picked there).
+  const explore = () => {
+    onLeave();
+    const topic = paper.inInbox[0]?.topicId ?? useApp.getState().selectedTopicId;
+    exploreCitations({ kind: "paper", paper }, topic);
+  };
+  const canExplore = !!workId || (paper.local?.references.length ?? 0) > 0;
   return (
     <DM.Root>
       <DM.Trigger asChild>
@@ -350,6 +357,11 @@ function MoreMenu({
           <DM.Item className={menuItem} onSelect={newTopic}>
             <FilePlus2 size={13} /> Create topic from this paper
           </DM.Item>
+          {canExplore && (
+            <DM.Item className={menuItem} onSelect={explore}>
+              <Network size={13} /> Explore citations
+            </DM.Item>
+          )}
           {paper.url && (
             <DM.Item className={menuItem} onSelect={() => void openLink(paper.url)}>
               <ExternalLink size={13} /> Open link

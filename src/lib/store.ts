@@ -9,6 +9,7 @@ export type Route =
   | { name: "inbox" }
   | { name: "settings"; tab?: "general" | "ai" | "notifications" | "integrations" | "usage" | "about" }
   | { name: "topic-editor"; topicId: TopicId | null } // null = create new
+  | { name: "graph"; topicId: TopicId | null; seed: PaperRef } // citation graph; null = no topic chosen yet
   | { name: "onboarding" };
 
 /** A paper to draft a new topic from, with a PDF from the user's computer to keep as its document. */

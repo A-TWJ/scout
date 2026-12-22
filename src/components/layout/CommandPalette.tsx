@@ -1,10 +1,13 @@
 import * as RDialog from "@radix-ui/react-dialog";
-import { Contrast, FileSearch, Inbox, LibraryBig, Plus, RefreshCw, Search, Settings, SquareTerminal } from "lucide-react";
+import { Contrast, FileSearch, Inbox, LibraryBig, Network, Plus, RefreshCw, Search, Settings, SquareTerminal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MOD } from "../../hooks/useHotkeys";
 import { focusSearch, useUi } from "../../hooks/useUi";
+import { api } from "../../lib/api";
 import { useApp } from "../../lib/store";
-import { scanNow, sendStarredToZotero, toggleTheme } from "../inbox/actions";
+import type { Item } from "../../lib/types";
+import { exploreCitations, scanNow, sendStarredToZotero, toggleTheme } from "../inbox/actions";
+import { isFollowable } from "../inbox/reader/FollowMenu";
 import { cx } from "../ui";
 
 interface Command {
@@ -41,7 +44,7 @@ export function CommandPalette() {
     }
   }, [open]);
 
-  const commands = useCommands(q);
+  const commands = useCommands(q, open);
   const shown = useMemo(() => commands.filter((c) => c.group === "Search" || matches(c, q)), [commands, q]);
 
   useEffect(() => setActive(0), [q]);
@@ -123,10 +126,11 @@ export function CommandPalette() {
   );
 }
 
-function useCommands(q: string): Command[] {
+function useCommands(q: string, open: boolean): Command[] {
   const topics = useApp((s) => s.topics);
   const selectedTopicId = useApp((s) => s.selectedTopicId);
   const zoteroReady = useApp((s) => (s.settings?.zotero.userId ?? 0) > 0);
+  const selectedItem = useSelectedPaper(open);
 
   return useMemo(() => {
     const app = () => useApp.getState();
@@ -184,6 +188,18 @@ function useCommands(q: string): Command[] {
               icon: <LibraryBig size={14} />,
               keywords: "zotero library export citations",
               run: () => void sendStarredToZotero(current?.id ?? null),
+            },
+          ]
+        : []),
+      ...(selectedItem
+        ? [
+            {
+              id: "explore-citations",
+              group: "Actions",
+              label: `Explore citations of “${selectedItem.title.length > 60 ? `${selectedItem.title.slice(0, 60)}…` : selectedItem.title}”`,
+              icon: <Network size={14} />,
+              keywords: "citation graph references cited openalex",
+              run: () => exploreCitations({ kind: "item", id: selectedItem.id }, selectedItem.topicId),
             },
           ]
         : []),
@@ -251,5 +267,24 @@ function useCommands(q: string): Command[] {
       });
     }
     return list;
-  }, [q, topics, selectedTopicId, zoteroReady]);
+  }, [q, topics, selectedTopicId, zoteroReady, selectedItem]);
+}
+
+/** The item selected in the inbox while the palette is open, when it is a paper. */
+function useSelectedPaper(open: boolean): Item | null {
+  const id = useApp((s) => (s.route.name === "inbox" ? s.selectedItemId : null));
+  const [item, setItem] = useState<Item | null>(null);
+  useEffect(() => {
+    setItem(null);
+    if (!open || id == null) return;
+    let live = true;
+    api
+      .getItem(id)
+      .then((it) => live && setItem(isFollowable(it) ? it : null))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [open, id]);
+  return item;
 }

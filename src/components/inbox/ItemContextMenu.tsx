@@ -1,11 +1,12 @@
 import * as CM from "@radix-ui/react-context-menu";
-import { Archive, ArchiveRestore, ChevronRight, Circle, CircleDot, ExternalLink, FileText, Gauge, LibraryBig, Sparkles, Star, StarOff, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronRight, Circle, CircleDot, ExternalLink, FileText, Gauge, LibraryBig, Network, Sparkles, Star, StarOff, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useApp } from "../../lib/store";
+import { useSourceKinds } from "../../views/topic/sources/useSourceKinds";
 import type { ItemRow } from "../../lib/types";
 import { menuContent, menuItem, menuItemDanger, menuSeparator, menuShortcut } from "../layout/menu";
 import { cx } from "../ui";
-import { EXPORT_FORMATS, analyzeItems, deleteItems, exportItems, openDocument, openLink, sendToZotero, setFeedback, setStarred, setStatus, triageItems } from "./actions";
+import { EXPORT_FORMATS, analyzeItems, deleteItems, exploreCitations, exportItems, openDocument, openLink, sendToZotero, setFeedback, setStarred, setStatus, triageItems } from "./actions";
 
 /**
  * Right-click menu for the item list. `targets` are the rows the menu acts on
@@ -33,6 +34,8 @@ export function ItemContextMenu({
   const zoteroReady = useApp((s) => (s.settings?.zotero.userId ?? 0) > 0);
   // Items already in Zotero are skipped, unless every target is: then the reader asked to send again.
   const allInZotero = targets.length > 0 && targets.every((r) => r.inZotero);
+  const kinds = useSourceKinds();
+  const research = !!single && !!kinds?.some((k) => k.kind === single.sourceKind && k.category === "research");
 
   return (
     <CM.Root>
@@ -55,6 +58,11 @@ export function ItemContextMenu({
               <CM.Item className={menuItem} disabled={!single.url} onSelect={() => void openLink(single.url)}>
                 <ExternalLink size={14} /> Open link <span className={menuShortcut}>↵</span>
               </CM.Item>
+              {research && (
+                <CM.Item className={menuItem} onSelect={() => exploreCitations({ kind: "item", id: single.id }, single.topicId)}>
+                  <Network size={14} /> Explore citations
+                </CM.Item>
+              )}
               <CM.Separator className={menuSeparator} />
             </>
           )}

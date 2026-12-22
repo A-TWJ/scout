@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { useUi } from "../../hooks/useUi";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../lib/store";
-import type { ExportFormat, Feedback, FollowKind, ItemId, ItemStatus, Paper, TopicId, ZoteroSendResult } from "../../lib/types";
+import type { ExportFormat, Feedback, FollowKind, ItemId, ItemStatus, Paper, PaperRef, TopicId, ZoteroSendResult } from "../../lib/types";
 
 async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
   try {
@@ -225,6 +225,11 @@ export async function addPaper(topicId: TopicId, paper: Paper, localPath: string
   showItem(topicId, id);
   toast.success(topic ? `Added to ${topic.name}` : "Paper added", { description: paper.title });
   return true;
+}
+
+/** Opens the citation graph around a paper, scored for `topicId` (or a topic picked there). */
+export function exploreCitations(seed: PaperRef, topicId: TopicId | null) {
+  useApp.getState().navigate({ name: "graph", topicId, seed });
 }
 
 /** Asks for a PDF on the user's computer and opens "Find a paper" on it. */

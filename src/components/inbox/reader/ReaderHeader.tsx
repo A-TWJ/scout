@@ -1,7 +1,7 @@
-import { Archive, ArchiveRestore, ChevronDown, ExternalLink, FileDown, FileText, Gauge, Sparkles, Star, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, ExternalLink, FileDown, FileText, Gauge, Network, Sparkles, Star, ThumbsDown, ThumbsUp } from "lucide-react";
 import type { Item } from "../../../lib/types";
 import { Button, Tip, cx } from "../../ui";
-import { analyzeItems, openDocument, openLink, setFeedback, setStarred, setStatus, triageItems } from "../actions";
+import { analyzeItems, exploreCitations, openDocument, openLink, setFeedback, setStarred, setStatus, triageItems } from "../actions";
 import { ExportMenu } from "../ExportMenu";
 import { hostOf, itemDate, longDate } from "../format";
 import { FollowMenu, isFollowable } from "./FollowMenu";
@@ -132,6 +132,16 @@ export function ReaderHeader({ item, busy, costHint }: { item: Item; busy: boole
             {archived ? <ArchiveRestore size={15} /> : <Archive size={15} />}
           </button>
         </Tip>
+        {isFollowable(item) && (
+          <Tip label="Papers it cites and papers citing it, scored for this topic">
+            <button
+              onClick={() => exploreCitations({ kind: "item", id: item.id }, item.topicId)}
+              className="flex h-7 items-center gap-1 rounded-md px-2 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg"
+            >
+              <Network size={13} /> Citations
+            </button>
+          </Tip>
+        )}
         {isFollowable(item) && <FollowMenu item={item} />}
         <ZoteroButton item={item} />
         <ExportMenu ids={[item.id]}>
