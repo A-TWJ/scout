@@ -500,6 +500,48 @@ export interface TopicFromPaper {
   aiError: string | null;
 }
 
+/** The papers around one paper, a few levels deep (models.rs CitationGraph). */
+export interface CitationGraph {
+  /** Id of the paper it starts from (see GraphNode.id). */
+  seedId: string;
+  /** The topic whose scores and items it shows, if any. */
+  topicId: TopicId | null;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  /** Levels expanded from the seed. */
+  depth: number;
+  /** Some works were left out to keep the graph small. */
+  truncated: boolean;
+  /** For a PDF OpenAlex does not know: references in its list, and those not found online. */
+  referenceCount: number;
+  unmatchedRefs: number;
+}
+
+/** One paper of a citation graph, with its scores for the graph's topic (models.rs GraphNode). */
+export interface GraphNode {
+  /** OpenAlex work id ("W…"), or "file:<hash>" for a PDF OpenAlex does not know. */
+  id: string;
+  paper: Paper;
+  /** Column: negative = cited side, 0 = the seed, positive = citing side. */
+  level: number;
+  /** The expansion round that found it (0 = the seed). */
+  round: number;
+  /** The item it is in the graph's topic. */
+  itemId: ItemId | null;
+  value: number | null;
+  risk: number | null;
+  relevance: number | null;
+  oneLiner: string;
+  reason: string;
+  scoresFrom: "analysis" | "triage" | null;
+}
+
+/** "from" cites "to" (models.rs GraphEdge). */
+export interface GraphEdge {
+  from: string;
+  to: string;
+}
+
 /** A paper that can be followed for new citations (models.rs FollowPaper). */
 export interface FollowPaper {
   /** OpenAlex work id, e.g. "W2741809807". */

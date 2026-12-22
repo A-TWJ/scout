@@ -166,6 +166,18 @@ const MIGRATIONS: &[&str] = &[
         sent_at   INTEGER NOT NULL
     );
     "#,
+    // 7: papers seen in citation graphs, per topic, with their triage (they are not items)
+    r#"
+    CREATE TABLE paper_cache (
+        work_id      TEXT NOT NULL,
+        topic_id     INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+        json         TEXT NOT NULL,
+        triage_json  TEXT,
+        fetched_at   INTEGER NOT NULL,
+        scored_at    INTEGER,
+        PRIMARY KEY (topic_id, work_id)
+    );
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {

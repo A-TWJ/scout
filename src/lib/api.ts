@@ -8,6 +8,7 @@ import type {
   Channel,
   ChannelInfo,
   ChatMessage,
+  CitationGraph,
   ExportFormat,
   Feedback,
   FollowAuthor,
@@ -88,6 +89,11 @@ export const api = {
     invoke<ItemId>("add_paper", { topicId, paper, localPath }),
   /** Reads a PDF from the user's computer and, when `online`, looks it up on OpenAlex. */
   readLocalPaper: (path: string, online = true) => invoke<Paper>("read_local_paper", { path, online }),
+  /** The citation graph around a paper, 1 to 3 levels deep, with the topic's scores when given. */
+  citationGraph: (topicId: TopicId | null, seed: PaperRef, depth: number) =>
+    invoke<CitationGraph>("citation_graph", { topicId, seed, depth }),
+  /** Adds the works citing and cited by one paper of the graph. */
+  expandGraph: (graph: CitationGraph, workId: string) => invoke<CitationGraph>("expand_graph", { graph, workId }),
 
   // ---- items
   listItems: (filter: ItemFilter) => invoke<ItemRow[]>("list_items", { filter }),

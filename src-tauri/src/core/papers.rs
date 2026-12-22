@@ -77,14 +77,14 @@ pub async fn search(core: &Arc<Core>, query: &str) -> Result<Vec<Paper>> {
 }
 
 /// The ids a paper may be stored under: its own, and the DOI or arXiv id of its link.
-fn stored_ids(p: &Paper) -> Vec<String> {
+pub(super) fn stored_ids(p: &Paper) -> Vec<String> {
     let mut ids = vec![p.item.external_id.clone()];
     ids.extend(sources::known_id_from_url(&p.item.url).filter(|id| *id != p.item.external_id));
     ids
 }
 
 /// Fills in the items each paper already is.
-async fn mark_in_inbox(core: &Arc<Core>, papers: &mut [Paper]) -> Result<()> {
+pub(super) async fn mark_in_inbox(core: &Arc<Core>, papers: &mut [Paper]) -> Result<()> {
     let ids: Vec<String> = papers.iter().flat_map(stored_ids).collect();
     let stored = core.db.call(move |c| items::find_by_external_ids(c, &ids, None)).await?;
     for p in papers {
@@ -102,7 +102,7 @@ async fn mark_in_inbox(core: &Arc<Core>, papers: &mut [Paper]) -> Result<()> {
 // ------------------------------------------------------------------ local PDFs
 
 /// The bytes of a PDF on the user's computer, checked to be one and not too large.
-async fn read_pdf(path: &Path) -> Result<Vec<u8>> {
+pub(super) async fn read_pdf(path: &Path) -> Result<Vec<u8>> {
     let meta = tokio::fs::metadata(path).await.with_context(|| format!("Scout can't open {}", path.display()))?;
     if !meta.is_file() {
         bail!("{} is not a file.", path.display());
@@ -119,7 +119,7 @@ async fn read_pdf(path: &Path) -> Result<Vec<u8>> {
 
 /// "file:" and the first 16 hex digits of the file's SHA-256, so the same PDF read twice
 /// is the same paper.
-fn file_id(bytes: &[u8]) -> String {
+pub(super) fn file_id(bytes: &[u8]) -> String {
     let hash = Sha256::digest(bytes);
     format!("file:{}", hash.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>())
 }

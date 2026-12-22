@@ -704,6 +704,55 @@ pub struct TopicFromPaper {
     pub ai_error: Option<String>,
 }
 
+/// The papers around one paper: the works it cites and the works citing it, a few levels deep.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CitationGraph {
+    /// Id of the paper it starts from (see [`GraphNode::id`]).
+    pub seed_id: String,
+    /// The topic whose scores and items it shows, if any.
+    pub topic_id: Option<TopicId>,
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<GraphEdge>,
+    /// Levels expanded from the seed.
+    pub depth: u8,
+    /// Some works were left out to keep the graph small.
+    pub truncated: bool,
+    /// For a PDF OpenAlex does not know: references in its list, and those not found online.
+    pub reference_count: u32,
+    pub unmatched_refs: u32,
+}
+
+/// One paper of a citation graph, with its scores for the graph's topic when known.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GraphNode {
+    /// OpenAlex work id ("W…"), or "file:<hash>" for a PDF OpenAlex does not know.
+    pub id: String,
+    pub paper: Paper,
+    /// Columns: negative = cited by the seed's side, 0 = the seed, positive = citing side.
+    pub level: i8,
+    /// The expansion round that found it (0 = the seed).
+    pub round: u8,
+    /// The item it is in the graph's topic.
+    pub item_id: Option<ItemId>,
+    pub value: Option<u8>,
+    pub risk: Option<u8>,
+    pub relevance: Option<u8>,
+    pub one_liner: String,
+    pub reason: String,
+    /// "analysis" | "triage", or None while unscored.
+    pub scores_from: Option<String>,
+}
+
+/// "from" cites "to".
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GraphEdge {
+    pub from: String,
+    pub to: String,
+}
+
 /// A paper that can be followed for new citations (OpenAlex work).
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]

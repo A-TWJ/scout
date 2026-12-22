@@ -9,6 +9,7 @@ pub mod dispatch;
 pub mod docs;
 pub mod export;
 pub mod follow;
+pub mod graph;
 pub mod grouping;
 pub mod item_ops;
 pub mod jobs;

@@ -103,7 +103,8 @@ fn openalex_id(s: &str, prefix: char) -> Option<String> {
     id.starts_with(prefix).then_some(id)
 }
 
-fn arxiv_doi(id: &str) -> String {
+/// The DataCite DOI arXiv gives a paper: "10.48550/arxiv.<id>".
+pub fn arxiv_doi(id: &str) -> String {
     format!("10.48550/arxiv.{}", id.to_ascii_lowercase())
 }
 

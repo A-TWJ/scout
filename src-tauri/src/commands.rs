@@ -12,7 +12,8 @@ use crate::core::db::{briefings, config, items, logs, topics};
 use crate::core::item_ops::DocTarget;
 use crate::core::jobs::{self, JobKind};
 use crate::core::{
-    ask, channel_ops, follow, item_ops, papers, providers, scheduler, source_keys, topic_ops, updates, zotero, Core,
+    ask, channel_ops, follow, graph, item_ops, papers, providers, scheduler, source_keys, topic_ops, updates, zotero,
+    Core,
 };
 use crate::models::*;
 use crate::{ai, notify, sources};
@@ -167,6 +168,18 @@ pub async fn read_local_paper(core: St<'_>, path: String, online: Option<bool>) 
 #[tauri::command]
 pub async fn add_paper(core: St<'_>, topic_id: TopicId, paper: Paper, local_path: Option<String>) -> Res<ItemId> {
     papers::add_to_topic(&core, topic_id, paper, local_path.map(Into::into)).await.map_err(err)
+}
+
+/// The citation graph around a paper, 1 to 3 levels deep, with the topic's scores when given.
+#[tauri::command]
+pub async fn citation_graph(core: St<'_>, topic_id: Option<TopicId>, seed: PaperRef, depth: u8) -> Res<CitationGraph> {
+    graph::build(&core, topic_id, seed, depth).await.map_err(err)
+}
+
+/// Adds the works citing and cited by one paper of the graph.
+#[tauri::command]
+pub async fn expand_graph(core: St<'_>, graph: CitationGraph, work_id: String) -> Res<CitationGraph> {
+    graph::expand(&core, graph, &work_id).await.map_err(err)
 }
 
 // ------------------------------------------------------------------ items
