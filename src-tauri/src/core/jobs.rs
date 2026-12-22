@@ -14,7 +14,7 @@ use super::{dispatch, docs, providers};
 use crate::ai::{self, AiClient};
 use crate::models::{FeedbackExample, Item, ItemId, Topic, TopicId};
 
-const TRIAGE_TIMEOUT: Duration = Duration::from_secs(180);
+pub(super) const TRIAGE_TIMEOUT: Duration = Duration::from_secs(180);
 /// Most recent liked and disliked items (each) shown to triage as calibration.
 pub const TRIAGE_FEEDBACK_EXAMPLES: usize = 8;
 const ANALYZE_TIMEOUT: Duration = Duration::from_secs(600);

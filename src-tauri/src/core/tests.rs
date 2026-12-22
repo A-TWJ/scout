@@ -320,3 +320,64 @@ async fn local_pdfs_are_copied_into_the_documents_folder() {
     let _ = std::fs::remove_dir_all(dir);
     let _ = std::fs::remove_dir_all(core.topic_docs_dir(&t));
 }
+
+#[tokio::test]
+async fn graph_papers_show_item_and_cached_scores_and_keep_them_when_added() {
+    use super::db::papers as cache;
+    let (core, _) = core();
+    let automation = Automation { auto_triage: true, ..Default::default() };
+    let t = topic_ops::save(&core, Topic { name: "G".into(), automation, ..Default::default() }).await.unwrap();
+    let paper = |id: &str, ext: &str| Paper {
+        item: NewItem {
+            external_id: ext.into(),
+            title: format!("Graph paper {id} about caches"),
+            ..Default::default()
+        },
+        openalex_id: Some(id.into()),
+        ..Default::default()
+    };
+    // W1 is an item with a triage; W2 was scored in a graph before; W3 is new.
+    let w1 = super::papers::add_to_topic(&core, t.id, paper("W1", "doi:10.1/one"), None).await.unwrap();
+    let tri = Triage { value: 81, risk: 12, relevance: 90, one_liner: "Item".into(), ..Default::default() };
+    let kept = tri.clone();
+    core.db.call(move |c| items::save_triage(c, w1, &kept)).await.unwrap();
+    let tid = t.id;
+    core.db
+        .call(move |c| {
+            cache::save(c, tid, &[("W2".to_string(), paper("W2", "doi:10.1/two"))], 1_000_000_000_000)?;
+            let t2 = Triage { value: 40, risk: 55, relevance: 60, one_liner: "Cached".into(), ..Default::default() };
+            cache::save_triage(c, tid, "W2", &t2, 1)
+        })
+        .await
+        .unwrap();
+    let node = |id: &str, ext: &str| GraphNode { id: id.into(), paper: paper(id, ext), ..Default::default() };
+    let mut g = CitationGraph {
+        seed_id: "W1".into(),
+        nodes: vec![node("W1", "doi:10.1/one"), node("W2", "doi:10.1/two"), node("W3", "doi:10.1/three")],
+        ..Default::default()
+    };
+    super::graph::annotate(&core, Some(t.id), &mut g).await.unwrap();
+    let n = &g.nodes;
+    assert_eq!((n[0].item_id, n[0].value, n[0].scores_from.as_deref()), (Some(w1), Some(81), Some("triage")));
+    assert_eq!(n[0].one_liner, "Item");
+    assert_eq!(
+        (n[1].item_id, n[1].value, n[1].risk, n[1].scores_from.as_deref()),
+        (None, Some(40), Some(55), Some("triage"))
+    );
+    assert_eq!((n[2].value, n[2].scores_from.as_deref()), (None, None));
+    assert_eq!(g.topic_id, Some(t.id));
+    // Without a topic: no scores, but still marked as items.
+    let mut bare = g.clone();
+    super::graph::annotate(&core, None, &mut bare).await.unwrap();
+    assert_eq!((bare.nodes[0].item_id, bare.nodes[0].value), (None, None));
+    assert_eq!(bare.nodes[0].paper.in_inbox.len(), 1);
+
+    // Added to the topic, W2 keeps its graph triage instead of being triaged again.
+    let w2 = super::papers::add_to_topic(&core, t.id, g.nodes[1].paper.clone(), None).await.unwrap();
+    let item = core.db.call(move |c| items::require(c, w2)).await.unwrap();
+    assert_eq!((item.value, item.triage.map(|t| t.one_liner)), (Some(40), Some("Cached".to_string())));
+    // Deleting the topic drops its cache.
+    assert!(core.db.call(move |c| cache::get(c, tid, "W3")).await.unwrap().is_some());
+    topic_ops::delete(&core, t.id).await.unwrap();
+    assert!(core.db.call(move |c| cache::get(c, tid, "W3")).await.unwrap().is_none());
+}

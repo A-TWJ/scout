@@ -542,6 +542,34 @@ export interface GraphEdge {
   to: string;
 }
 
+/** Triage scores of graph papers as they arrive, `scout://graph-scores` (models.rs GraphScores). */
+export interface GraphScores {
+  /** The scoring run they belong to (GraphScoring.run). */
+  run: number;
+  topicId: TopicId;
+  scores: GraphScore[];
+  /** The run is over: finished, stopped or failed. */
+  done: boolean;
+}
+
+export interface GraphScore {
+  workId: string;
+  value: number | null;
+  risk: number | null;
+  relevance: number | null;
+  oneLiner: string;
+  reason: string;
+  /** Why this paper could not be scored. */
+  error: string | null;
+}
+
+/** A scoring run: the graph with the scores already known, and the papers being scored (models.rs GraphScoring). */
+export interface GraphScoring {
+  graph: CitationGraph;
+  run: number;
+  pending: string[];
+}
+
 /** A paper that can be followed for new citations (models.rs FollowPaper). */
 export interface FollowPaper {
   /** OpenAlex work id, e.g. "W2741809807". */

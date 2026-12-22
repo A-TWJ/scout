@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::models::{ItemId, LogEntry, ScanStatus, TopicId};
+use crate::models::{GraphScores, ItemId, LogEntry, ScanStatus, TopicId};
 
 pub trait EventSink: Send + Sync {
     fn log(&self, entry: LogEntry);
@@ -13,6 +13,8 @@ pub trait EventSink: Send + Sync {
     fn busy_items(&self, ids: &[ItemId]);
     /// Show a native desktop notification. No-op in CLI mode.
     fn desktop_notify(&self, title: &str, body: &str);
+    /// Scores of citation graph papers as they arrive. Only the UI shows them.
+    fn graph_scores(&self, _scores: &GraphScores) {}
 }
 
 pub type Sink = Arc<dyn EventSink>;

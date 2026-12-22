@@ -182,6 +182,19 @@ pub async fn expand_graph(core: St<'_>, graph: CitationGraph, work_id: String) -
     graph::expand(&core, graph, &work_id).await.map_err(err)
 }
 
+/// Shows the graph with the topic's scores and starts scoring the other papers in the
+/// background (`scout://graph-scores`) when an AI provider is set up.
+#[tauri::command]
+pub async fn score_graph(core: St<'_>, topic_id: TopicId, graph: CitationGraph) -> Res<GraphScoring> {
+    graph::score(&core, topic_id, graph).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn stop_graph_scores() -> Res<()> {
+    graph::stop_scores();
+    Ok(())
+}
+
 // ------------------------------------------------------------------ items
 
 #[tauri::command]

@@ -15,6 +15,8 @@ import type {
   FollowKind,
   FollowResult,
   FollowTargets,
+  GraphScores,
+  GraphScoring,
   Item,
   ItemFilter,
   ItemId,
@@ -94,6 +96,9 @@ export const api = {
     invoke<CitationGraph>("citation_graph", { topicId, seed, depth }),
   /** Adds the works citing and cited by one paper of the graph. */
   expandGraph: (graph: CitationGraph, workId: string) => invoke<CitationGraph>("expand_graph", { graph, workId }),
+  /** Fills in the topic's scores and scores the other papers in the background (see onGraphScores). */
+  scoreGraph: (topicId: TopicId, graph: CitationGraph) => invoke<GraphScoring>("score_graph", { topicId, graph }),
+  stopGraphScores: () => invoke<void>("stop_graph_scores"),
 
   // ---- items
   listItems: (filter: ItemFilter) => invoke<ItemRow[]>("list_items", { filter }),
@@ -178,6 +183,7 @@ export const EVENTS = {
   scanStatus: "scout://scan-status", // payload: ScanStatus
   busyItems: "scout://busy-items", // payload: number[]
   navigate: "scout://navigate", // payload: { itemId?: number, topicId?: number } (from tray/notification click)
+  graphScores: "scout://graph-scores", // payload: GraphScores
 } as const;
 
 export function onLog(cb: (e: LogEntry) => void): Promise<UnlistenFn> {
@@ -194,6 +200,9 @@ export function onBusyItems(cb: (ids: ItemId[]) => void): Promise<UnlistenFn> {
 }
 export function onNavigate(cb: (t: { itemId?: ItemId; topicId?: TopicId }) => void): Promise<UnlistenFn> {
   return listen<{ itemId?: ItemId; topicId?: TopicId }>(EVENTS.navigate, (e) => cb(e.payload));
+}
+export function onGraphScores(cb: (s: GraphScores) => void): Promise<UnlistenFn> {
+  return listen<GraphScores>(EVENTS.graphScores, (e) => cb(e.payload));
 }
 
 /** Tauri rejects with a string; normalize to a readable message. */

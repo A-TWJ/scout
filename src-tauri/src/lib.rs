@@ -17,13 +17,14 @@ use tauri_plugin_window_state::StateFlags;
 use crate::core::paths::Paths;
 use crate::core::{scheduler, Core};
 use crate::events::{EventSink, Sink};
-use crate::models::{ItemId, LogEntry, ScanStatus, TopicId};
+use crate::models::{GraphScores, ItemId, LogEntry, ScanStatus, TopicId};
 
 pub const EVT_LOG: &str = "scout://log";
 pub const EVT_ITEMS_CHANGED: &str = "scout://items-changed";
 pub const EVT_SCAN_STATUS: &str = "scout://scan-status";
 pub const EVT_BUSY_ITEMS: &str = "scout://busy-items";
 pub const EVT_NAVIGATE: &str = "scout://navigate";
+pub const EVT_GRAPH_SCORES: &str = "scout://graph-scores";
 
 /// Forwards core events to the webview and shows native notifications.
 struct TauriSink {
@@ -45,6 +46,10 @@ impl EventSink for TauriSink {
 
     fn busy_items(&self, ids: &[ItemId]) {
         let _ = self.app.emit(EVT_BUSY_ITEMS, ids);
+    }
+
+    fn graph_scores(&self, scores: &GraphScores) {
+        let _ = self.app.emit(EVT_GRAPH_SCORES, scores);
     }
 
     fn desktop_notify(&self, title: &str, body: &str) {
@@ -148,6 +153,8 @@ pub fn run(minimized: bool) {
             commands::read_local_paper,
             commands::citation_graph,
             commands::expand_graph,
+            commands::score_graph,
+            commands::stop_graph_scores,
             commands::list_items,
             commands::get_item,
             commands::set_items_status,

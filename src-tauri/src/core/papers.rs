@@ -10,7 +10,8 @@ use regex::Regex;
 use sha2::{Digest, Sha256};
 
 use super::app::{now, Core};
-use super::db::{items, topics};
+use super::db::{items, papers as paper_cache, topics};
+use super::dispatch;
 use super::follow::{lookup_ctx, timed};
 use super::jobs::{self, JobKind};
 use super::paths::sanitize;
@@ -306,6 +307,7 @@ pub async fn add_to_topic(
         None => None,
     };
     let topic = core.db.call(move |c| topics::require(c, topic_id)).await?;
+    let work_id = super::graph::work_id(&paper);
     let mut item = paper.item;
     item.title = util::clean_text(&item.title);
     if item.title.is_empty() || item.external_id.trim().is_empty() {
@@ -339,8 +341,16 @@ pub async fn add_to_topic(
     if added {
         let from = if local_path.is_some() { "your files" } else { "a search" };
         core.info(Some(topic_id), format!("Added “{title}” from {from}."));
-        // Without a usable AI provider the item waits for a manual triage, like after a scan.
-        if topic.automation.auto_triage {
+        // A paper scored in a citation graph keeps that triage. Otherwise, without a usable AI
+        // provider the item waits for a manual triage, like after a scan.
+        let cached = match work_id {
+            Some(w) => core.db.call(move |c| paper_cache::triage(c, topic_id, &w)).await.unwrap_or(None),
+            None => None,
+        };
+        if let Some(t) = cached {
+            core.db.call(move |c| items::save_triage(c, id, &t)).await?;
+            dispatch::on_scored(core, topic_id, &[id]).await;
+        } else if topic.automation.auto_triage {
             let _ = jobs::enqueue(core, JobKind::Triage, vec![id]).await;
         }
         core.sink.items_changed(Some(topic_id));

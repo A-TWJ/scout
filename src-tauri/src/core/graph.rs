@@ -8,15 +8,22 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
+use futures::stream::{self, StreamExt};
 
 use super::app::{now, Core};
 use super::db::{items, papers as cache, topics};
 use super::follow::{lookup_ctx, timed};
-use super::papers;
-use crate::models::{CitationGraph, GraphEdge, GraphNode, Paper, PaperRef, TopicId};
+use super::{jobs, papers, providers};
+use crate::ai::{self, AiClient};
+use crate::models::{
+    CitationGraph, FeedbackExample, GraphEdge, GraphNode, GraphScore, GraphScores, GraphScoring, Item, Paper, PaperRef,
+    Topic, TopicId,
+};
 use crate::sources::{self, FetchCtx, WorkRecord, IDS_PER_REQUEST};
 
 /// Levels a graph can be expanded to from its seed.
@@ -28,6 +35,8 @@ pub const SEED_CITERS: usize = 10;
 pub const PER_ROUND: usize = 25;
 /// Papers in one graph.
 pub const MAX_NODES: usize = 80;
+/// Scores are sent to the UI at most this often.
+const SCORES_EVERY: Duration = Duration::from_millis(800);
 
 /// Where graph works come from: OpenAlex, or fixtures in tests.
 trait Works {
@@ -385,6 +394,153 @@ pub async fn expand(core: &Arc<Core>, graph: CitationGraph, work_id: &str) -> Re
     Ok(graph)
 }
 
+// ------------------------------------------------------------------ scoring
+
+/// The latest scoring run. Starting a run or pressing Stop ends the one before.
+static RUN: AtomicU64 = AtomicU64::new(0);
+
+/// Stops scoring graph papers (requests in flight finish and are kept).
+pub fn stop_scores() {
+    RUN.fetch_add(1, Ordering::SeqCst);
+}
+
+/// The item a graph paper would be, as triage reads it.
+fn as_item(p: &Paper, topic_id: TopicId) -> Item {
+    let n = &p.item;
+    Item {
+        topic_id,
+        external_id: n.external_id.clone(),
+        source_kind: n.source_kind.clone(),
+        source_label: if n.source_label.is_empty() { "OpenAlex".into() } else { n.source_label.clone() },
+        title: n.title.clone(),
+        authors: n.authors.clone(),
+        abstract_text: n.abstract_text.clone(),
+        venue: n.venue.clone(),
+        url: n.url.clone(),
+        pdf_url: n.pdf_url.clone(),
+        published: n.published.clone(),
+        ..Default::default()
+    }
+}
+
+/// The papers of a graph to score for a topic: not items of it, not scored yet.
+fn unscored(graph: &CitationGraph) -> Vec<(String, Paper)> {
+    graph
+        .nodes
+        .iter()
+        .filter(|n| n.item_id.is_none() && n.scores_from.is_none())
+        .take(MAX_NODES)
+        .map(|n| (n.id.clone(), n.paper.clone()))
+        .collect()
+}
+
+/// Scores waiting to be sent, flushed at most every [`SCORES_EVERY`].
+struct Outbox {
+    run: u64,
+    topic_id: TopicId,
+    scores: Vec<GraphScore>,
+    last: Instant,
+}
+
+impl Outbox {
+    fn push(&mut self, core: &Core, s: GraphScore) {
+        self.scores.push(s);
+        if self.last.elapsed() >= SCORES_EVERY {
+            self.send(core, false);
+        }
+    }
+
+    fn send(&mut self, core: &Core, done: bool) {
+        let scores = std::mem::take(&mut self.scores);
+        core.sink.graph_scores(&GraphScores { run: self.run, topic_id: self.topic_id, scores, done });
+        self.last = Instant::now();
+    }
+}
+
+/// The graph with the topic's scores, and a background run scoring the other papers with the
+/// triage model when an AI provider is set up. Each paper is scored once per topic (cached).
+pub async fn score(core: &Arc<Core>, topic_id: TopicId, mut graph: CitationGraph) -> Result<GraphScoring> {
+    annotate(core, Some(topic_id), &mut graph).await?;
+    let run = RUN.fetch_add(1, Ordering::SeqCst) + 1;
+    let todo = unscored(&graph);
+    let client = match providers::active_client(core).await {
+        Ok(c) if !todo.is_empty() => c,
+        _ => return Ok(GraphScoring { graph, run, pending: vec![] }),
+    };
+    let topic = core.db.call(move |c| topics::require(c, topic_id)).await?;
+    let pending = todo.iter().map(|(id, _)| id.clone()).collect();
+    let core = core.clone();
+    tokio::spawn(async move {
+        let feedback = jobs::feedback_examples(&core, topic_id).await;
+        run_scores(&core, &client, &topic, &feedback, todo, run).await;
+    });
+    Ok(GraphScoring { graph, run, pending })
+}
+
+async fn run_scores(
+    core: &Arc<Core>,
+    client: &AiClient,
+    topic: &Topic,
+    feedback: &[FeedbackExample],
+    todo: Vec<(String, Paper)>,
+    run: u64,
+) {
+    let generation = core.jobs_generation();
+    let live = || RUN.load(Ordering::SeqCst) == run && core.jobs_generation() == generation;
+    let outbox = Mutex::new(Outbox { run, topic_id: topic.id, scores: vec![], last: Instant::now() });
+    let concurrency = core.settings().ai_concurrency.max(1) as usize;
+    let errors: Vec<String> = stream::iter(todo)
+        .map(|(work_id, paper)| {
+            let (outbox, live) = (&outbox, &live);
+            async move {
+                if !live() {
+                    return None;
+                }
+                let item = as_item(&paper, topic.id);
+                let _permit = core.ai_limit.acquire().await;
+                if !live() {
+                    return None;
+                }
+                let res = tokio::time::timeout(jobs::TRIAGE_TIMEOUT, ai::triage(client, topic, feedback, &item))
+                    .await
+                    .unwrap_or_else(|_| Err(anyhow!("no answer within {} s", jobs::TRIAGE_TIMEOUT.as_secs())));
+                let (score, error) = match res {
+                    Ok(t) => {
+                        providers::record_usage(core, Some(topic.id), &client.config, "triage", &t.usage).await;
+                        let (tid, wid, kept) = (topic.id, work_id.clone(), t.clone());
+                        if let Err(e) = core.db.call(move |c| cache::save_triage(c, tid, &wid, &kept, now())).await {
+                            core.warn(Some(topic.id), format!("cannot keep a graph paper's score: {e:#}"));
+                        }
+                        let score = GraphScore {
+                            work_id,
+                            value: Some(t.value),
+                            risk: Some(t.risk),
+                            relevance: Some(t.relevance),
+                            one_liner: t.one_liner,
+                            reason: t.reason,
+                            error: None,
+                        };
+                        (score, None)
+                    }
+                    Err(e) => {
+                        let msg = format!("{e:#}");
+                        (GraphScore { work_id, error: Some(msg.clone()), ..Default::default() }, Some(msg))
+                    }
+                };
+                outbox.lock().unwrap_or_else(|e| e.into_inner()).push(core, score);
+                error
+            }
+        })
+        .buffer_unordered(concurrency)
+        .filter_map(|e| async move { e })
+        .collect()
+        .await;
+    outbox.lock().unwrap_or_else(|e| e.into_inner()).send(core, true);
+    if let Some(first) = errors.first() {
+        core.warn(Some(topic.id), format!("Couldn't score {} citation graph paper(s): {first}", errors.len()));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -483,6 +639,22 @@ mod tests {
         assert!(has("S", "R3") && has("C4", "S") && has("C0", "R0") && has("R1", "R0"));
         assert!(!has("S", "R11"));
         assert_eq!(g.edges.len(), SEED_REFS + SEED_CITERS + 2);
+    }
+
+    #[test]
+    fn scores_only_papers_without_scores() {
+        let mut g = CitationGraph {
+            nodes: (0..3).map(|i| node(format!("W{i}"), Paper::default(), 0, 0)).collect(),
+            ..Default::default()
+        };
+        g.nodes[0].item_id = Some(7);
+        g.nodes[1].scores_from = Some("triage".into());
+        g.nodes[2].paper.item = NewItem { title: "T".into(), abstract_text: "A".into(), ..Default::default() };
+        let todo = unscored(&g);
+        assert_eq!(todo.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["W2"]);
+        let item = as_item(&todo[0].1, 3);
+        assert_eq!((item.topic_id, item.title.as_str(), item.abstract_text.as_str()), (3, "T", "A"));
+        assert_eq!(item.source_label, "OpenAlex");
     }
 
     #[test]

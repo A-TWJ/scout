@@ -753,6 +753,41 @@ pub struct GraphEdge {
     pub to: String,
 }
 
+/// Triage scores of graph papers, sent as they arrive (`scout://graph-scores`).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GraphScores {
+    /// The scoring run they belong to (see `score_graph`).
+    pub run: u64,
+    pub topic_id: TopicId,
+    pub scores: Vec<GraphScore>,
+    /// The run is over: finished, stopped or failed.
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GraphScore {
+    pub work_id: String,
+    pub value: Option<u8>,
+    pub risk: Option<u8>,
+    pub relevance: Option<u8>,
+    pub one_liner: String,
+    pub reason: String,
+    /// Why this paper could not be scored.
+    pub error: Option<String>,
+}
+
+/// A scoring run started by `score_graph`: the graph with what is already known, and the
+/// papers being scored in the background.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GraphScoring {
+    pub graph: CitationGraph,
+    pub run: u64,
+    pub pending: Vec<String>,
+}
+
 /// A paper that can be followed for new citations (OpenAlex work).
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
