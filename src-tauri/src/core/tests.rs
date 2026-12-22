@@ -354,9 +354,24 @@ async fn local_pdfs_are_copied_into_the_documents_folder() {
     let id = papers(&core, t.id, found, Some(src)).await.unwrap();
     let item = core.db.call(move |c| items::require(c, id)).await.unwrap();
     assert_eq!((item.source_kind.as_str(), item.source_label.as_str()), ("openalex", "Your files"));
-    assert!(item.doc_path.is_some_and(|p| p.ends_with("doi_10.1000_local.pdf")));
+    assert!(item.doc_path.as_deref().is_some_and(|p| p.ends_with("doi_10.1000_local.pdf")));
+
+    // Moved to My papers, the document moves with it; a PDF attached later replaces it.
+    let lib = topic_ops::library(&core).await.unwrap();
+    let old = std::path::PathBuf::from(item.doc_path.unwrap());
+    assert_eq!(super::item_ops::move_items(&core, vec![id], lib.id).await.unwrap().moved, 1);
+    let moved = core.db.call(move |c| items::require(c, id)).await.unwrap();
+    let doc = std::path::PathBuf::from(moved.doc_path.unwrap());
+    assert!(doc.starts_with(core.topic_docs_dir(&lib)) && doc.is_file() && !old.exists());
+    let other = dir.join("other.pdf");
+    std::fs::write(&other, b"%PDF-1.4 the real paper").unwrap();
+    assert!(super::papers::attach_document(&core, id, &dir.join("notes.pdf")).await.is_err());
+    super::papers::attach_document(&core, id, &other).await.unwrap();
+    let attached = core.db.call(move |c| items::require(c, id)).await.unwrap();
+    assert_eq!(std::fs::read(attached.doc_path.unwrap()).unwrap(), b"%PDF-1.4 the real paper");
     let _ = std::fs::remove_dir_all(dir);
     let _ = std::fs::remove_dir_all(core.topic_docs_dir(&t));
+    let _ = std::fs::remove_dir_all(core.topic_docs_dir(&lib));
 }
 
 #[tokio::test]
@@ -453,12 +468,14 @@ async fn unfinished_items_are_listed_counted_and_run_again() {
         title: format!("Unfinished item number {n}"),
         ..Default::default()
     };
-    let (tid, mid) = (t.id, m.id);
+    let (tid, mid, found) = (t.id, m.id, super::app::now());
     let ids = core
         .db
         .call(move |c| {
-            items::insert_new(c, mid, &[new(9)], 10)?;
-            items::insert_new(c, tid, &[new(1), new(2), new(3), new(4), new(5)], 10)
+            // An item never scored a long time ago is a backlog, not something unfinished.
+            items::insert_new(c, tid, &[new(8)], 10)?;
+            items::insert_new(c, mid, &[new(9)], found)?;
+            items::insert_new(c, tid, &[new(1), new(2), new(3), new(4), new(5)], found)
         })
         .await
         .unwrap()
@@ -484,11 +501,18 @@ async fn unfinished_items_are_listed_counted_and_run_again() {
     assert_eq!(list(Some(tid), None).await, [a, b, e]);
     assert!(list(Some(mid), None).await.is_empty() && list(Some(9999), None).await.is_empty());
     assert_eq!(list(None, None).await.len(), 3);
-    // A scan tries again only what failed fewer times than its limit, a few at a time.
-    assert_eq!(list(Some(tid), Some((2, 50))).await, [a, e]);
-    assert_eq!(list(Some(tid), Some((3, 1))).await, [a]);
+    // A scan tries again only the work its topic does on its own, what failed fewer times than
+    // its limits, items found since its look-back, and a few at a time, the newest first.
+    let auto =
+        items::AutoRetry { triage: true, analysis: true, triage_tries: 2, analysis_tries: 2, since: 0, limit: 50 };
+    assert_eq!(list(Some(tid), Some(auto)).await, [a, e]);
+    assert_eq!(list(Some(tid), Some(items::AutoRetry { analysis_tries: 3, ..auto })).await, [a, b, e]);
+    assert_eq!(list(Some(tid), Some(items::AutoRetry { analysis_tries: 3, triage: false, ..auto })).await, [b]);
+    assert_eq!(list(Some(tid), Some(items::AutoRetry { analysis: false, limit: 1, ..auto })).await, [e]);
+    assert!(list(Some(tid), Some(items::AutoRetry { since: found + 60, ..auto })).await.is_empty());
+    // What can't be done keeps its error on its row but is not listed as unfinished.
     let view = ItemFilter { view: "unfinished".into(), topic_id: Some(tid), ..Default::default() };
-    assert_eq!(core.db.call(move |c| items::list(c, &view)).await.unwrap().len(), 4);
+    assert_eq!(core.db.call(move |c| items::list(c, &view)).await.unwrap().len(), 3);
     let stats = core.db.call(|c| super::db::topics::stats(c)).await.unwrap();
     let of = |id| stats.iter().find(|s| s.topic_id == id).unwrap();
     assert_eq!((of(tid).failed, of(tid).unscored, of(mid).failed, of(mid).unscored), (2, 1, 0, 0));
@@ -561,6 +585,24 @@ async fn items_move_between_places_with_their_copies() {
     // Moving to where it is, or something that is gone, does nothing.
     let none = super::item_ops::move_items(&core, vec![one, 9999], b).await.unwrap();
     assert_eq!(none, MoveResult::default());
+    // The place it left does not take it back from a scan, under any of its sources' ids...
+    let again = move |c: &mut rusqlite::Connection| {
+        let found = [
+            item("doi:10.1/one", "openalex", "A paper about moving items"),
+            item("hn:1", "hackernews", "A paper about moving items"),
+            item("s2:9", "semantic_scholar", "A paper about moving items"),
+        ];
+        items::insert_new(c, lib, &found, 5)
+    };
+    let back = core.db.call(again).await.unwrap();
+    assert_eq!((back.new.len(), back.linked), (0, 0));
+    // ...unless the reader puts it back: by adding it, or by moving it.
+    let paper = Paper { item: item("doi:10.1/three", "openalex", "A third paper to move away"), ..Default::default() };
+    let three = super::papers::add_to_topic(&core, lib, paper.clone(), None).await.unwrap();
+    assert_eq!(super::item_ops::move_items(&core, vec![three], b).await.unwrap().moved, 1);
+    assert_eq!(super::item_ops::move_items(&core, vec![three], lib).await.unwrap().moved, 1);
+    assert_eq!(super::item_ops::move_items(&core, vec![three], b).await.unwrap().moved, 1);
+    assert_ne!(super::papers::add_to_topic(&core, lib, paper, None).await.unwrap(), three);
     assert!(super::item_ops::move_items(&core, vec![one], 9999).await.is_err());
     assert_eq!(super::item_ops::move_items(&core, vec![one], a).await.unwrap().moved, 1);
 }
@@ -570,8 +612,11 @@ async fn my_papers_takes_a_profile_and_analysis_on_save() {
     let (core, _) = core();
     let lib = topic_ops::library(&core).await.unwrap();
     assert!(lib.profile.is_empty() && !lib.automation.auto_analyze);
-    let settings = LibrarySettings { profile: "  I build compilers.  ".into(), auto_analyze: true };
-    let saved = topic_ops::update_library(&core, settings).await.unwrap();
+    // Each change touches only what it names.
+    let profile = LibrarySettings { profile: Some("  I build compilers.  ".into()), auto_analyze: None };
+    topic_ops::update_library(&core, profile).await.unwrap();
+    let analyze = LibrarySettings { profile: None, auto_analyze: Some(true) };
+    let saved = topic_ops::update_library(&core, analyze).await.unwrap();
     assert_eq!((saved.id, saved.profile.as_str(), saved.automation.auto_analyze), (lib.id, "I build compilers.", true));
     assert!(saved.is_library() && saved.name == LIBRARY_NAME && !saved.enabled);
 }

@@ -40,6 +40,8 @@ export function FindPaperDialog() {
   const [page, setPage] = useState(1);
   const [more, setMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  /** Several PDFs as they were read, to come back to after searching for one of them by title. */
+  const [pdfs, setPdfs] = useState<Paper[] | null>(null);
   const run = useRef(0);
   const retry = useRef<() => void>(() => {});
 
@@ -107,6 +109,7 @@ export function FindPaperDialog() {
       }
       if (read.length === 0) throw new Error(failed[0] ?? "No PDF could be read.");
       if (failed.length > 0) toast.warning(`Couldn't read ${failed.length} of ${paths.length} PDFs`, { description: failed[0] });
+      setPdfs(read.length > 1 ? read : null);
       return read;
     });
   };
@@ -115,6 +118,7 @@ export function FindPaperDialog() {
     if (initial === null) return;
     setPapers(null);
     setError(null);
+    setPdfs(null);
     if ("files" in initial) {
       setQuery("");
       readFiles(initial.files);
@@ -149,8 +153,23 @@ export function FindPaperDialog() {
   // With one result the reader goes on to read it; with several the list stays to pick more.
   const single = (papers?.length ?? 0) <= 1;
   const onAdded = (paper: Paper, ref: InboxRef) => {
-    if (single) close();
-    else setPapers((cur) => cur?.map((p) => (p === paper ? { ...p, inInbox: [...p.inInbox, ref] } : p)) ?? cur);
+    if (single && !pdfs) return close();
+    // By key, not identity: the PDFs kept aside are the same papers in another list.
+    const key = (p: Paper) => p.local?.path ?? p.externalId;
+    const added = (list: Paper[] | null) => list?.map((p) => (key(p) === key(paper) ? { ...p, inInbox: [...p.inInbox, ref] } : p)) ?? list;
+    setPapers(added);
+    setPdfs(added);
+  };
+  /** After a title search for one of several PDFs: the PDFs again, as they were read. */
+  const backToPdfs = () => {
+    run.current++;
+    setLoading(null);
+    setError(null);
+    setFile(null);
+    setFromFile(true);
+    setMore(false);
+    setQuery("");
+    setPapers(pdfs);
   };
 
   return (
@@ -204,6 +223,12 @@ export function FindPaperDialog() {
         </div>
       )}
 
+      {pdfs && !fromFile && (
+        <button type="button" onClick={backToPdfs} className="mt-2 text-[12px] font-medium text-muted underline underline-offset-2 hover:text-fg">
+          Back to the {pdfs.length} PDFs
+        </button>
+      )}
+
       <div className="mt-3">
         {loading && (
           <div className="flex flex-col items-center py-12 text-center">
@@ -248,7 +273,7 @@ export function FindPaperDialog() {
                 key={p.local?.path ?? p.externalId}
                 paper={p}
                 localPath={p.local?.path ?? file}
-                show={single}
+                show={single && !pdfs}
                 onAdded={(ref) => onAdded(p, ref)}
                 onLeave={close}
                 onSearchTitle={(title) => searchTitle(title, p.local?.path ?? null)}

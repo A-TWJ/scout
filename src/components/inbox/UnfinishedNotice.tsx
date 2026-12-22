@@ -71,8 +71,8 @@ export function UnfinishedNotice() {
           Set up AI
         </Button>
       ) : (
-        <Button size="sm" variant="outline" className="h-6 shrink-0" icon={<RotateCw size={11} />} loading={starting || working} onClick={() => void run()}>
-          {working ? "Working…" : failed === 0 ? "Score them" : failed + unscored === 1 ? "Retry" : "Retry all"}
+        <Button size="sm" variant="outline" className="h-6 shrink-0" icon={<RotateCw size={11} />} loading={starting} onClick={() => void run()}>
+          {failed === 0 ? "Score them" : failed + unscored === 1 ? "Retry" : "Retry all"}
         </Button>
       )}
     </div>

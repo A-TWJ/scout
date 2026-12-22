@@ -16,8 +16,10 @@ use crate::sources::{self, FetchCtx};
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(180);
 const DOWNLOAD_CONCURRENCY: usize = 3;
-/// A scan tries an item's failed scoring again while it has failed fewer times than this in a row.
+/// A scan tries an item's failed triage again while it has failed fewer times than this in a row.
 const AUTO_RETRIES: u32 = 3;
+/// The same for a failed deep analysis, which costs far more: one more go.
+const AUTO_ANALYSIS_RETRIES: u32 = 2;
 /// Unfinished items of earlier scans one scan takes on.
 const AUTO_RETRY_ITEMS: u32 = 50;
 
@@ -157,7 +159,17 @@ async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
     // Items earlier scans left unscored, or whose scoring failed for a passing reason, get
     // another go with this scan, a few times at most.
     let auto = &topic.automation;
-    let again = core.db.call(move |c| items::unfinished(c, Some(tid), Some((AUTO_RETRIES, AUTO_RETRY_ITEMS)))).await;
+    // Only what this topic does on its own, and only items of its look-back window: an old
+    // backlog is the reader's to run.
+    let retry = items::AutoRetry {
+        triage: auto.auto_triage,
+        analysis: auto.auto_analyze,
+        triage_tries: AUTO_RETRIES,
+        analysis_tries: AUTO_ANALYSIS_RETRIES,
+        since: now() - topic.lookback_days.max(1) as i64 * 86_400,
+        limit: AUTO_RETRY_ITEMS,
+    };
+    let again = core.db.call(move |c| items::unfinished(c, Some(tid), Some(retry))).await;
     let again: Vec<_> = again.unwrap_or_default().into_iter().filter(|(id, _)| !new_ids.contains(id)).collect();
     let failed_analysis = |e: &Option<String>| e.as_deref().is_some_and(items::is_analysis_error);
     let ids_where = |analysis: bool, on: bool| -> Vec<ItemId> {
@@ -262,7 +274,10 @@ async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
         return Ok(report);
     }
     core.status.scan_phase(tid, &topic.name, "notifying", 0);
-    dispatch::after_scan(core, topic, &scored).await;
+    // An analysis that worked this time may make an item worth a notification; channels that
+    // already had the item are skipped.
+    let to_notify: Vec<ItemId> = scored.iter().chain(&retry_analysis).copied().collect();
+    dispatch::after_scan(core, topic, &to_notify).await;
     Ok(report)
 }
 

@@ -32,12 +32,48 @@ pub async fn move_items(core: &Arc<Core>, ids: Vec<ItemId>, dest: TopicId) -> Re
     let (moved, already_there) = core.db.call(move |c| items::move_to(c, &ids, dest)).await?;
     if !moved.is_empty() {
         core.info(Some(dest), format!("Moved {} item(s) to {}.", moved.len(), topic.name));
-        if topic.automation.auto_triage {
-            let _ = jobs::enqueue(core, JobKind::Triage, moved.clone()).await;
+        let ids = moved.clone();
+        let list = core.db.call(move |c| items::get_many(c, &ids)).await?;
+        let dir = core.topic_docs_dir(&topic);
+        for item in &list {
+            if let Err(e) = move_document(core, item, &dir).await {
+                core.warn(Some(dest), format!("Couldn't move the document of “{}”: {e:#}", item.title));
+            }
+        }
+        // An analysis outranks a triage: triaging an analyzed item again would change nothing.
+        let unanalyzed: Vec<ItemId> = list.iter().filter(|it| it.analysis.is_none()).map(|it| it.id).collect();
+        if topic.automation.auto_triage && !unanalyzed.is_empty() {
+            let _ = jobs::enqueue(core, JobKind::Triage, unanalyzed).await;
         }
         core.sink.items_changed(None);
     }
     Ok(MoveResult { moved: moved.len() as u32, already_there })
+}
+
+/// Puts a moved item's document in its new place's folder: the folder it leaves may download a
+/// file of the same name again, and the two must not be one file.
+async fn move_document(core: &Arc<Core>, item: &crate::models::Item, dir: &std::path::Path) -> Result<()> {
+    let Some(old) = item.doc_path.as_deref().map(PathBuf::from).filter(|p| p.is_file()) else {
+        return Ok(());
+    };
+    if old.parent() == Some(dir) {
+        return Ok(());
+    }
+    let Some(name) = old.file_name().map(|n| n.to_string_lossy().to_string()) else {
+        return Ok(());
+    };
+    tokio::fs::create_dir_all(dir).await.with_context(|| format!("cannot create the folder {}", dir.display()))?;
+    let mut new = dir.join(&name);
+    if new.exists() {
+        new = dir.join(format!("{}-{name}", item.id));
+    }
+    if tokio::fs::rename(&old, &new).await.is_err() {
+        // Another drive: copy, then drop the original.
+        tokio::fs::copy(&old, &new).await.with_context(|| format!("cannot write {}", new.display()))?;
+        let _ = tokio::fs::remove_file(&old).await;
+    }
+    let (id, stored) = (item.id, new.to_string_lossy().to_string());
+    core.db.call(move |c| items::set_doc_path(c, id, Some(&stored))).await
 }
 
 /// Writes the export and returns the final path (the extension is added when missing).

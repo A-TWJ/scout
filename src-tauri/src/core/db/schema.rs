@@ -189,10 +189,19 @@ const MIGRATIONS: &[&str] = &[
     );
     "#,
     // 9: what kind of failure an item's error is (0 = may pass on a retry, 1 = needs the user to
-    //    fix a setting first, 2 = this item can't be done), and how many times it failed in a row
+    //    fix a setting first, 2 = this item can't be done), how many times it failed in a row,
+    //    and the items moved out of a topic
     r#"
     ALTER TABLE items ADD COLUMN error_kind INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE items ADD COLUMN error_tries INTEGER NOT NULL DEFAULT 0;
+
+    -- Items the reader moved out of a topic: its scans don't bring them back.
+    CREATE TABLE moved_out (
+        topic_id     INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+        external_id  TEXT NOT NULL,
+        title_key    TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (topic_id, external_id)
+    );
     "#,
 ];
 

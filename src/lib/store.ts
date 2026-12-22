@@ -12,12 +12,15 @@ export type Route =
   | { name: "topic-editor"; topicId: TopicId | null } // null = create new
   // Citation graph; topicId null = no topic chosen yet. `basis` and `back` carry over from the
   // graph it was opened from ("Explore from here"): what to score for, and the way back.
-  | { name: "graph"; topicId: TopicId | null; seed: PaperRef; basis?: GraphBasis; back?: GraphBack[] }
+  // `pick` is the topic chosen in the header when the graph has none of its own.
+  | { name: "graph"; topicId: TopicId | null; seed: PaperRef; basis?: GraphBasis; back?: GraphBack[]; pick?: TopicId | null }
   | { name: "onboarding" };
 
 /** A citation graph to go back to, with the title it was shown under. */
 export interface GraphBack {
   topicId: TopicId | null;
+  /** The topic picked in its header, when it had none of its own. */
+  pick: TopicId | null;
   seed: PaperRef;
   title: string;
 }

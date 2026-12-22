@@ -42,15 +42,13 @@ export function ScoreBoard({ item }: { item: Item }) {
             <>
               <FileText size={12} className="shrink-0" />
               <span className="min-w-0 break-words">Based on the abstract only{a.docNote ? `: ${a.docNote}` : ""}.</span>
-              {!item.docPath && (
-                <button
-                  className="shrink-0 font-medium text-muted underline underline-offset-2 hover:text-fg"
-                  title="Pick the paper's PDF on this computer, then analyze again to have it read"
-                  onClick={() => void attachPdf(item.id)}
-                >
-                  Attach the PDF…
-                </button>
-              )}
+              <button
+                className="shrink-0 font-medium text-muted underline underline-offset-2 hover:text-fg"
+                title="Pick the paper's PDF on this computer, then analyze again to have it read"
+                onClick={() => void attachPdf(item.id)}
+              >
+                {item.docPath ? "Use another PDF…" : "Attach the PDF…"}
+              </button>
             </>
           ) : (
             <>

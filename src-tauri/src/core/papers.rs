@@ -62,9 +62,20 @@ fn query_ref(input: &str) -> Result<WorkRef> {
 /// Several ids or links pasted together (separated by spaces, commas, semicolons or lines):
 /// each one read on its own. None when any part is not an id, as in a title.
 fn many_refs(input: &str) -> Option<Vec<WorkRef>> {
-    let parts: Vec<&str> =
-        input.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';')).filter(|p| !p.is_empty()).collect();
-    if parts.len() < 2 {
+    let words = input.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';')).filter(|p| !p.is_empty());
+    // "doi: 10.1/x" and "PMID 123" are one id each.
+    let mut parts: Vec<String> = vec![];
+    let mut label: Option<&str> = None;
+    for word in words {
+        let lower = word.to_ascii_lowercase();
+        if matches!(lower.as_str(), "doi:" | "arxiv:" | "pmid:" | "pubmed:" | "openalex:" | "pmid") && label.is_none() {
+            label = Some(word);
+        } else {
+            let sep = if label.is_some_and(|l| !l.ends_with(':')) { ":" } else { "" };
+            parts.push(format!("{}{sep}{word}", label.take().unwrap_or_default()));
+        }
+    }
+    if parts.len() < 2 || label.is_some() {
         return None;
     }
     let refs: Option<Vec<WorkRef>> =
@@ -415,6 +426,8 @@ pub async fn add_to_topic(
     let (id, added) = core
         .db
         .call(move |c| {
+            // Moved out of this topic before: the reader is putting it back.
+            items::forget_moved(c, topic_id, &item)?;
             let ins = items::insert_new(c, topic_id, std::slice::from_ref(&item), now())?;
             match ins.new.first() {
                 Some(id) => Ok((Some(*id), true)),
@@ -484,6 +497,10 @@ PMID:38000002; 10.1145/ABC.123",
         assert!(many_refs("attention is all you need").is_none());
         assert!(many_refs("10.1145/abc.123").is_none());
         assert!(many_refs("10.1145/abc.123 and more").is_none());
+        let spaced = many_refs("doi: 10.1/a, DOI: 10.1/b; PMID 12, pmid: 13").unwrap();
+        assert_eq!(spaced[1], WorkRef::Doi("10.1/b".into()));
+        assert_eq!((spaced[2].clone(), spaced.len()), (WorkRef::Pmid("12".into()), 4));
+        assert!(many_refs("PMID: 12").is_none() && many_refs("10.1/a doi:").is_none());
         let many: Vec<String> = (0..30).map(|i| format!("10.1/x{i}")).collect();
         assert_eq!(many_refs(&many.join(" ")).unwrap().len(), MAX_IDS);
     }

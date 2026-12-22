@@ -48,6 +48,7 @@ export default function GraphView({
   seed,
   basis: routeBasis,
   back = [],
+  pick,
 }: {
   topicId: TopicId | null;
   seed: PaperRef;
@@ -55,6 +56,8 @@ export default function GraphView({
   basis?: GraphBasis;
   /** The graphs this one was opened from, oldest first. */
   back?: GraphBack[];
+  /** The topic picked in the header of the graph this one was opened from. */
+  pick?: TopicId | null;
 }) {
   // Papers are scored for a topic, or against the paper the graph starts from: the reader's
   // choice in a topic, always so in My papers, which has no topic to score for.
@@ -63,7 +66,7 @@ export default function GraphView({
   const activeProvider = useApp((s) => s.settings?.activeProvider ?? null);
   const ai = useAiReady();
   const [topicId, setTopicId] = useState<TopicId | null>(
-    () => routeTopic ?? selectedTopic ?? (topics.find((t) => t.kind === "topic") ?? topics[0])?.id ?? null,
+    () => routeTopic ?? pick ?? selectedTopic ?? (topics.find((t) => t.kind === "topic") ?? topics[0])?.id ?? null,
   );
   const topic = topics.find((t) => t.id === topicId) ?? null;
   const [depth, setDepth] = useState(1);
@@ -256,7 +259,9 @@ export default function GraphView({
         {previous ? (
           <BackToInbox
             label="Back"
-            onBack={() => useApp.getState().navigate({ name: "graph", topicId: previous.topicId, seed: previous.seed, basis, back: back.slice(0, -1) })}
+            onBack={() =>
+              useApp.getState().navigate({ name: "graph", topicId: previous.topicId, pick: previous.pick, seed: previous.seed, basis, back: back.slice(0, -1) })
+            }
           />
         ) : (
           <BackToInbox />
@@ -363,7 +368,7 @@ export default function GraphView({
             topic={topic}
             against={byPaper && selectedNode.id !== graph?.seedId ? (seedNode?.paper.title ?? null) : null}
             onExplore={(paper) =>
-              exploreCitations({ kind: "paper", paper }, topic?.id ?? null, { basis, back: [...back, { topicId: routeTopic, seed, title }] })
+              exploreCitations({ kind: "paper", paper }, routeTopic, { basis, pick: topicId, back: [...back, { topicId: routeTopic, pick: topicId, seed, title }] })
             }
             scoring={pending.has(selectedNode.id)}
             scoreError={scoreErrors.get(selectedNode.id) ?? null}

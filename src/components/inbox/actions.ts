@@ -40,8 +40,9 @@ export async function triageItems(ids: ItemId[]) {
   if (ok !== undefined) toast(`Triaging ${plural(ids.length, "item")}`);
 }
 
-/** From this many deep analyses on, running the unfinished items again asks first. */
+/** From this many deep analyses, or quick triages, on, running the unfinished items again asks first. */
 const CONFIRM_ANALYSES = 10;
+const CONFIRM_TRIAGES = 200;
 
 /** Runs the unfinished items of a topic (or My papers), or of everything, again: the triage or
  *  analysis that failed, and a triage for what was never scored. Many analyses ask first. */
@@ -52,13 +53,12 @@ export async function runUnfinished(topicId: TopicId | null) {
     toast("Nothing to run again");
     return;
   }
-  if (plan.analyze >= CONFIRM_ANALYSES) {
-    const ok = await confirmDestructive(
-      `Run the deep analysis again for ${plan.analyze} items? Each one reads a full document with your deep analysis model.`,
-      "Run them all again?",
-      "Run again",
-    );
-    if (!ok) return;
+  if (plan.analyze >= CONFIRM_ANALYSES || plan.triage >= CONFIRM_TRIAGES) {
+    const what = [
+      plan.analyze > 0 ? `the deep analysis for ${plural(plan.analyze, "item")} (each reads a full document with your deep analysis model)` : "",
+      plan.triage > 0 ? `the quick triage for ${plural(plan.triage, "item")}` : "",
+    ].filter(Boolean);
+    if (!(await confirmDestructive(`Run ${what.join(" and ")}?`, "Run them all?", "Run"))) return;
   }
   const run = await attempt(() => api.runUnfinishedItems(topicId, false));
   if (!run) return;
@@ -328,7 +328,11 @@ export async function newTopicFromPaper(ref: PaperRef, localPath: string | null 
 
 /** Opens the citation graph around a paper, scored for `topicId` (or a topic picked there).
  *  `from` carries over what the graph it is opened from scores for, and the way back to it. */
-export function exploreCitations(seed: PaperRef, topicId: TopicId | null, from?: { basis: GraphBasis; back: GraphBack[] }) {
+export function exploreCitations(
+  seed: PaperRef,
+  topicId: TopicId | null,
+  from?: { basis: GraphBasis; back: GraphBack[]; pick: TopicId | null },
+) {
   useApp.getState().navigate({ name: "graph", topicId, seed, ...from });
 }
 

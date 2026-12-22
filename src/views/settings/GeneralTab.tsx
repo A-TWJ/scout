@@ -113,10 +113,8 @@ function LibraryGroup() {
   useEffect(() => setDraft(profile), [profile]);
   if (!library) return null;
 
-  const save = (patch: Partial<LibrarySettings>) =>
-    saveLibrary({ profile: library.profile, autoAnalyze: library.automation.autoAnalyze, ...patch }).catch((e) =>
-      toast.error(`Couldn't save: ${errMsg(e)}`),
-    );
+  // Only what changed is sent, so the note and the switch never undo each other.
+  const save = (patch: LibrarySettings) => saveLibrary(patch).catch((e) => toast.error(`Couldn't save: ${errMsg(e)}`));
 
   return (
     <Group title="My papers">

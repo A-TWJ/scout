@@ -134,11 +134,8 @@ function useCommands(q: string, open: boolean): Command[] {
   const selectedTopicId = useApp((s) => s.selectedTopicId);
   const zoteroReady = useApp((s) => (s.settings?.zotero.userId ?? 0) > 0);
   const selectedItem = useSelectedPaper(open);
-  // Counted for the place being shown, like the notice above its list.
-  const unfinished = useApp((s) => {
-    const place = s.route.name === "inbox" ? s.selectedTopicId : null;
-    return failedIn(s.stats, place) + unscoredIn(s.stats, place);
-  });
+  // Counted for the place the command acts on (`here`), like the notice above its list.
+  const unfinished = useApp((s) => failedIn(s.stats, s.selectedTopicId) + unscoredIn(s.stats, s.selectedTopicId));
 
   return useMemo(() => {
     const app = () => useApp.getState();

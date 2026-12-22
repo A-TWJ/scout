@@ -66,11 +66,9 @@ export function ItemContextMenu({
                   <Network size={14} /> Explore citations
                 </CM.Item>
               )}
-              {!single.hasDoc && (
-                <CM.Item className={menuItem} onSelect={() => void attachPdf(single.id)}>
-                  <Paperclip size={14} /> Attach a PDF…
-                </CM.Item>
-              )}
+              <CM.Item className={menuItem} onSelect={() => void attachPdf(single.id)}>
+                <Paperclip size={14} /> {single.hasDoc ? "Replace its PDF…" : "Attach a PDF…"}
+              </CM.Item>
               <CM.Separator className={menuSeparator} />
             </>
           )}

@@ -49,6 +49,9 @@ export function FilterBar({ count }: { count: number }) {
   const tabs = anyUnfinished || filter.view === "unfinished" ? [VIEW_TABS[0], UNFINISHED_TAB, ...VIEW_TABS.slice(1)] : VIEW_TABS;
   const title = topic ? topic.name : tabs.find((v) => v.view === filter.view && v.view !== "all")?.label ?? "All items";
   const scanningThis = !!scan?.running && (topicId == null || scan.topicId === topicId);
+  // A view chosen elsewhere (the sidebar, a notice) may be scrolled out of the strip.
+  const activeTab = useRef<HTMLButtonElement>(null);
+  useEffect(() => activeTab.current?.scrollIntoView({ block: "nearest", inline: "nearest" }), [filter.view]);
 
   return (
     <div className="shrink-0 border-b border-border">
@@ -97,8 +100,7 @@ export function FilterBar({ count }: { count: number }) {
               key={t.view}
               role="tab"
               aria-selected={active}
-              // A view chosen elsewhere (the sidebar, a notice) may be scrolled out of the strip.
-              ref={active ? (el) => el?.scrollIntoView({ block: "nearest", inline: "nearest" }) : undefined}
+              ref={active ? activeTab : undefined}
               onClick={() => setFilter({ view: t.view })}
               className={cx(
                 "relative h-8 shrink-0 px-2 text-[12.5px] transition-colors",

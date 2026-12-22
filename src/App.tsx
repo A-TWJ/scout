@@ -46,7 +46,7 @@ export default function App() {
                 </div>
               }
             >
-              <GraphView key={graphKey(route.seed)} topicId={route.topicId} seed={route.seed} basis={route.basis} back={route.back} />
+              <GraphView key={graphKey(route.seed)} topicId={route.topicId} seed={route.seed} basis={route.basis} back={route.back} pick={route.pick} />
             </Suspense>
           )}
         </AppShell>

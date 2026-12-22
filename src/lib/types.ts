@@ -255,12 +255,12 @@ export interface MoveResult {
   alreadyThere: number;
 }
 
-/** The few things that can be set for My papers. */
+/** A change to the few things that can be set for My papers. What is left out stays as it is. */
 export interface LibrarySettings {
   /** Who the reader is and what matters to them. Empty = an expert in each paper's own field. */
-  profile: string;
+  profile?: string;
   /** Run the deep analysis as soon as a paper is saved. */
-  autoAnalyze: boolean;
+  autoAnalyze?: boolean;
 }
 
 /** Proposed profile and keywords learned from the reader's reactions (models.rs TopicSuggestion). */

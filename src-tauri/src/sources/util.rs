@@ -420,18 +420,24 @@ pub fn pdf_url_for(url: &str) -> Option<String> {
         "biorxiv.org" | "medrxiv.org" => {
             let doi = path.strip_prefix("content/")?.split('?').next()?;
             let doi = doi.trim_end_matches(".full").trim_end_matches(".abstract");
-            (doi.starts_with("10.1101/") && !doi.ends_with(".pdf"))
-                .then(|| format!("https://www.{host}/content/{doi}.full.pdf"))
+            // "10.1101/<digits and dots>", with the version the page shows.
+            let id = strip_arxiv_version(doi.strip_prefix("10.1101/")?);
+            all(id, |c| c.is_ascii_digit() || c == '.').then(|| format!("https://www.{host}/content/{doi}.full.pdf"))
         }
         "openreview.net" => {
             let id = url.split_once("forum?id=")?.1.split('&').next()?;
             all(id, |c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
                 .then(|| format!("https://openreview.net/pdf?id={id}"))
         }
-        "aclanthology.org" => (all(path, |c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
-            && path.contains(|c: char| c.is_ascii_digit())
-            && !path.ends_with(".pdf"))
-        .then(|| format!("https://aclanthology.org/{path}.pdf")),
+        "aclanthology.org" => {
+            // Older ids are upper case ("P19-1001"), and the site wants them so.
+            let id = &url[url.len() - url.to_ascii_lowercase().rsplit_once("aclanthology.org/")?.1.len()..];
+            let id = id.split('?').next()?.trim_end_matches('/');
+            (all(id, |c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+                && id.contains(|c: char| c.is_ascii_digit())
+                && !id.to_ascii_lowercase().ends_with(".pdf"))
+            .then(|| format!("https://aclanthology.org/{id}.pdf"))
+        }
         _ => None,
     }
 }
@@ -756,6 +762,8 @@ mod tests {
             pdf("https://aclanthology.org/2023.acl-long.1/").as_deref(),
             Some("https://aclanthology.org/2023.acl-long.1.pdf")
         );
+        assert_eq!(pdf("https://aclanthology.org/P19-1001/").as_deref(), Some("https://aclanthology.org/P19-1001.pdf"));
+        assert_eq!(pdf("https://www.biorxiv.org/content/10.1101/2023.01.01.523456v2.supplementary-material"), None);
         assert_eq!(pdf("https://aclanthology.org/events/acl-2023/"), None);
         assert_eq!(pdf("https://example.org/paper"), None);
     }

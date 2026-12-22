@@ -100,6 +100,7 @@ pub fn stats(c: &Connection) -> Result<Vec<TopicStats>> {
                 COUNT(i.id) FILTER (WHERE i.error IS NOT NULL AND i.error_kind < 2 AND i.status != 'archived'),
                 COUNT(i.id) FILTER (WHERE i.error IS NULL AND i.triage_json IS NULL AND i.analysis_json IS NULL
                                       AND i.status != 'archived'
+                                      AND i.fetched_at >= CAST(strftime('%s', 'now') AS INTEGER) - ?1 * 86400
                                       AND COALESCE(json_extract(t.json, '$.automation.autoTriage'), 1) != 0)
          FROM topics t LEFT JOIN items i ON i.topic_id = t.id AND i.duplicate_of IS NULL
          GROUP BY t.id ORDER BY t.id",
@@ -118,7 +119,7 @@ pub fn stats(c: &Connection) -> Result<Vec<TopicStats>> {
         }
     }
     let rows = st
-        .query_map([], |r| {
+        .query_map([super::items::UNSCORED_DAYS], |r| {
             Ok(TopicStats {
                 topic_id: r.get(0)?,
                 total: r.get(1)?,

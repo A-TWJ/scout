@@ -166,9 +166,17 @@ pub fn insert_new(c: &mut Connection, topic_id: TopicId, items: &[NewItem], now:
             tx.prepare("SELECT source_kind, source_label FROM items WHERE topic_id = ?1 AND title_key = ?2")?;
         let mut fill_pdf =
             tx.prepare("UPDATE items SET pdf_url = ?1 WHERE id = ?2 AND (pdf_url IS NULL OR pdf_url = '')")?;
+        let mut moved_out = tx.prepare(
+            "SELECT EXISTS (SELECT 1 FROM moved_out
+                            WHERE topic_id = ?1 AND (external_id = ?2 OR (title_key != '' AND title_key = ?3)))",
+        )?;
         for n in order {
             let ext = n.external_id.trim();
             if ext.is_empty() || n.title.trim().is_empty() {
+                continue;
+            }
+            // The reader moved it out of this topic: a scan does not bring it back.
+            if moved_out.query_row(params![topic_id, ext, title_key(&n.title, ext)], |r| r.get::<_, bool>(0))? {
                 continue;
             }
             let sig = grouping::signature(n);
@@ -396,10 +404,32 @@ fn row_from_item(it: Item, also_on: Vec<String>) -> ItemRow {
     }
 }
 
-/// Items whose scoring or analysis did not finish: those that kept an error, and those never
-/// scored in a place that scores what comes in. On the `items` table, without an alias.
-const UNFINISHED: &str = "error IS NOT NULL OR (triage_json IS NULL AND analysis_json IS NULL AND topic_id IN \
+/// How long an item that was never scored counts as unfinished. Older ones are a backlog the
+/// reader may never have meant to score (a topic set up before any AI provider, automatic triage
+/// turned on later): they are left alone.
+pub const UNSCORED_DAYS: i64 = 30;
+
+/// Items whose scoring or analysis did not finish: those that kept an error another run may
+/// clear, and those found lately and never scored in a place that scores what comes in. On the
+/// `items` table, without an alias.
+const UNFINISHED: &str = "(error IS NOT NULL AND error_kind < 2) OR (error IS NULL AND triage_json IS NULL \
+     AND analysis_json IS NULL AND fetched_at >= CAST(strftime('%s', 'now') AS INTEGER) - 30 * 86400 AND topic_id IN \
      (SELECT id FROM topics WHERE COALESCE(json_extract(json, '$.automation.autoTriage'), 1) != 0))";
+
+/// What a scan tries again on its own.
+#[derive(Debug, Clone, Copy)]
+pub struct AutoRetry {
+    /// Whether the topic triages, and analyzes, on its own: only that work is tried again.
+    pub triage: bool,
+    pub analysis: bool,
+    /// A failed triage, or analysis, is tried again while it failed fewer times in a row.
+    pub triage_tries: u32,
+    pub analysis_tries: u32,
+    /// Only items found since then (Unix seconds).
+    pub since: i64,
+    /// At most this many, the newest first.
+    pub limit: u32,
+}
 
 /// The stored id a search names when it is a DOI, an arXiv or OpenAlex id, or a link to one,
 /// a publisher's page that carries the DOI included ("doi:…", "arxiv:…", "openalex:W…").
@@ -587,30 +617,57 @@ pub fn delete(c: &Connection, ids: &[ItemId]) -> Result<Vec<String>> {
     Ok(docs)
 }
 
-/// The items to run again (archived ones aside), in one topic or in all: those whose last triage
-/// or analysis failed, with the error they kept, and those never scored in a place that scores
-/// what comes in (no error). An error of kind 2 (the item can't be done) is left out, and so
-/// are, with `auto`, those that need the user first or failed `auto.0` times in a row; `auto.1`
-/// caps how many are returned.
+/// The items to run again (archived ones aside), in one topic or in all, oldest first: those
+/// whose last triage or analysis failed, with the error they kept, and those found lately and
+/// never scored in a place that scores what comes in (no error). An error of kind 2 (the item
+/// can't be done) is left out. With `auto` (what a scan takes on by itself), so are the errors
+/// that need the user first, and everything outside its limits.
 pub fn unfinished(
     c: &Connection,
     topic_id: Option<TopicId>,
-    auto: Option<(u32, u32)>,
+    auto: Option<AutoRetry>,
 ) -> Result<Vec<(ItemId, Option<String>)>> {
-    let (kinds, tries, limit) = match auto {
-        Some((tries, limit)) => (1, tries, limit),
-        None => (2, u32::MAX, u32::MAX),
+    let all = AutoRetry {
+        triage: true,
+        analysis: true,
+        triage_tries: u32::MAX,
+        analysis_tries: u32::MAX,
+        since: 0,
+        limit: u32::MAX,
     };
+    let (kinds, a) = match auto {
+        Some(a) => (1, a),
+        None => (2, all),
+    };
+    // The work a scan would not run must not take up its places.
     let mut st = c.prepare(&format!(
         "SELECT id, error FROM items
-         WHERE ({UNFINISHED}) AND (error IS NULL OR (error_kind < ?2 AND error_tries < ?3))
+         WHERE ({UNFINISHED})
+           AND (error IS NULL
+                OR (error_kind < ?2 AND error_tries < CASE WHEN error LIKE 'Analysis %' THEN ?4 ELSE ?3 END))
+           AND CASE WHEN error LIKE 'Analysis %' THEN ?6 ELSE ?5 END
+           AND fetched_at >= ?7
            AND duplicate_of IS NULL AND status != 'archived' AND (?1 IS NULL OR topic_id = ?1)
-         ORDER BY id LIMIT ?4"
+         ORDER BY id DESC LIMIT ?8"
     ))?;
-    let rows = st
-        .query_map(params![topic_id, kinds, tries, limit], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut rows = st
+        .query_map(
+            params![topic_id, kinds, a.triage_tries, a.analysis_tries, a.triage, a.analysis, a.since, a.limit],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?
+        .collect::<rusqlite::Result<Vec<(ItemId, Option<String>)>>>()?;
+    rows.sort_by_key(|(id, _)| *id);
     Ok(rows)
+}
+
+/// Lets a topic take an item (again) that was moved out of it before: the reader is adding it.
+pub fn forget_moved(c: &Connection, topic_id: TopicId, n: &NewItem) -> Result<()> {
+    let ext = n.external_id.trim();
+    c.execute(
+        "DELETE FROM moved_out WHERE topic_id = ?1 AND (external_id = ?2 OR title_key = ?3)",
+        params![topic_id, ext, title_key(&n.title, ext)],
+    )?;
+    Ok(())
 }
 
 /// Moves items, with the copies shown under them, to another topic (or to My papers). An item
@@ -638,7 +695,26 @@ pub fn move_to(c: &mut Connection, ids: &[ItemId], dest: TopicId) -> Result<(Vec
             already_there += 1;
             continue;
         }
+        // The topic it leaves must not find it again with its next scan, under any of the ids
+        // its sources gave it (a copy's "<id>@<kind>" is stored without the kind).
+        tx.execute(
+            "INSERT OR IGNORE INTO moved_out (topic_id, external_id, title_key)
+             SELECT topic_id,
+                    CASE WHEN external_id LIKE '%@' || source_kind
+                         THEN substr(external_id, 1, length(external_id) - length(source_kind) - 1)
+                         ELSE external_id END,
+                    CASE WHEN title_key LIKE 'copy:%' OR title_key LIKE 'id:%' THEN '' ELSE title_key END
+             FROM items WHERE id = ?1 OR duplicate_of = ?1",
+            [primary],
+        )?;
         tx.execute("UPDATE items SET topic_id = ?2 WHERE id = ?1 OR duplicate_of = ?1", params![primary, dest])?;
+        // ...and the place it comes (back) to takes it.
+        tx.execute(
+            "DELETE FROM moved_out WHERE topic_id = ?2 AND (
+                 external_id IN (SELECT external_id FROM items WHERE id = ?1 OR duplicate_of = ?1)
+                 OR title_key IN (SELECT title_key FROM items WHERE id = ?1 OR duplicate_of = ?1))",
+            params![primary, dest],
+        )?;
         // What was waiting to be sent was chosen by the old topic's rules.
         tx.execute("DELETE FROM notify_queue WHERE item_id = ?1", [primary])?;
         moved.push(primary);

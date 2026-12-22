@@ -66,10 +66,19 @@ pub async fn library(core: &Arc<Core>) -> Result<Topic> {
 
 /// Changes what can be set for "My papers": the reader profile and analyzing on save.
 pub async fn update_library(core: &Arc<Core>, settings: LibrarySettings) -> Result<Topic> {
-    let mut lib = library(core).await?;
-    lib.profile = settings.profile.trim().to_string();
-    lib.automation.auto_analyze = settings.auto_analyze;
-    core.db.call(move |c| topics::update(c, &lib)).await
+    // Read and written in one go, so two changes sent close together both land.
+    core.db
+        .call(move |c| {
+            let mut lib = topics::library(c, now())?;
+            if let Some(profile) = &settings.profile {
+                lib.profile = profile.trim().to_string();
+            }
+            if let Some(auto_analyze) = settings.auto_analyze {
+                lib.automation.auto_analyze = auto_analyze;
+            }
+            topics::update(c, &lib)
+        })
+        .await
 }
 
 pub async fn save(core: &Arc<Core>, topic: Topic) -> Result<Topic> {

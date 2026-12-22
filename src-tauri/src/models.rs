@@ -463,14 +463,14 @@ pub struct MoveResult {
     pub already_there: u32,
 }
 
-/// The few things that can be set for My papers.
+/// A change to the few things that can be set for My papers. What is left out stays as it is.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LibrarySettings {
     /// Who the reader is and what matters to them. Empty = an expert in each paper's own field.
-    pub profile: String,
+    pub profile: Option<String>,
     /// Run the deep analysis as soon as a paper is saved.
-    pub auto_analyze: bool,
+    pub auto_analyze: Option<bool>,
 }
 
 /// A rated item shown to the model as an example of the reader's taste. Not sent to the UI.
