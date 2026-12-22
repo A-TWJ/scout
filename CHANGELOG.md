@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
 ### Added
 
 - **My papers**: work with papers without setting up a topic. Find a paper or drop a PDF, click **Save to My papers**, and read, triage, analyze, ask about, export or send it to Zotero and explore its citations like any item. My papers sits in the sidebar, is never scanned and sends no notifications. With no topic to match, its papers are scored in general, in relation to the subject each one addresses, and show no Relevance score. **Settings → General → My papers** takes an optional note about you, which Value then takes into account, and can run the deep analysis as soon as a paper is saved.
@@ -114,7 +116,8 @@ First public release.
 - Headless command line: `scout scan [--topic ID]` and `scout topics`.
 - Installers for Windows (.msi, .exe), macOS (.dmg for Apple Silicon and Intel) and Linux (.AppImage, .deb, .rpm).
 
-[Unreleased]: https://github.com/A-TWJ/scout/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/A-TWJ/scout/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/A-TWJ/scout/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/A-TWJ/scout/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/A-TWJ/scout/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/A-TWJ/scout/compare/v0.2.0...v0.2.1
