@@ -18,7 +18,7 @@ In your operating system's keychain (Windows Credential Manager, macOS Keychain,
 
 ### Does Scout send my data anywhere?
 
-Only where you point it: to the sources you enabled, to your AI provider, to your notification channels, and to GitHub for the update check if enabled and for the updates you choose to install. There is no Scout server and no telemetry.
+Only where you point it: to the sources you enabled, to OpenAlex when you look up a paper or a citation graph, to your AI provider, to your notification channels, and to GitHub for the update check if enabled and for the updates you choose to install. There is no Scout server and no telemetry.
 
 ### How do I update Scout?
 

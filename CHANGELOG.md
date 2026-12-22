@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Find a paper**: look up a paper on OpenAlex by DOI, arXiv id, OpenAlex id, link or title words, from the command palette or from **Search online** when an inbox search finds nothing. Results show the topics a paper is already in; **Add to** a topic adds it as a new item, triaged like any other.
+- Papers from PDFs on your computer: drop a PDF on the window or use **Open a PDF…** in Find a paper. Scout reads its DOI or arXiv id, title, abstract and references locally, finds the paper on OpenAlex (or keeps what the PDF says when it isn't there), and when added to a topic keeps a copy of the PDF as the item's document. The file itself is never uploaded.
+- Start a topic from a paper: paste a DOI, arXiv id or link in the new-topic box, pick **or start from a PDF**, or choose **New topic from this paper** in the reader's Follow menu, in Find a paper or in a citation graph. The AI drafts the topic from the paper's details and abstract; without AI you get a simpler draft from its OpenAlex keywords. The topic follows the paper's new citations and starts with the paper as its first item.
+- **Citation graph**: the papers a paper cites and the papers citing it, 1 to 3 levels deep (the most cited first, up to 80 papers), from **Citations** in the reader, **Explore citations** in the item menu, Find a paper or the command palette. Double-click a paper to add the papers around it. Papers are scored for a topic in the background with its triage model (once per paper and topic, with a cost estimate and a Stop button), and can be added to the topic, explored or followed from the side panel. A PDF OpenAlex doesn't know shows the references it cites.
+
+### Changed
+
+- The OpenAlex rate limits are described as OpenAlex now sets them: a daily budget of $0.10 shared by your network without a key (about 100 searches or 1,000 lookups) and $1 with a free key.
+
+### Fixed
+
+- RSS feeds that attach the PDF as an enclosure, such as the IACR ePrint feed, now give their items a PDF link. When a site only serves the PDF to a web browser, the download error says so.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added

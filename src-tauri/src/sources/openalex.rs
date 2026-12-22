@@ -23,7 +23,9 @@ pub fn info() -> SourceInfo {
         category: "research".into(),
         uses_keywords: true,
         api_key: util::key_info(
-            "Optional. Without a key OpenAlex allows about 100 searches a day from your network; a free key raises              that to about 1,000 and the speed limit from 10 to 30 requests per second. Create one under Settings →              API key on openalex.org.",
+            "Optional. Without a key OpenAlex gives your whole network $0.10 of requests a day (about 100 \
+             searches or 1,000 lookups) and 10 requests per second; a free key gives you $1 a day and 30 per \
+             second. Create one under Settings → API key on openalex.org.",
             "https://help.openalex.org/api/authentication/",
         ),
         fields: vec![

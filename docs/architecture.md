@@ -34,7 +34,7 @@ Scout is a single desktop process built with [Tauri 2](https://v2.tauri.app). A 
 | `src/lib/store.ts` | App state (zustand): current route, selection, filters, topics, settings, scan status. |
 | `src/components/ui.tsx` | Shared UI primitives (buttons, inputs, dialogs, score pills, ...). |
 | `src/styles/index.css` | Design tokens for the light and dark themes. |
-| `src/views/` | Screens: onboarding, inbox, topic editor, settings (AI, notifications, usage). |
+| `src/views/` | Screens: onboarding, inbox, topic editor, citation graph (`views/graph/`, drawn with React Flow), settings (AI, notifications, usage). |
 | `src-tauri/src/models.rs` | All shared data types, serialized as camelCase JSON. |
 | `src-tauri/src/events.rs` | The `EventSink` trait used to report progress to the UI or to stdout. |
 | `src-tauri/src/commands.rs` | The Tauri commands behind `api.ts`. |
@@ -53,6 +53,8 @@ Each source kind is described by a `SourceInfo` in the registry: its `kind` id (
 
 Two kinds follow one OpenAlex entity instead of searching: `citations` (works citing a paper) and `author` (works by an author). They share OpenAlex's lock and API key. `resolve_paper` and `search_authors` find the ids to follow, and `core/follow.rs` adds such a source to a topic without duplicates.
 
+OpenAlex also answers on-demand lookups (`search_works`, `lookup_work`, `get_works`, `works_by_dois`, `citing_works`). They return `WorkRecord`s, an item plus its OpenAlex id, year, citation count, referenced works and keywords, and batch up to 100 ids in one request. All of them hold the same OpenAlex lock as scans.
+
 `download_document` fetches a PDF for deep analysis and returns nothing when a URL turns out to be a landing page rather than a document.
 
 ### `ai`
@@ -62,7 +64,7 @@ An `AiClient` wraps one `ProviderConfig` (kind, base URL, triage and deep models
 - `triage` reads the title, abstract and metadata of one item and returns relevance, Value, Risk, a one-line summary, a short reason and tags. It uses the cheaper triage model. When the reader has rated items of the topic, up to 8 liked and 8 disliked examples (short title and summary lines, from that topic only) are appended to the system prompt as calibration.
 - `analyze` reads the full document when one is available (native PDF input on Anthropic when enabled, extracted text otherwise, the abstract as a last resort) and returns the full `Analysis`. It uses the deep model.
 - `ask` answers a free-text question about one item from the same document input as `analyze`, plus the earlier analysis and the last few questions and answers. The answer is Markdown, not a tool call. On Anthropic the item and document sit in a cached block at the start of the conversation, so follow-up questions read them from the prompt cache. Conversations are stored per item (`item_chat` table, deleted with the item).
-- `generate_topic` turns one sentence into a complete draft `Topic` using the list of available sources.
+- `generate_topic` turns one sentence into a complete draft `Topic` using the list of available sources. `generate_topic_from_paper` does the same from one paper's metadata and abstract, with the deep model.
 - `briefing` writes a short plain-text briefing for a digest from its items' titles, scores, summaries, tags and red flags (bounded, most valuable first), with the deep model. Dispatch prepends it to the message with `notify::add_briefing`; channels with length limits cut the briefing, never the item list.
 - `suggest_topic` proposes a new reader profile, keywords and excluded keywords from the topic's liked and disliked items (`TopicSuggestion`). Nothing is saved: the editor applies it to the draft.
 - `test` and `list_models` back the provider settings screen.
@@ -84,6 +86,8 @@ Each channel kind is described by a `ChannelInfo` with its fields and Markdown s
 - **Tray, autostart, single instance**: Scout keeps running in the tray when the window is closed (if enabled) and only one instance runs at a time.
 - **CLI**: `scout scan` and `scout topics` reuse the same pipeline with an `EventSink` that prints to stdout.
 - **Zotero** (`core/zotero/`): `map.rs` turns an `Item` into a Zotero Web API item (type per source, creators, DOI or arXiv id, tags, child note) and parses Zotero's write answers; `api.rs` checks keys, lists collections and creates items in batches of 50 with a write token, paced and honouring `Backoff` and `Retry-After`. The key is in the keychain, the options in `Settings.zotero`, and the `zotero_items` table remembers the Zotero key of each item sent (deleted with the item).
+- **Papers** (`core/papers.rs`, `core/pdf_meta.rs`): **Find a paper** looks papers up on OpenAlex by id or title words and marks where each already is in the inbox. `read_local` reads a PDF from the user's computer with local heuristics (`pdf_meta`: DOI or arXiv id, title, abstract, year, references) under a `file:<sha256 prefix>` id, and `resolve_local` matches it on OpenAlex. `add_to_topic` stores a paper as a new item (copying a local PDF into the topic's documents folder as its document) and triages it. `PaperRef` names a paper by item, typed reference, file path or found `Paper`; `topic_ops::generate_from_paper` turns one into a draft topic (a skeleton from OpenAlex keywords, refined by AI when a provider is set up, plus a citations source). In the UI, `hooks/useFileDrop.ts` listens for Tauri's drag-and-drop events and opens Find a paper on the first PDF dropped on the window.
+- **Citation graphs** (`core/graph.rs`): `build` grows a graph around a seed paper in rounds, two OpenAlex requests per round however many papers it expands (works citing any of them, most cited first, and the works they cite, ranked by how many of them cite each), with caps per round and 80 papers in all. A PDF OpenAlex does not know gives a references-only graph, its parsed references looked up by DOI. `annotate` fills in the topic's scores from its items or the `paper_cache` table (papers seen in graphs, per topic, with their triage), and `score` triages the rest in the background, reporting through `scout://graph-scores`. Adding a cached paper to the topic reuses its triage.
 - **Updates**: `check_updates` asks the GitHub releases API for the latest version and whether this copy can install it in place (`installable`: Windows, macOS and the Linux AppImage, not `.deb`/`.rpm`). The UI then installs through the Tauri updater plugin, which reads `latest.json` from the latest release, verifies the download against the public key in `tauri.conf.json`, installs it and restarts through the process plugin. Otherwise it links to the release page.
 
 ## Data flow of a scan
@@ -123,6 +127,7 @@ AI calls run in parallel up to the `aiConcurrency` setting. Progress is reported
 | `scout://busy-items` | item ids with an AI call in flight | spinners on rows |
 | `scout://log` | `LogEntry` | the log view |
 | `scout://navigate` | `{ itemId?, topicId? }` | opening an item from the tray or a notification |
+| `scout://graph-scores` | `GraphScores` (run, topic, scores so far, done) | scores appearing on a citation graph |
 
 Triage and deep analysis can also be requested by hand for any item (`triageItems`, `analyzeItems`), and `openDocument` downloads a document on demand.
 

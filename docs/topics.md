@@ -12,6 +12,12 @@ Good descriptions say **what** to follow and **who you are**:
 - "Regulatory news about the EU AI Act that affects a mid-size SaaS company."
 - "New releases and notable discussions around the Bevy game engine."
 
+### Starting from a paper
+
+If one paper sums up what you want to follow, start from it. Paste its DOI, arXiv id or link in the description box (the button changes to **Set up from this paper**), or click **or start from a PDF** and pick a PDF on your computer. You can also pick **New topic from this paper** in the reader's **Follow** menu, in the **…** menu of a paper in [Find a paper](#finding-a-paper), or on a paper in a [citation graph](#exploring-citations).
+
+Scout looks the paper up on OpenAlex and drafts a topic for following its line of work: the problem it addresses, its methods, follow-up work and competing approaches. The AI reads the paper's title, authors, venue, year, OpenAlex keywords and abstract (one deep-model call). Without an AI provider, or if the call fails, you still get a simpler draft: named after the paper, with up to 12 of its OpenAlex keywords and keyword searches on arXiv and OpenAlex. Either way the topic uses research scoring and, when OpenAlex knows the paper, gets a **New citations of a paper** source for it. When you save, the paper becomes the topic's first item (with your PDF as its document, if you started from one).
+
 ## Topic settings
 
 ### Basics
@@ -124,6 +130,35 @@ Each question is one deep-model call, counted in the usage meter under the topic
 ## Following a paper or an author
 
 On a paper (an item with a DOI, arXiv, OpenAlex, PubMed or Semantic Scholar id), the reader's **Follow** menu looks the paper up on OpenAlex and offers **Follow citations of this paper** and **Follow** for each of its first 10 authors. Picking one adds a **New citations of a paper** or **New work by an author** source to the item's topic and saves it, so new citing works or new works by that author arrive with the topic's next scans and are scored like any other item. What the topic already follows shows as **Following**; nothing is added twice. Remove or pause these sources in the topic editor like any other. See [Sources](sources.md#new-citations-of-a-paper).
+
+## Finding a paper
+
+**Find a paper** looks up one paper on OpenAlex and adds it to a topic. Open it from the command palette (**Find a paper online**, or type a few words and pick **Find paper "…" online**), or from **Search online for "…"** when an inbox search finds nothing. Type a DOI, an arXiv id, an OpenAlex id, a link that contains a DOI or arXiv id, or words from the title. An id finds that one paper; title words list the 10 most relevant matches, with authors, venue, year, abstract and citation count.
+
+Papers already in one of your topics show **In <topic>** with their Value score; click it to open the item. **Add to <topic>** adds the paper as a new item (labelled **Found by search**), triaged like any new item when the topic has auto triage on. The **…** menu offers **Create topic from this paper**, **Explore citations**, **Open link** and **Follow new citations in** one of your topics.
+
+### Papers from PDFs on your computer
+
+Drop a PDF anywhere on Scout's window, or click **Open a PDF…** in Find a paper. Scout reads the PDF on your computer (it must have a text layer and be at most 60 MB): the DOI or arXiv id it prints, its title, abstract, year and reference list. It then looks the paper up on OpenAlex, by the DOI or arXiv id, otherwise by the title.
+
+- **Matched on OpenAlex**: the paper takes OpenAlex's details. If Scout picked the wrong one, click **Not this paper?** to search by the title instead.
+- **Not found online**: the paper is described by what Scout read from the PDF, which can be rough.
+
+When you add it to a topic, Scout copies the PDF into the topic's documents folder as the item's document, so deep analysis and questions read it without downloading anything. Your original file is left alone. The item is labelled **Your files**. The same file read twice is recognised as the same paper.
+
+## Exploring citations
+
+A **citation graph** shows a paper with the papers it cites on its left and the papers citing it on its right, each scored for one of your topics. Open it with **Citations** in the reader's header, **Explore citations** in a paper's right-click menu or in Find a paper, or **Explore citations of "…"** in the command palette for the selected item.
+
+- **Depth** 1 shows the 10 most cited papers it cites and the 10 most cited papers citing it. Depth 2 and 3 add up to 25 papers per level around the papers just added. A graph holds at most 80 papers; when some are left out, the status line says **showing the most cited**.
+- **Double-click** a paper to add the papers around it. Click a paper to see its details, scores and the reason for them, and to **Add to <topic>**, **Explore from here** (a new graph starting from it), **Follow new citations** or start a **New topic from this paper**.
+- Columns are sorted by Value, then by citations. Papers already in your inbox are marked.
+
+**Scores.** Papers that are already items of the topic show their scores. The others are scored in the background with the topic's triage, the same cheap call used for new items (title, authors, venue, abstract), as long as an AI provider is set up. The status line shows the progress and an estimated cost; **Stop** ends it. Each paper is scored once per topic: opening the graph again, or adding the paper to the topic later, reuses that score. When you open the graph from outside a topic, pick the topic to score for in the header.
+
+**From a PDF.** For a PDF that OpenAlex knows, the graph is the same as for any paper. For one it doesn't know, Scout can only show what the PDF cites: references that give a DOI or arXiv id are looked up on OpenAlex, and the status line says how many were found and how many were not. Papers citing it can't be found.
+
+The graph uses only a few OpenAlex requests (see [Sources](sources.md#rate-limits)). If OpenAlex refuses because your network has used its daily budget, Scout offers to add an OpenAlex key.
 
 ## Sharing topics
 

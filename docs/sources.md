@@ -10,7 +10,7 @@ A source is one place Scout looks for new items. Each topic can have any number 
 - **Duplicates and coverage.** An item already stored in the topic (same stable id, such as `arxiv:2401.01234` or `doi:10.1000/xyz`, from the same kind of source) is skipped. When another source reports the same work or story, it is linked to the first item as a copy instead of appearing twice. See [Same story from several sources](#same-story-from-several-sources).
 - **Excluded keywords** drop items before triage, whatever source they came from.
 - **Politeness.** Every request has a timeout and identifies itself as Scout. Set a **contact email** in Settings: it is added to the User-Agent and passed to Crossref and PubMed, which give better service to clients that identify themselves. See [Rate limits](#rate-limits) below.
-- **API keys.** OpenAlex, Semantic Scholar, PubMed and GitHub accept an optional key that raises their limits. Enter it once in **Settings → General → Source API keys**; it is stored in the OS keychain and used by every topic. The OpenAlex key is also used by the citation and author sources.
+- **API keys.** OpenAlex, Semantic Scholar, PubMed and GitHub accept an optional key that raises their limits. Enter it once in **Settings → General → Source API keys**; it is stored in the OS keychain and used by every topic. The OpenAlex key is also used by the citation and author sources, [Find a paper](topics.md#finding-a-paper) and [citation graphs](topics.md#exploring-citations).
 - **Documents.** When an item links to a PDF (arXiv, open-access papers), Scout can download it for deep analysis, following the topic's download policy.
 
 ## Same story from several sources
@@ -55,15 +55,16 @@ The kind id is what appears in topic export files (`sources[].kind`), and the pa
 Every service limits how often an app may call it. Scout stays within the published limits on its own:
 
 - Topics are scanned one at a time, at most every 15 minutes each (every 6 hours by default).
-- Two sources of the same kind never query their service at the same time, even within one topic. The citation and author sources count as OpenAlex here: all OpenAlex requests of Scout run one at a time.
+- Two sources of the same kind never query their service at the same time, even within one topic. The citation and author sources, Find a paper, PDF lookups and citation graphs count as OpenAlex here: all OpenAlex requests of Scout run one at a time.
 - A "too many requests" (429) or "temporarily unavailable" (503) answer is retried up to three times, waiting as long as the server asks (up to 30 seconds).
 - RSS feeds are fetched conditionally: when a feed has not changed since the last scan, the server answers without sending it again.
 
 | Source | Limit without a key | With a key | Scout |
 | ------ | ------------------- | ---------- | ----- |
 | arXiv | 1 request every 3 seconds, one connection at a time | no keys | Queries and PDF downloads from arxiv.org are paced 3 seconds apart across all topics. |
-| OpenAlex | about 100 searches a day and 10 requests per second per network | about 1,000 searches a day, 30 per second ([free key](https://help.openalex.org/api/authentication/)) | 1 request per scan. |
+| OpenAlex | $0.10 of requests a day, shared by everyone on your network (your IP address): a search costs $0.001 (about 100 a day), a lookup by id or filter $0.0001 (about 1,000 a day); 10 requests per second | $1 a day of your own (about 1,000 searches or 10,000 lookups), 30 per second ([free key](https://help.openalex.org/api/authentication/)) | 1 search per scan. |
 | OpenAlex citations and authors | the OpenAlex limits; these are filtered listings, not searches | same as OpenAlex | 1 request per followed paper or author per scan (2 when the paper is given by DOI or arXiv id instead of its OpenAlex id), queued behind every other OpenAlex request. Looking up a paper or author to follow is 1 request. |
+| OpenAlex: Find a paper, PDFs, citation graphs | the OpenAlex limits | same as OpenAlex | Only when you use them. Finding a paper or reading a PDF: 1 request (a search when looked up by title). A citation graph: 1 request to look up the paper, then 2 lookups per level, and 2 for each paper you double-click; a PDF OpenAlex doesn't know needs 1 lookup per 100 references instead. |
 | Semantic Scholar | one pool shared by every keyless app, refused when busy | 1 request per second of your own ([request a key](https://www.semanticscholar.org/product/api#api-key-form)) | 1 request per scan. |
 | PubMed | 3 requests per second | 10 per second ([NCBI account settings](https://account.ncbi.nlm.nih.gov/settings/)) | 2 requests per scan, one after the other. |
 | Crossref | 1 search per second, one at a time | with a contact email: 3 per second, 3 at a time | 1 request per scan. |

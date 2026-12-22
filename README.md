@@ -19,6 +19,8 @@ Scout is a desktop app that keeps up with a field so you don't have to. Describe
 
 - **Plain-language topics.** One sentence in, a complete topic out: reader profile, keywords, excluded keywords, sources and scoring criteria. Edit anything, preview any source before saving.
 - **13 kinds of sources.** arXiv, OpenAlex, Semantic Scholar, PubMed, Crossref, RSS/Atom, Google News, Hacker News, Reddit, GitHub (repository search and releases) and YouTube, plus following a paper's new citations or an author's new work.
+- **Find any paper.** Look a paper up on OpenAlex by DOI, arXiv id, link or title, or drop a PDF from your computer on the window, and add it to a topic. Or start a whole topic from one paper.
+- **Citation graphs.** See the papers a paper cites and the papers citing it, a few levels deep, each scored for your topic.
 - **Two-stage scoring.** Cheap triage of every new item (relevance, Value, Risk, a one-liner and tags), then deep analysis of the full document on demand or automatically: TL;DR, key points, claims, red flags, a risk breakdown, questions to verify and a read priority.
 - **Bring your own AI.** Anthropic Claude, OpenAI, OpenRouter, Ollama, LM Studio or any OpenAI-compatible endpoint, with separate models for triage and deep analysis.
 - **11 notification channels.** Desktop, Telegram, Discord, Slack, Microsoft Teams, Email (SMTP), ntfy, Gotify, Pushover, Matrix and generic webhooks, with per-topic thresholds, instant, per-scan, daily or weekly delivery, quiet hours and a rate limit. Digests can open with a short AI briefing: the main themes, what matters most and what looks overhyped.
@@ -192,7 +194,7 @@ Setup, model choice and cost estimates: [docs/ai-providers.md](docs/ai-providers
 
 ## Privacy
 
-Scout has no server and collects nothing. Your topics, items, analyses and documents stay in a local database on your computer; API keys and channel secrets are kept in the operating system's keychain. Scout only talks to the sources you enabled, the AI provider you chose, the notification channels you set up, Zotero if you send items there, and GitHub for the optional update check and the updates you choose to install. With a local model, even the AI step stays on your machine. Details: [docs/privacy.md](docs/privacy.md).
+Scout has no server and collects nothing. Your topics, items, analyses and documents stay in a local database on your computer; API keys and channel secrets are kept in the operating system's keychain. Scout only talks to the sources you enabled, OpenAlex when you look up papers, the AI provider you chose, the notification channels you set up, Zotero if you send items there, and GitHub for the optional update check and the updates you choose to install. With a local model, even the AI step stays on your machine. Details: [docs/privacy.md](docs/privacy.md).
 
 ## Command line
 
