@@ -164,6 +164,7 @@ pub fn run(minimized: bool) {
             commands::delete_items,
             commands::triage_items,
             commands::analyze_items,
+            commands::retry_failed_items,
             commands::open_document,
             commands::item_chat,
             commands::ask_item,

@@ -10,6 +10,7 @@ import type {
   ChannelInfo,
   ChatMessage,
   CitationGraph,
+  GraphBasis,
   ExportFormat,
   Feedback,
   FollowAuthor,
@@ -95,13 +96,16 @@ export const api = {
     invoke<ItemId>("add_paper", { topicId, paper, localPath }),
   /** Reads a PDF from the user's computer and, when `online`, looks it up on OpenAlex. */
   readLocalPaper: (path: string, online = true) => invoke<Paper>("read_local_paper", { path, online }),
-  /** The citation graph around a paper, 1 to 3 levels deep, with the topic's scores when given. */
-  citationGraph: (topicId: TopicId | null, seed: PaperRef, depth: number) =>
-    invoke<CitationGraph>("citation_graph", { topicId, seed, depth }),
+  /** The citation graph around a paper, 1 to 3 levels deep, with the scores known for the topic
+   *  or, with basis "paper", against the paper itself. */
+  citationGraph: (topicId: TopicId | null, seed: PaperRef, depth: number, basis: GraphBasis) =>
+    invoke<CitationGraph>("citation_graph", { topicId, seed, depth, basis }),
   /** Adds the works citing and cited by one paper of the graph. */
   expandGraph: (graph: CitationGraph, workId: string) => invoke<CitationGraph>("expand_graph", { graph, workId }),
-  /** Fills in the topic's scores and scores the other papers in the background (see onGraphScores). */
-  scoreGraph: (topicId: TopicId, graph: CitationGraph) => invoke<GraphScoring>("score_graph", { topicId, graph }),
+  /** Fills in the scores known for the topic, or against the graph's paper, and scores the other
+   *  papers in the background (see onGraphScores). */
+  scoreGraph: (topicId: TopicId, graph: CitationGraph, basis: GraphBasis) =>
+    invoke<GraphScoring>("score_graph", { topicId, graph, basis }),
   stopGraphScores: () => invoke<void>("stop_graph_scores"),
 
   // ---- items
@@ -116,6 +120,8 @@ export const api = {
   triageItems: (ids: ItemId[]) => invoke<void>("triage_items", { ids }),
   /** Queue deep analysis for these items. */
   analyzeItems: (ids: ItemId[]) => invoke<void>("analyze_items", { ids }),
+  /** Runs triage or analysis again for every item it failed on, in a topic or everywhere. Returns how many. */
+  retryFailedItems: (topicId: TopicId | null) => invoke<number>("retry_failed_items", { topicId }),
   /** Download the document if needed, then open it with the OS viewer. Returns the path. */
   openDocument: (id: ItemId) => invoke<string>("open_document", { id }),
   /** The questions and answers about an item, oldest first. */

@@ -3,7 +3,7 @@
 
 import "@xyflow/react/dist/base.css";
 import { Background, BackgroundVariant, Controls, MarkerType, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow, type Edge } from "@xyflow/react";
-import { Square } from "lucide-react";
+import { RotateCw, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { RadarSweep } from "../../components/forms/brand";
@@ -14,7 +14,7 @@ import { Button, NativeSelect } from "../../components/ui";
 import { useAiReady } from "../../hooks/useAiReady";
 import { api, errMsg, isRateLimited, onGraphScores } from "../../lib/api";
 import { placeLabel, useApp, usePlaces } from "../../lib/store";
-import type { CitationGraph, GraphNode, GraphScores, InboxRef, PaperRef, ProviderConfig, TopicId } from "../../lib/types";
+import type { CitationGraph, GraphBasis, GraphNode, GraphScores, InboxRef, PaperRef, ProviderConfig, TopicId } from "../../lib/types";
 import { canExpand, layout } from "./layout";
 import { NodePanel } from "./NodePanel";
 import { CaptionNode, PaperNode, type CaptionFlowNode, type PaperFlowNode } from "./PaperNode";
@@ -41,7 +41,8 @@ function withScores(g: CitationGraph, s: GraphScores): CitationGraph {
 }
 
 export default function GraphView({ topicId: routeTopic, seed }: { topicId: TopicId | null; seed: PaperRef }) {
-  // Papers are scored for a topic, or on their own merits for My papers.
+  // Papers are scored for a topic, or against the paper the graph starts from: the reader's
+  // choice in a topic, always so in My papers, which has no topic to score for.
   const topics = usePlaces();
   const selectedTopic = useApp((s) => s.selectedTopicId);
   const activeProvider = useApp((s) => s.settings?.activeProvider ?? null);
@@ -51,12 +52,15 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
   );
   const topic = topics.find((t) => t.id === topicId) ?? null;
   const [depth, setDepth] = useState(1);
+  const [basis, setBasis] = useState<GraphBasis>("topic");
   const [graph, setGraph] = useState<CitationGraph | null>(null);
   const [loading, setLoading] = useState<string | null>("Asking OpenAlex…");
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [pending, setPending] = useState<Set<string>>(new Set());
   const [scoreTotal, setScoreTotal] = useState(0);
+  /** Scoring runs being started: their answer says what is pending. */
+  const [asking, setAsking] = useState(0);
   /** Why papers of the current scoring run could not be scored, by paper. */
   const [scoreErrors, setScoreErrors] = useState<Map<string, string>>(new Map());
   const [provider, setProvider] = useState<ProviderConfig | null>(null);
@@ -66,6 +70,8 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
   /** The topic now chosen, read after awaits so a change meanwhile wins. */
   const topicRef = useRef(topicId);
   topicRef.current = topicId;
+  const basisRef = useRef(basis);
+  basisRef.current = basis;
   /** Scores that arrived before their run was known (it can finish before scoreGraph answers). */
   const early = useRef<GraphScores[]>([]);
 
@@ -90,11 +96,12 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
     });
   };
 
-  /** Fills in the topic's scores and scores the rest in the background. */
-  const score = async (g: CitationGraph, t: TopicId | null) => {
+  /** Fills in the scores known for the topic, or against the paper, and scores the rest in the background. */
+  const score = async (g: CitationGraph, t: TopicId | null, b: GraphBasis = basisRef.current) => {
     if (t == null) return;
+    setAsking((n) => n + 1);
     try {
-      const res = await api.scoreGraph(t, g);
+      const res = await api.scoreGraph(t, g, b);
       // Left the graph meanwhile: nothing would stop this run.
       if (!mounted.current) {
         void api.stopGraphScores().catch(() => {});
@@ -110,6 +117,8 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
       mine.forEach(applyScores);
     } catch (e) {
       if (mounted.current) toast.error(errMsg(e));
+    } finally {
+      if (mounted.current) setAsking((n) => n - 1);
     }
   };
 
@@ -118,7 +127,7 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
     setLoading("Asking OpenAlex…");
     setError(null);
     try {
-      const g = await api.citationGraph(topicId, seed, d);
+      const g = await api.citationGraph(topicId, seed, d, basisRef.current);
       if (n !== load.current) return;
       setGraph(g);
       setLoading(null);
@@ -174,6 +183,11 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
     if (graph) void score(graph, t);
   };
 
+  const changeBasis = (b: GraphBasis) => {
+    setBasis(b);
+    if (graph) void score(graph, topicRef.current, b);
+  };
+
   const stop = () => {
     void api.stopGraphScores().catch(() => {});
     run.current = -1;
@@ -214,6 +228,9 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
   const selectedNode = graph?.nodes.find((n) => n.id === selected) ?? null;
   const title = seedNode?.paper.title ?? (seed.kind === "paper" ? seed.paper.title : "Citations");
   const local = !!seedNode?.paper.local && !seedNode.paper.openalexId;
+  const byPaper = topic?.kind === "library" || basis === "paper";
+  // Papers a scoring run can still score: stopped, failed, or added since.
+  const unscored = graph ? graph.nodes.filter((n) => n.scoresFrom == null && (byPaper || n.itemId == null)).length : 0;
   const rateLimited = isRateLimited(error);
 
   return (
@@ -232,6 +249,21 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
           options={[1, 2, 3].map((d) => ({ value: d, label: String(d) }))}
           className="shrink-0"
         />
+        {topic?.kind === "topic" && (
+          <>
+            <span className="shrink-0 text-[12px] text-muted">Score for</span>
+            <Segmented
+              size="sm"
+              value={basis}
+              onChange={changeBasis}
+              options={[
+                { value: "topic", label: "Topic" },
+                { value: "paper", label: "This paper" },
+              ]}
+              className="shrink-0"
+            />
+          </>
+        )}
         {routeTopic == null && topics.length > 1 && (
           <NativeSelect
             value={topicId == null ? "" : String(topicId)}
@@ -247,10 +279,13 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
         local={local}
         pending={pending.size}
         total={scoreTotal}
+        unscored={ai === "ready" && topic != null && !loading && asking === 0 ? unscored : 0}
+        against={byPaper ? "this paper" : (topic?.name ?? null)}
         aiReady={ai === "ready" || ai === "checking"}
         hasTopic={topic != null}
         provider={provider}
         onStop={stop}
+        onScore={() => graph && void score(graph, topicRef.current)}
       />
 
       <div className="flex min-h-0 flex-1">
@@ -289,6 +324,7 @@ export default function GraphView({ topicId: routeTopic, seed }: { topicId: Topi
             key={selectedNode.id}
             node={selectedNode}
             topic={topic}
+            against={byPaper && selectedNode.id !== graph?.seedId ? (seedNode?.paper.title ?? null) : null}
             scoring={pending.has(selectedNode.id)}
             scoreError={scoreErrors.get(selectedNode.id) ?? null}
             aiReady={ai === "ready"}
@@ -307,19 +343,27 @@ function StatusLine({
   local,
   pending,
   total,
+  unscored,
+  against,
   aiReady,
   hasTopic,
   provider,
   onStop,
+  onScore,
 }: {
   graph: CitationGraph | null;
   local: boolean;
   pending: number;
   total: number;
+  /** Papers left without a score that a new run could score (after Stop or a failure). */
+  unscored: number;
+  /** What the scores are measured against: "this paper" or the topic's name. */
+  against: string | null;
   aiReady: boolean;
   hasTopic: boolean;
   provider: ProviderConfig | null;
   onStop: () => void;
+  onScore: () => void;
 }) {
   if (!graph) return null;
   const parts: string[] = [`${graph.nodes.length} paper${graph.nodes.length === 1 ? "" : "s"}`];
@@ -332,6 +376,7 @@ function StatusLine({
     );
   }
   if (graph.truncated) parts.push("showing the most cited");
+  if (against) parts.push(`scored for ${against}`);
   if (pending > 0) {
     parts.push(`scoring ${total - pending}/${total}`);
     if (provider && (provider.triagePriceIn || provider.triagePriceOut)) {
@@ -350,6 +395,11 @@ function StatusLine({
       {pending > 0 && (
         <Button size="sm" variant="ghost" icon={<Square size={9} fill="currentColor" />} onClick={onStop} className="h-6">
           Stop
+        </Button>
+      )}
+      {pending === 0 && unscored > 0 && (
+        <Button size="sm" variant="ghost" icon={<RotateCw size={11} />} onClick={onScore} className="h-6">
+          Score {unscored} unscored
         </Button>
       )}
     </div>

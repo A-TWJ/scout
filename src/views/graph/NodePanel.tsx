@@ -14,6 +14,7 @@ import { canExpand } from "./layout";
 export function NodePanel({
   node,
   topic,
+  against,
   scoring,
   scoreError,
   aiReady,
@@ -22,6 +23,8 @@ export function NodePanel({
 }: {
   node: GraphNode;
   topic: Topic | null;
+  /** Title of the paper its scores are measured against, when that is not the topic. */
+  against: string | null;
   /** The paper is being scored. */
   scoring: boolean;
   /** Why the paper could not be scored in the latest run. */
@@ -47,7 +50,8 @@ export function NodePanel({
     try {
       const id: ItemId = await api.addPaper(topic.id, p, localPath);
       refreshItems();
-      onAdded(node, { topicId: topic.id, itemId: id, value: node.value, risk: node.risk });
+      // Scores against a paper are not the item's own: it is triaged for its new place.
+      onAdded(node, { topicId: topic.id, itemId: id, value: against ? null : node.value, risk: against ? null : node.risk });
       toast.success(addedTo(topic), {
         description: p.title,
         action: { label: "Open", onClick: () => showItem(topic.id, id) },
@@ -81,6 +85,11 @@ export function NodePanel({
           </span>
           {scoring && <Spinner className="h-3 w-3 text-muted" />}
         </div>
+        {against && node.value != null && (
+          <p className="mt-2 line-clamp-2 text-[12px] text-faint" title={against}>
+            In relation to “{against}”
+          </p>
+        )}
         {node.value == null && !scoring && (
           <p className="selectable mt-2 break-words text-[12px] text-faint">
             {!topic

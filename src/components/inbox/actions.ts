@@ -40,6 +40,14 @@ export async function triageItems(ids: ItemId[]) {
   if (ok !== undefined) toast(`Triaging ${plural(ids.length, "item")}`);
 }
 
+/** Runs triage or analysis again for every item it failed on, in a topic (or My papers) or everywhere. */
+export async function retryFailed(topicId: TopicId | null) {
+  const n = await attempt(() => api.retryFailedItems(topicId));
+  if (n === undefined) return;
+  if (n === 0) toast("Nothing to retry");
+  else toast(`Retrying ${plural(n, "item")}`, { description: "Results appear as each one finishes." });
+}
+
 export async function setStatus(ids: ItemId[], status: ItemStatus, quiet = false) {
   if (!ids.length) return;
   const ok = await attempt(() => api.setItemsStatus(ids, status));

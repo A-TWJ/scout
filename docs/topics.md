@@ -119,7 +119,9 @@ Reactions calibrate future triage of the same topic. When new items are triaged,
 
 ## The inbox
 
-Views: all, unread, starred, must-read, analyzed, not analyzed, liked, disliked, archived. You can filter by minimum Value and maximum Risk, search (every word must match the title, authors, venue, source, tags or summaries) and sort by publication date, fetch date, Value or Risk. The same paper or story reported by several sources is shown once, with an **Also on** line listing the other sources (see [Same story from several sources](sources.md#same-story-from-several-sources)). Items can be starred, rated with a thumbs up or down (see [Teaching Scout your taste](#teaching-scout-your-taste)), marked read, archived or deleted, exported as Markdown, BibTeX, CSV or JSON, and sent to Zotero (see [zotero.md](zotero.md)).
+Views: all, unread, starred, must-read, analyzed, not analyzed, liked, disliked, archived, and **Failed** while something failed. You can filter by minimum Value and maximum Risk, search (every word must match the title, authors, venue, source, tags or summaries) and sort by publication date, fetch date, Value or Risk. The same paper or story reported by several sources is shown once, with an **Also on** line listing the other sources (see [Same story from several sources](sources.md#same-story-from-several-sources)). Items can be starred, rated with a thumbs up or down (see [Teaching Scout your taste](#teaching-scout-your-taste)), marked read, archived or deleted, exported as Markdown, BibTeX, CSV or JSON, and sent to Zotero (see [zotero.md](zotero.md)).
+
+**When triage or analysis fails.** An item whose triage or deep analysis failed (the provider was down or overloaded, the request timed out, the key ran out of credit) keeps the error on its row. While there are such items, a line above the list says how many, **Show** lists them (the **Failed** view), and **Retry all** runs the triage or the analysis again for each of them, whichever one failed. In a topic or My papers it retries that place's items; in **All items**, everything. **Retry N failed items** in the command palette does the same from anywhere. Archived items are left alone.
 
 ## Asking about an item
 
@@ -149,7 +151,7 @@ Papers Scout already has show **In <topic>** with their Value score; click it to
 
 You don't need a topic to work with a paper. **My papers**, in the sidebar, holds the papers you saved yourself. Find a paper or drop a PDF, click **Save to My papers**, and you can read it, open its document, triage it, run a deep analysis, ask questions about it, explore its citations, send it to Zotero and export it, exactly as in a topic.
 
-My papers has no sources, scans or notifications, and nothing to set up. Since there is no topic to match, Scout scores these papers on their own merits: **Value** is what an expert in the paper's own field gains from reading it, **Risk** is the same credibility risk as everywhere else, and there is no Relevance score. Thumbs up and down still calibrate the Value of the papers you save later.
+My papers has no sources, scans or notifications, and nothing to set up. Since there is no topic to match, Scout scores these papers on their own merits: **Value** is what an expert in the paper's own field gains from reading it, **Risk** is the same credibility risk as everywhere else, and there is no Relevance score. Thumbs up and down still calibrate the Value of the papers you save later. In its citation graph, the papers around it are scored in relation to that paper (see [Exploring citations](#exploring-citations)).
 
 To keep up with what follows from a saved paper, open its **Follow** menu: **New topic from this paper** drafts a topic around it, and **Follow its new citations in** adds the paper's citations as a source of a topic you already have.
 
@@ -171,7 +173,14 @@ A **citation graph** shows a paper with the papers it cites on its left and the 
 - **Double-click** a paper to add the papers around it. Click a paper to see its details, scores and the reason for them, and to **Add to <topic>**, **Explore from here** (a new graph starting from it), **Follow new citations** or start a **New topic from this paper**.
 - Columns are sorted by Value, then by citations. Papers already in your inbox are marked.
 
-**Scores.** Papers that are already items of the topic show their scores. The others are scored in the background with the topic's triage, the same cheap call used for new items (title, authors, venue, abstract), as long as an AI provider is set up. The status line shows the progress and an estimated cost; **Stop** ends it. When some papers can't be scored, Scout says how many; select one to see why. Each paper is scored once per topic: opening the graph again, or adding the paper to the topic later, reuses that score. When you open the graph from outside a topic, pick what to score for in the header: one of your topics, or My papers. Without any topic, the graph is scored for My papers.
+**Scores.** **Score for**, next to Depth, chooses what Value and Risk are measured against:
+
+- **Topic** (the default in a topic): each paper is scored for the topic, like an item of its inbox. Papers that are already items of the topic show their scores; the others are scored with the topic's triage.
+- **This paper**: each paper is scored in relation to the paper the graph starts from, whatever the topic. Value is what it is worth to someone working from that paper: a foundation it rests on, the method or result it extends or competes with, or later work that extends, applies, replicates or challenges it. A famous paper that says little about its subject scores low. Risk stays the credibility of the paper's own claims. The reason says how the two relate. The starting paper itself shows its score from your inbox, or is scored on its own merits.
+
+A graph opened from My papers is always scored for **This paper**, as there is no topic to score for.
+
+Scoring uses the same cheap triage call as new items (title, authors, venue, abstract), as long as an AI provider is set up. The status line says what the scores are for, with the progress and an estimated cost; **Stop** ends it. When some papers can't be scored, Scout says how many; select one to see why. **Score N unscored** in the status line scores what a stopped or failed run left. Each paper is scored once per topic, and once per paper it is scored against: opening the graph again, or switching back and forth, reuses the scores. Adding a paper to the topic reuses its score for the topic; a score against a paper is not carried over, and the new item is triaged like any other. When you open the graph from outside a topic, pick the topic (or My papers) in the header.
 
 **From a PDF.** For a PDF that OpenAlex knows, the graph is the same as for any paper. For one it doesn't know, Scout can only show what the PDF cites: references that give a DOI or arXiv id are looked up on OpenAlex, and the status line says how many were found and how many were not. Papers citing it can't be found.
 

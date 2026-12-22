@@ -96,7 +96,8 @@ pub fn stats(c: &Connection) -> Result<Vec<TopicStats>> {
                 COUNT(i.id) FILTER (WHERE i.starred = 1),
                 COUNT(i.id) FILTER (WHERE i.priority = 'must-read' AND i.status != 'archived'),
                 COUNT(i.id) FILTER (WHERE i.feedback = 'up'),
-                COUNT(i.id) FILTER (WHERE i.feedback = 'down')
+                COUNT(i.id) FILTER (WHERE i.feedback = 'down'),
+                COUNT(i.id) FILTER (WHERE i.error IS NOT NULL AND i.status != 'archived')
          FROM topics t LEFT JOIN items i ON i.topic_id = t.id AND i.duplicate_of IS NULL
          GROUP BY t.id ORDER BY t.id",
     )?;
@@ -110,6 +111,7 @@ pub fn stats(c: &Connection) -> Result<Vec<TopicStats>> {
                 must_read: r.get(4)?,
                 liked: r.get(5)?,
                 disliked: r.get(6)?,
+                failed: r.get(7)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;

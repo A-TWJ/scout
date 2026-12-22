@@ -2,6 +2,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useMemo, useRef } from "react";
 import { BatchBar } from "../../components/inbox/BatchBar";
 import { BriefingCard } from "../../components/inbox/BriefingCard";
+import { FailedNotice } from "../../components/inbox/FailedNotice";
 import { FilterBar } from "../../components/inbox/FilterBar";
 import { ItemContextMenu } from "../../components/inbox/ItemContextMenu";
 import { ItemRowView, ROW_HEIGHT } from "../../components/inbox/ItemRowView";
@@ -102,6 +103,7 @@ export default function ItemList() {
     <section className="relative flex h-full min-w-0 flex-col bg-surface">
       <FilterBar count={rows.length} />
       <BriefingCard />
+      <FailedNotice />
       <div className="relative min-h-0 flex-1">
         {body}
         {selection.length > 1 && <BatchBar targets={targets} onClear={() => focus(focusedId)} />}

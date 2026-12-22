@@ -8,6 +8,7 @@ import type { ItemSort, ItemView } from "../../lib/types";
 import { menuContent, menuItem, menuLabel, popoverContent } from "../layout/menu";
 import { Spinner, Tip, cx } from "../ui";
 import { markAllRead, scanNow, sendStarredToZotero } from "./actions";
+import { failedIn } from "./FailedNotice";
 
 export const VIEW_TABS: { view: ItemView; label: string }[] = [
   { view: "all", label: "All" },
@@ -20,6 +21,8 @@ export const VIEW_TABS: { view: ItemView; label: string }[] = [
   { view: "disliked", label: "Disliked" },
   { view: "archived", label: "Archived" },
 ];
+
+const FAILED_TAB: { view: ItemView; label: string } = { view: "failed", label: "Failed" };
 
 const SORTS: { sort: ItemSort; label: string }[] = [
   { sort: "published", label: "Newest published" },
@@ -39,7 +42,10 @@ export function FilterBar({ count }: { count: number }) {
   const setFilter = useApp((s) => s.setFilter);
   const scan = useApp((s) => s.scan);
   const zoteroReady = useApp((s) => (s.settings?.zotero.userId ?? 0) > 0);
-  const title = topic ? topic.name : VIEW_TABS.find((v) => v.view === filter.view && v.view !== "all")?.label ?? "All items";
+  // The Failed tab is only there while something failed (or while it is being looked at).
+  const anyFailed = useApp((s) => failedIn(s.stats, topicId) > 0);
+  const tabs = anyFailed || filter.view === "failed" ? [...VIEW_TABS, FAILED_TAB] : VIEW_TABS;
+  const title = topic ? topic.name : tabs.find((v) => v.view === filter.view && v.view !== "all")?.label ?? "All items";
   const scanningThis = !!scan?.running && (topicId == null || scan.topicId === topicId);
 
   return (
@@ -82,7 +88,7 @@ export function FilterBar({ count }: { count: number }) {
         <SearchBox />
       </div>
       <div className="flex gap-0.5 overflow-x-auto px-3 pr-6 [scrollbar-width:none] [mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)]" role="tablist">
-        {VIEW_TABS.map((t) => {
+        {tabs.map((t) => {
           const active = filter.view === t.view;
           return (
             <button

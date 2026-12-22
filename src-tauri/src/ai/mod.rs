@@ -82,12 +82,21 @@ pub fn default_providers() -> Vec<ProviderConfig> {
 
 /// `feedback`: the topic's rated examples, used as calibration (may be empty).
 pub async fn triage(c: &AiClient, topic: &Topic, feedback: &[FeedbackExample], item: &Item) -> Result<Triage> {
+    run_triage(c, prompts::triage_system(topic, feedback), prompts::triage_user(item)).await
+}
+
+/// Triage of a paper in relation to another paper (`main`) instead of a topic: how much it
+/// matters to someone working from that paper. `relation` says how the two are linked.
+pub async fn triage_related(c: &AiClient, main: &Paper, item: &Item, relation: &str) -> Result<Triage> {
+    run_triage(c, prompts::related_system(main), prompts::related_user(item, relation)).await
+}
+
+async fn run_triage(c: &AiClient, system: String, user: String) -> Result<Triage> {
     let tool = schema::triage_tool();
-    let system = prompts::triage_system(topic, feedback);
     let call = ToolCall {
         model: c.triage_model()?,
         system: &system,
-        user: prompts::triage_user(item),
+        user,
         pdf: None,
         tool: &tool,
         max_tokens: 3000,

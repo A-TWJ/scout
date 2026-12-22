@@ -178,6 +178,16 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (topic_id, work_id)
     );
     "#,
+    // 8: triage of papers in relation to the paper a citation graph starts from (no topic involved)
+    r#"
+    CREATE TABLE paper_relation (
+        seed_id      TEXT NOT NULL,
+        work_id      TEXT NOT NULL,
+        triage_json  TEXT NOT NULL,
+        scored_at    INTEGER NOT NULL,
+        PRIMARY KEY (seed_id, work_id)
+    );
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {

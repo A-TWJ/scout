@@ -415,6 +415,7 @@ fn filter_sql(f: &ItemFilter) -> (String, Vec<SqlValue>) {
         "not-analyzed" => wh.push("analysis_json IS NULL AND status != 'archived'".into()),
         "liked" => wh.push("feedback = 'up'".into()),
         "disliked" => wh.push("feedback = 'down'".into()),
+        "failed" => wh.push("error IS NOT NULL AND status != 'archived'".into()),
         "archived" => wh.push("status = 'archived'".into()),
         _ => wh.push("status != 'archived'".into()),
     }
@@ -570,6 +571,18 @@ pub fn delete(c: &Connection, ids: &[ItemId]) -> Result<Vec<String>> {
     let docs = st.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     c.execute(&format!("DELETE FROM items WHERE id IN ({list})"), [])?;
     Ok(docs)
+}
+
+/// The items whose last triage or analysis failed (archived ones aside), in one topic or in
+/// all, each with the error it kept.
+pub fn failed(c: &Connection, topic_id: Option<TopicId>) -> Result<Vec<(ItemId, String)>> {
+    let mut st = c.prepare(
+        "SELECT id, error FROM items
+         WHERE error IS NOT NULL AND duplicate_of IS NULL AND status != 'archived' AND (?1 IS NULL OR topic_id = ?1)
+         ORDER BY id",
+    )?;
+    let rows = st.query_map([topic_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }
 
 pub fn mark_all_read(c: &Connection, topic_id: Option<TopicId>) -> Result<()> {

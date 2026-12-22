@@ -394,7 +394,7 @@ async fn graph_papers_show_item_and_cached_scores_and_keep_them_when_added() {
         nodes: vec![node("W1", "doi:10.1/one"), node("W2", "doi:10.1/two"), node("W3", "doi:10.1/three")],
         ..Default::default()
     };
-    super::graph::annotate(&core, Some(t.id), &mut g).await.unwrap();
+    super::graph::annotate(&core, Some(t.id), GraphBasis::Topic, &mut g).await.unwrap();
     let n = &g.nodes;
     assert_eq!((n[0].item_id, n[0].value, n[0].scores_from.as_deref()), (Some(w1), Some(81), Some("triage")));
     assert_eq!(n[0].one_liner, "Item");
@@ -406,9 +406,30 @@ async fn graph_papers_show_item_and_cached_scores_and_keep_them_when_added() {
     assert_eq!(g.topic_id, Some(t.id));
     // Without a topic: no scores, but still marked as items.
     let mut bare = g.clone();
-    super::graph::annotate(&core, None, &mut bare).await.unwrap();
+    super::graph::annotate(&core, None, GraphBasis::Topic, &mut bare).await.unwrap();
     assert_eq!((bare.nodes[0].item_id, bare.nodes[0].value), (None, None));
     assert_eq!(bare.nodes[0].paper.in_inbox.len(), 1);
+
+    // Scored against the paper it starts from: the topic's scores of the other papers don't
+    // count, only the paper itself shows its item's. Scores against a paper are kept per paper.
+    let related = Triage { value: 66, risk: 30, relevance: 77, reason: "Extends it".into(), ..Default::default() };
+    core.db.call(move |c| cache::save_relation(c, "W1", "W3", &related, 5)).await.unwrap();
+    let mut by_paper = g.clone();
+    super::graph::annotate(&core, Some(t.id), GraphBasis::Paper, &mut by_paper).await.unwrap();
+    let n = &by_paper.nodes;
+    assert_eq!(by_paper.basis, GraphBasis::Paper);
+    assert_eq!((n[0].item_id, n[0].value), (Some(w1), Some(81)));
+    assert_eq!((n[1].value, n[1].scores_from.as_deref()), (None, None));
+    assert_eq!(
+        (n[2].value, n[2].reason.as_str(), n[2].scores_from.as_deref()),
+        (Some(66), "Extends it", Some("triage"))
+    );
+    // "My papers" has no topic to score for: its graphs are always scored against the paper.
+    let lib = topic_ops::library(&core).await.unwrap();
+    let mut saved = g.clone();
+    super::graph::annotate(&core, Some(lib.id), GraphBasis::Topic, &mut saved).await.unwrap();
+    assert_eq!((saved.basis, saved.nodes[2].value), (GraphBasis::Paper, Some(66)));
+    assert_eq!((saved.nodes[0].item_id, saved.nodes[0].value), (None, None));
 
     // Added to the topic, W2 keeps its graph triage instead of being triaged again.
     let w2 = super::papers::add_to_topic(&core, t.id, g.nodes[1].paper.clone(), None).await.unwrap();
@@ -418,4 +439,43 @@ async fn graph_papers_show_item_and_cached_scores_and_keep_them_when_added() {
     assert!(core.db.call(move |c| cache::get(c, tid, "W3")).await.unwrap().is_some());
     topic_ops::delete(&core, t.id).await.unwrap();
     assert!(core.db.call(move |c| cache::get(c, tid, "W3")).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn failed_items_are_listed_counted_and_retried() {
+    let (core, _) = core();
+    let automation = Automation { auto_triage: false, ..Default::default() };
+    let t = topic_ops::save(&core, Topic { name: "F".into(), automation, ..Default::default() }).await.unwrap();
+    let new = |n: u8| NewItem {
+        external_id: format!("x{n}"),
+        title: format!("Failed item number {n}"),
+        ..Default::default()
+    };
+    let tid = t.id;
+    let ids =
+        core.db.call(move |c| items::insert_new(c, tid, &[new(1), new(2), new(3), new(4)], 10)).await.unwrap().new;
+    let (a, b, c3) = (ids[0], ids[1], ids[2]);
+    core.db
+        .call(move |c| {
+            items::set_error(c, a, Some("Triage failed: no answer within 180 s"))?;
+            items::set_error(c, b, Some("Analysis failed: HTTP 529"))?;
+            items::set_error(c, c3, Some("Analysis failed: HTTP 529"))?;
+            items::set_status(c, &[c3], ItemStatus::Archived)
+        })
+        .await
+        .unwrap();
+    let failed = core.db.call(move |c| items::failed(c, Some(tid))).await.unwrap();
+    assert_eq!(failed.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [a, b]);
+    assert!(core.db.call(|c| items::failed(c, Some(9999))).await.unwrap().is_empty());
+    assert_eq!(core.db.call(|c| items::failed(c, None)).await.unwrap().len(), 2);
+    let view = ItemFilter { view: "failed".into(), ..Default::default() };
+    assert_eq!(core.db.call(move |c| items::list(c, &view)).await.unwrap().len(), 2);
+    let stats = core.db.call(|c| super::db::topics::stats(c)).await.unwrap();
+    assert_eq!(stats[0].failed, 2);
+    // Without a usable AI provider the retry says so instead of doing nothing.
+    assert!(super::jobs::retry_failed(&core, Some(tid)).await.is_err());
+    // A triage that works clears the error.
+    core.db.call(move |c| items::save_triage(c, a, &Triage::default())).await.unwrap();
+    assert_eq!(core.db.call(|c| items::failed(c, None)).await.unwrap().len(), 1);
+    assert_eq!(super::jobs::retry_failed(&core, Some(9999)).await.unwrap(), 0);
 }

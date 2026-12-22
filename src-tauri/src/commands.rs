@@ -176,10 +176,17 @@ pub async fn add_paper(core: St<'_>, topic_id: TopicId, paper: Paper, local_path
     papers::add_to_topic(&core, topic_id, paper, local_path.map(Into::into)).await.map_err(err)
 }
 
-/// The citation graph around a paper, 1 to 3 levels deep, with the topic's scores when given.
+/// The citation graph around a paper, 1 to 3 levels deep, with the scores known for the topic
+/// (or, with `basis` "paper", against the paper itself) when a topic is given.
 #[tauri::command]
-pub async fn citation_graph(core: St<'_>, topic_id: Option<TopicId>, seed: PaperRef, depth: u8) -> Res<CitationGraph> {
-    graph::build(&core, topic_id, seed, depth).await.map_err(err)
+pub async fn citation_graph(
+    core: St<'_>,
+    topic_id: Option<TopicId>,
+    seed: PaperRef,
+    depth: u8,
+    basis: Option<GraphBasis>,
+) -> Res<CitationGraph> {
+    graph::build(&core, topic_id, seed, depth, basis.unwrap_or_default()).await.map_err(err)
 }
 
 /// Adds the works citing and cited by one paper of the graph.
@@ -188,11 +195,17 @@ pub async fn expand_graph(core: St<'_>, graph: CitationGraph, work_id: String) -
     graph::expand(&core, graph, &work_id).await.map_err(err)
 }
 
-/// Shows the graph with the topic's scores and starts scoring the other papers in the
-/// background (`scout://graph-scores`) when an AI provider is set up.
+/// Shows the graph with the scores known for the topic, or against the paper it starts from,
+/// and starts scoring the other papers in the background (`scout://graph-scores`) when an AI
+/// provider is set up.
 #[tauri::command]
-pub async fn score_graph(core: St<'_>, topic_id: TopicId, graph: CitationGraph) -> Res<GraphScoring> {
-    graph::score(&core, topic_id, graph).await.map_err(err)
+pub async fn score_graph(
+    core: St<'_>,
+    topic_id: TopicId,
+    graph: CitationGraph,
+    basis: Option<GraphBasis>,
+) -> Res<GraphScoring> {
+    graph::score(&core, topic_id, graph, basis.unwrap_or_default()).await.map_err(err)
 }
 
 #[tauri::command]
@@ -292,6 +305,13 @@ pub async fn triage_items(core: St<'_>, ids: Vec<ItemId>) -> Res<()> {
 #[tauri::command]
 pub async fn analyze_items(core: St<'_>, ids: Vec<ItemId>) -> Res<()> {
     jobs::enqueue(&core, JobKind::Analyze, ids).await.map_err(err)
+}
+
+/// Runs the triage or analysis again for every item it failed on, in a topic or everywhere.
+/// Returns how many items are retried.
+#[tauri::command]
+pub async fn retry_failed_items(core: St<'_>, topic_id: Option<TopicId>) -> Res<usize> {
+    jobs::retry_failed(&core, topic_id).await.map_err(err)
 }
 
 #[tauri::command]

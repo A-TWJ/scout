@@ -1,12 +1,13 @@
 import * as RDialog from "@radix-ui/react-dialog";
-import { BookOpen, Contrast, FileSearch, FileUp, Inbox, LibraryBig, Network, Plus, RefreshCw, Search, Settings, SquareTerminal } from "lucide-react";
+import { BookOpen, Contrast, FileSearch, FileUp, Inbox, LibraryBig, Network, Plus, RefreshCw, RotateCw, Search, Settings, SquareTerminal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MOD } from "../../hooks/useHotkeys";
 import { focusSearch, useUi } from "../../hooks/useUi";
 import { api } from "../../lib/api";
 import { useApp } from "../../lib/store";
 import type { Item } from "../../lib/types";
-import { exploreCitations, pickPdf, scanNow, sendStarredToZotero, toggleTheme } from "../inbox/actions";
+import { exploreCitations, pickPdf, retryFailed, scanNow, sendStarredToZotero, toggleTheme } from "../inbox/actions";
+import { failedIn } from "../inbox/FailedNotice";
 import { isFollowable } from "../inbox/reader/FollowMenu";
 import { cx } from "../ui";
 
@@ -135,6 +136,7 @@ function useCommands(q: string, open: boolean): Command[] {
   const selectedTopicId = useApp((s) => s.selectedTopicId);
   const zoteroReady = useApp((s) => (s.settings?.zotero.userId ?? 0) > 0);
   const selectedItem = useSelectedPaper(open);
+  const failed = useApp((s) => failedIn(s.stats, null));
 
   return useMemo(() => {
     const app = () => useApp.getState();
@@ -197,6 +199,18 @@ function useCommands(q: string, open: boolean): Command[] {
               icon: <LibraryBig size={14} />,
               keywords: "zotero library export citations",
               run: () => void sendStarredToZotero(current?.id ?? null),
+            },
+          ]
+        : []),
+      ...(failed > 0
+        ? [
+            {
+              id: "retry-failed",
+              group: "Actions",
+              label: `Retry ${failed} failed item${failed === 1 ? "" : "s"}`,
+              icon: <RotateCw size={14} />,
+              keywords: "triage analysis analyze error again rerun",
+              run: () => void retryFailed(null),
             },
           ]
         : []),
@@ -296,7 +310,7 @@ function useCommands(q: string, open: boolean): Command[] {
       });
     }
     return list;
-  }, [q, topics, library, selectedTopicId, zoteroReady, selectedItem]);
+  }, [q, topics, library, selectedTopicId, zoteroReady, selectedItem, failed]);
 }
 
 /** The item selected in the inbox while the palette is open, when it is a paper. */

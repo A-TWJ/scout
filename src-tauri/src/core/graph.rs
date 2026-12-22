@@ -21,8 +21,8 @@ use super::follow::{lookup_ctx, timed};
 use super::{jobs, papers, providers};
 use crate::ai::{self, AiClient};
 use crate::models::{
-    CitationGraph, FeedbackExample, GraphEdge, GraphNode, GraphScore, GraphScores, GraphScoring, Item, Paper, PaperRef,
-    Topic, TopicId, Triage,
+    CitationGraph, FeedbackExample, GraphBasis, GraphEdge, GraphNode, GraphScore, GraphScores, GraphScoring, Item,
+    Paper, PaperRef, Topic, TopicId, Triage,
 };
 use crate::sources::{self, FetchCtx, WorkRecord, IDS_PER_REQUEST};
 
@@ -284,6 +284,7 @@ async fn build_with<W: Works>(w: &W, seed: Paper, depth: u8) -> Result<CitationG
     Ok(CitationGraph {
         seed_id,
         topic_id: None,
+        basis: GraphBasis::default(),
         nodes: b.nodes,
         edges,
         depth,
@@ -328,10 +329,21 @@ async fn seed_paper(core: &Arc<Core>, topic_id: Option<TopicId>, seed: PaperRef)
     }
 }
 
-/// The graph's papers marked where they are in the inbox, with the topic's scores: those of
-/// its items (analysis over triage), else a cached triage. Caches the other papers.
-pub async fn annotate(core: &Arc<Core>, topic_id: Option<TopicId>, graph: &mut CitationGraph) -> Result<()> {
+/// The graph's papers marked where they are in the inbox, with the scores known so far, and
+/// the other papers cached.
+///
+/// Scored for the topic (`GraphBasis::Topic`): the scores of its items (analysis over triage),
+/// else a cached triage. Scored against the paper the graph starts from (`GraphBasis::Paper`,
+/// always so in "My papers"): the triage of each paper in relation to that paper; the paper
+/// itself shows its item's scores, else its triage on its own merits.
+pub async fn annotate(
+    core: &Arc<Core>,
+    topic_id: Option<TopicId>,
+    basis: GraphBasis,
+    graph: &mut CitationGraph,
+) -> Result<()> {
     graph.topic_id = topic_id;
+    graph.basis = basis;
     let mut list: Vec<Paper> = graph.nodes.iter().map(|n| n.paper.clone()).collect();
     papers::mark_in_inbox(core, &mut list).await?;
     for (n, p) in graph.nodes.iter_mut().zip(list) {
@@ -341,13 +353,21 @@ pub async fn annotate(core: &Arc<Core>, topic_id: Option<TopicId>, graph: &mut C
         (n.one_liner, n.reason) = (String::new(), String::new());
     }
     let Some(topic) = topic_id else { return Ok(()) };
-    core.db.call(move |c| topics::require(c, topic)).await?;
+    if core.db.call(move |c| topics::require(c, topic)).await?.is_library() {
+        graph.basis = GraphBasis::Paper;
+    }
+    let by_paper = graph.basis == GraphBasis::Paper;
+    let seed_id = graph.seed_id.clone();
     for n in &mut graph.nodes {
         n.item_id = n.paper.in_inbox.iter().find(|r| r.topic_id == topic).map(|r| r.item_id);
     }
     let item_ids: Vec<_> = graph.nodes.iter().filter_map(|n| n.item_id).collect();
     let stored = core.db.call(move |c| items::get_many(c, &item_ids)).await?;
     for n in &mut graph.nodes {
+        // An item's scores are for its topic: against a paper, only that paper shows its own.
+        if by_paper && n.id != seed_id {
+            continue;
+        }
         let Some(item) = n.item_id.and_then(|id| stored.iter().find(|i| i.id == id)) else { continue };
         if item.value.is_none() {
             continue;
@@ -362,16 +382,24 @@ pub async fn annotate(core: &Arc<Core>, topic_id: Option<TopicId>, graph: &mut C
     }
     let others: Vec<(String, Paper)> =
         graph.nodes.iter().filter(|n| n.item_id.is_none()).map(|n| (n.id.clone(), n.paper.clone())).collect();
-    let ids: Vec<String> = others.iter().map(|(id, _)| id.clone()).collect();
-    let cached = core
+    let ids: Vec<String> = if by_paper {
+        graph.nodes.iter().filter(|n| n.scores_from.is_none()).map(|n| n.id.clone()).collect()
+    } else {
+        others.iter().map(|(id, _)| id.clone()).collect()
+    };
+    let cached: Vec<(String, Triage)> = core
         .db
         .call(move |c| {
             cache::save(c, topic, &others, now())?;
-            cache::get_many(c, topic, &ids)
+            if by_paper {
+                return cache::relations(c, &seed_id, &ids);
+            }
+            let hits = cache::get_many(c, topic, &ids)?;
+            Ok(hits.into_iter().filter_map(|hit| Some((hit.work_id, hit.triage?))).collect())
         })
         .await?;
-    for hit in cached {
-        let (Some(t), Some(n)) = (hit.triage, graph.nodes.iter_mut().find(|n| n.id == hit.work_id)) else { continue };
+    for (work_id, t) in cached {
+        let Some(n) = graph.nodes.iter_mut().find(|n| n.id == work_id) else { continue };
         (n.value, n.risk, n.relevance) = (Some(t.value), Some(t.risk), Some(t.relevance));
         (n.one_liner, n.reason) = (t.one_liner, t.reason);
         n.scores_from = Some("triage".into());
@@ -380,21 +408,27 @@ pub async fn annotate(core: &Arc<Core>, topic_id: Option<TopicId>, graph: &mut C
 }
 
 /// The citation graph around a paper, `depth` levels deep (1 to [`MAX_DEPTH`]), with the
-/// topic's scores when one is given.
-pub async fn build(core: &Arc<Core>, topic_id: Option<TopicId>, seed: PaperRef, depth: u8) -> Result<CitationGraph> {
+/// scores known for the topic or against the paper (see [`annotate`]) when a topic is given.
+pub async fn build(
+    core: &Arc<Core>,
+    topic_id: Option<TopicId>,
+    seed: PaperRef,
+    depth: u8,
+    basis: GraphBasis,
+) -> Result<CitationGraph> {
     let seed = seed_paper(core, topic_id, seed).await?;
     let works = OpenAlex(lookup_ctx(core).await);
     let mut graph = build_with(&works, seed, depth).await?;
-    annotate(core, topic_id, &mut graph).await?;
+    annotate(core, topic_id, basis, &mut graph).await?;
     Ok(graph)
 }
 
 /// Adds the works citing and cited by one paper of the graph.
 pub async fn expand(core: &Arc<Core>, graph: CitationGraph, work_id: &str) -> Result<CitationGraph> {
-    let topic_id = graph.topic_id;
+    let (topic_id, basis) = (graph.topic_id, graph.basis);
     let works = OpenAlex(lookup_ctx(core).await);
     let mut graph = expand_with(&works, graph, work_id).await?;
-    annotate(core, topic_id, &mut graph).await?;
+    annotate(core, topic_id, basis, &mut graph).await?;
     Ok(graph)
 }
 
@@ -427,15 +461,31 @@ fn as_item(p: &Paper, topic_id: TopicId) -> Item {
     }
 }
 
-/// The papers of a graph to score for a topic: not items of it, not scored yet.
-fn unscored(graph: &CitationGraph) -> Vec<(String, Paper)> {
+/// A paper waiting to be scored, with its column in the graph.
+type Todo = (String, Paper, i8);
+
+/// The papers of a graph still to score. For a topic: those not items of it (an item is
+/// scored in the inbox). Against the graph's paper: every paper without a score.
+fn unscored(graph: &CitationGraph) -> Vec<Todo> {
+    let by_paper = graph.basis == GraphBasis::Paper;
     graph
         .nodes
         .iter()
-        .filter(|n| n.item_id.is_none() && n.scores_from.is_none())
+        .filter(|n| n.scores_from.is_none() && (by_paper || n.item_id.is_none()))
         .take(MAX_NODES)
-        .map(|n| (n.id.clone(), n.paper.clone()))
+        .map(|n| (n.id.clone(), n.paper.clone(), n.level))
         .collect()
+}
+
+/// How the graph reached a paper from the one it starts from, for the scoring prompt.
+fn relation_of(level: i8) -> String {
+    match level {
+        -1 => "The main paper cites this paper.".into(),
+        1 => "This paper cites the main paper.".into(),
+        l if l < 0 => format!("The main paper's references lead to this paper, {} citations back.", -l),
+        l if l > 0 => format!("This paper builds on work that cites the main paper, {l} citations on."),
+        _ => "This paper sits next to the main paper in its citation graph.".into(),
+    }
 }
 
 /// Scores waiting to be sent, flushed at most every [`SCORES_EVERY`].
@@ -462,10 +512,17 @@ impl Outbox {
     }
 }
 
-/// The graph with the topic's scores, and a background run scoring the other papers with the
-/// triage model when an AI provider is set up. Each paper is scored once per topic (cached).
-pub async fn score(core: &Arc<Core>, topic_id: TopicId, mut graph: CitationGraph) -> Result<GraphScoring> {
-    annotate(core, Some(topic_id), &mut graph).await?;
+/// The graph with the scores known so far, and a background run scoring the other papers with
+/// the triage model when an AI provider is set up: for the topic, or against the paper the
+/// graph starts from (see [`annotate`]). Each paper is scored once per topic, and once per
+/// paper it is scored against (cached).
+pub async fn score(
+    core: &Arc<Core>,
+    topic_id: TopicId,
+    mut graph: CitationGraph,
+    basis: GraphBasis,
+) -> Result<GraphScoring> {
+    annotate(core, Some(topic_id), basis, &mut graph).await?;
     let run = RUN.fetch_add(1, Ordering::SeqCst) + 1;
     let todo = unscored(&graph);
     let client = match providers::active_client(core).await {
@@ -473,11 +530,22 @@ pub async fn score(core: &Arc<Core>, topic_id: TopicId, mut graph: CitationGraph
         _ => return Ok(GraphScoring { graph, run, pending: vec![] }),
     };
     let topic = core.db.call(move |c| topics::require(c, topic_id)).await?;
-    let pending = todo.iter().map(|(id, _)| id.clone()).collect();
+    // The paper everything is measured against, when it is not the topic.
+    let main = match graph.basis {
+        GraphBasis::Topic => None,
+        GraphBasis::Paper => match graph.nodes.iter().find(|n| n.id == graph.seed_id) {
+            Some(seed) => Some((seed.id.clone(), seed.paper.clone())),
+            None => return Ok(GraphScoring { graph, run, pending: vec![] }),
+        },
+    };
+    let pending = todo.iter().map(|(id, _, _)| id.clone()).collect();
     let core = core.clone();
     tokio::spawn(async move {
-        let feedback = jobs::feedback_examples(&core, topic_id).await;
-        run_scores(&core, &client, &topic, &feedback, todo, run).await;
+        let feedback = match main {
+            Some(_) => vec![],
+            None => jobs::feedback_examples(&core, topic_id).await,
+        };
+        run_scores(&core, &client, &topic, &feedback, main.as_ref(), todo, run).await;
     });
     Ok(GraphScoring { graph, run, pending })
 }
@@ -494,21 +562,26 @@ fn score_of(work_id: String, t: Triage) -> GraphScore {
     }
 }
 
+/// Scores `todo` for `topic`, or against `main` (the graph's paper, with its id) when given;
+/// the topic then only says whose usage it is.
 async fn run_scores(
     core: &Arc<Core>,
     client: &AiClient,
     topic: &Topic,
     feedback: &[FeedbackExample],
-    todo: Vec<(String, Paper)>,
+    main: Option<&(String, Paper)>,
+    todo: Vec<Todo>,
     run: u64,
 ) {
+    // The main paper itself has nothing to be measured against: it is scored on its own merits.
+    let alone = Topic::library();
     let generation = core.jobs_generation();
     let live = || RUN.load(Ordering::SeqCst) == run && core.jobs_generation() == generation;
     let outbox = Mutex::new(Outbox { run, topic_id: topic.id, scores: vec![], last: Instant::now() });
     let concurrency = core.settings().ai_concurrency.max(1) as usize;
     let errors: Vec<String> = stream::iter(todo)
-        .map(|(work_id, paper)| {
-            let (outbox, live) = (&outbox, &live);
+        .map(|(work_id, paper, level)| {
+            let (outbox, live, alone) = (&outbox, &live, &alone);
             async move {
                 if !live() {
                     return None;
@@ -519,19 +592,36 @@ async fn run_scores(
                     return None;
                 }
                 // A run started before this one (and stopped) may have scored it meanwhile.
-                let (tid, wid) = (topic.id, work_id.clone());
-                if let Ok(Some(t)) = core.db.call(move |c| cache::triage(c, tid, &wid)).await {
+                let (tid, wid, seed) = (topic.id, work_id.clone(), main.map(|(id, _)| id.clone()));
+                let known = core.db.call(move |c| match seed {
+                    Some(seed) => cache::relation(c, &seed, &wid),
+                    None => cache::triage(c, tid, &wid),
+                });
+                if let Ok(Some(t)) = known.await {
                     outbox.lock().unwrap_or_else(|e| e.into_inner()).push(core, score_of(work_id, t));
                     return None;
                 }
-                let res = tokio::time::timeout(jobs::TRIAGE_TIMEOUT, ai::triage(client, topic, feedback, &item))
+                let relation = relation_of(level);
+                let call = async {
+                    match main {
+                        Some((seed, _)) if *seed == work_id => ai::triage(client, alone, &[], &item).await,
+                        Some((_, paper)) => ai::triage_related(client, paper, &item, &relation).await,
+                        None => ai::triage(client, topic, feedback, &item).await,
+                    }
+                };
+                let res = tokio::time::timeout(jobs::TRIAGE_TIMEOUT, call)
                     .await
                     .unwrap_or_else(|_| Err(anyhow!("no answer within {} s", jobs::TRIAGE_TIMEOUT.as_secs())));
                 let (score, error) = match res {
                     Ok(t) => {
                         providers::record_usage(core, Some(topic.id), &client.config, "triage", &t.usage).await;
                         let (tid, wid, kept) = (topic.id, work_id.clone(), t.clone());
-                        if let Err(e) = core.db.call(move |c| cache::save_triage(c, tid, &wid, &kept, now())).await {
+                        let seed = main.map(|(id, _)| id.clone());
+                        let saved = core.db.call(move |c| match seed {
+                            Some(seed) => cache::save_relation(c, &seed, &wid, &kept, now()),
+                            None => cache::save_triage(c, tid, &wid, &kept, now()),
+                        });
+                        if let Err(e) = saved.await {
                             core.warn(Some(topic.id), format!("cannot keep a graph paper's score: {e:#}"));
                         }
                         (score_of(work_id, t), None)
@@ -664,11 +754,18 @@ mod tests {
         g.nodes[0].item_id = Some(7);
         g.nodes[1].scores_from = Some("triage".into());
         g.nodes[2].paper.item = NewItem { title: "T".into(), abstract_text: "A".into(), ..Default::default() };
+        g.nodes[2].level = -1;
         let todo = unscored(&g);
-        assert_eq!(todo.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["W2"]);
+        assert_eq!(todo.iter().map(|(id, _, level)| (id.as_str(), *level)).collect::<Vec<_>>(), [("W2", -1)]);
         let item = as_item(&todo[0].1, 3);
         assert_eq!((item.topic_id, item.title.as_str(), item.abstract_text.as_str()), (3, "T", "A"));
         assert_eq!(item.source_label, "OpenAlex");
+        // Against the graph's paper, an item of the topic has no score yet either.
+        g.basis = GraphBasis::Paper;
+        assert_eq!(unscored(&g).iter().map(|(id, _, _)| id.as_str()).collect::<Vec<_>>(), ["W0", "W2"]);
+        assert!(relation_of(-1).contains("main paper cites this paper"));
+        assert!(relation_of(1).contains("cites the main paper"));
+        assert!(relation_of(-2).contains("2 citations back") && relation_of(3).contains("3 citations on"));
     }
 
     #[test]

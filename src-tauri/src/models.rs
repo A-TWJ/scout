@@ -414,7 +414,8 @@ pub struct ItemRow {
 #[serde(rename_all = "camelCase", default)]
 pub struct ItemFilter {
     pub topic_id: Option<TopicId>,
-    /// "all" | "unread" | "starred" | "must-read" | "analyzed" | "not-analyzed" | "liked" | "disliked" | "archived"
+    /// "all" | "unread" | "starred" | "must-read" | "analyzed" | "not-analyzed" | "liked" | "disliked" |
+    /// "failed" | "archived"
     pub view: String,
     pub min_value: Option<u8>,
     pub max_risk: Option<u8>,
@@ -436,6 +437,8 @@ pub struct TopicStats {
     pub must_read: u32,
     pub liked: u32,
     pub disliked: u32,
+    /// Items whose last triage or analysis failed (archived ones aside).
+    pub failed: u32,
 }
 
 /// A rated item shown to the model as an example of the reader's taste. Not sent to the UI.
@@ -745,6 +748,18 @@ pub struct TopicFromPaper {
     pub lookup_error: Option<String>,
 }
 
+/// What the papers of a citation graph are scored against.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum GraphBasis {
+    /// The graph's topic: its description, reader profile and criteria, like items of its inbox.
+    #[default]
+    Topic,
+    /// The paper the graph starts from: what each paper is worth to someone working from it.
+    /// Always the case in "My papers", which has no topic to score for.
+    Paper,
+}
+
 /// The papers around one paper: the works it cites and the works citing it, a few levels deep.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -753,6 +768,8 @@ pub struct CitationGraph {
     pub seed_id: String,
     /// The topic whose scores and items it shows, if any.
     pub topic_id: Option<TopicId>,
+    /// What its scores are measured against.
+    pub basis: GraphBasis,
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<GraphEdge>,
     /// Levels expanded from the seed.

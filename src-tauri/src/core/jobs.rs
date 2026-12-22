@@ -32,6 +32,24 @@ impl JobKind {
             JobKind::Analyze => "analyzing",
         }
     }
+
+    /// What the work is called in logs and at the start of an item's stored error
+    /// ("Analysis failed: …"), which is how a retry knows what to run again.
+    pub fn noun(self) -> &'static str {
+        match self {
+            JobKind::Triage => "Triage",
+            JobKind::Analyze => "Analysis",
+        }
+    }
+
+    /// The work that left this error on an item.
+    fn of_error(error: &str) -> JobKind {
+        if error.starts_with(JobKind::Analyze.noun()) {
+            JobKind::Analyze
+        } else {
+            JobKind::Triage
+        }
+    }
 }
 
 fn short_title(item: &Item) -> String {
@@ -43,8 +61,8 @@ fn short_title(item: &Item) -> String {
     }
 }
 
-async fn store_error(core: &Arc<Core>, item: &Item, what: &str, err: &anyhow::Error) {
-    let msg = format!("{what} failed: {err:#}");
+async fn store_error(core: &Arc<Core>, item: &Item, kind: JobKind, err: &anyhow::Error) {
+    let msg = format!("{} failed: {err:#}", kind.noun());
     let id = item.id;
     let stored = msg.clone();
     let _ = core.db.call(move |c| items::set_error(c, id, Some(&stored))).await;
@@ -77,7 +95,7 @@ pub async fn triage_one(
             core.db.call(move |c| items::save_triage(c, id, &t)).await
         }
         Err(e) => {
-            store_error(core, &item, "Triage", &e).await;
+            store_error(core, &item, JobKind::Triage, &e).await;
             Err(e)
         }
     }
@@ -114,7 +132,7 @@ pub async fn analyze_one(
             core.db.call(move |c| items::save_analysis(c, id, &a, now())).await
         }
         Err(e) => {
-            store_error(core, &item, "Analysis", &e).await;
+            store_error(core, &item, JobKind::Analyze, &e).await;
             Err(e)
         }
     }
@@ -162,6 +180,22 @@ pub async fn enqueue(core: &Arc<Core>, kind: JobKind, ids: Vec<ItemId>) -> Resul
         run_jobs(&core, &client, kind, ids, generation).await;
     });
     Ok(())
+}
+
+/// Runs the triage or the analysis again for every item it last failed on (archived ones
+/// aside), in one topic or in all. Returns how many items that is.
+pub async fn retry_failed(core: &Arc<Core>, topic_id: Option<TopicId>) -> Result<usize> {
+    let failed = core.db.call(move |c| items::failed(c, topic_id)).await?;
+    let ids = |kind| -> Vec<ItemId> {
+        failed.iter().filter(|(_, e)| JobKind::of_error(e) == kind).map(|(id, _)| *id).collect()
+    };
+    for kind in [JobKind::Triage, JobKind::Analyze] {
+        let ids = ids(kind);
+        if !ids.is_empty() {
+            enqueue(core, kind, ids).await?;
+        }
+    }
+    Ok(failed.len())
 }
 
 /// Each topic with its feedback examples (empty for analysis).
@@ -236,10 +270,7 @@ async fn run_jobs(core: &Arc<Core>, client: &AiClient, kind: JobKind, ids: Vec<I
 
     let ok = results.iter().filter(|r| r.2).count();
     let failed = results.len() - ok;
-    let what = match kind {
-        JobKind::Triage => "Triage",
-        JobKind::Analyze => "Analysis",
-    };
+    let what = kind.noun();
     if failed > 0 {
         core.warn(None, format!("{what} finished: {ok} done, {failed} failed."));
     } else if ok > 0 {

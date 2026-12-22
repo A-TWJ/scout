@@ -90,6 +90,40 @@ pub fn save_triage(c: &Connection, topic: TopicId, work_id: &str, t: &Triage, no
     Ok(())
 }
 
+// ------------------------------------------------------------------ scores against a paper
+
+/// Scores against a paper not looked at for this long are dropped.
+const RELATION_MAX_AGE_SECS: i64 = 180 * 24 * 3600;
+
+/// The triage of papers in relation to the paper a citation graph starts from (`seed`), among
+/// `ids`. The seed's own row holds its triage on its own merits. No topic is involved.
+pub fn relations(c: &Connection, seed: &str, ids: &[String]) -> Result<Vec<(String, Triage)>> {
+    let mut st = c.prepare("SELECT triage_json FROM paper_relation WHERE seed_id = ?1 AND work_id = ?2")?;
+    let mut out = vec![];
+    for id in ids {
+        let json: Option<String> = st.query_row(params![seed, id], |r| r.get(0)).optional()?;
+        if let Some(t) = json.and_then(|j| serde_json::from_str(&j).ok()) {
+            out.push((id.clone(), t));
+        }
+    }
+    Ok(out)
+}
+
+pub fn relation(c: &Connection, seed: &str, work_id: &str) -> Result<Option<Triage>> {
+    Ok(relations(c, seed, &[work_id.to_string()])?.into_iter().next().map(|(_, t)| t))
+}
+
+/// Keeps a paper's triage in relation to `seed`, and drops scores too old to be asked for again.
+pub fn save_relation(c: &Connection, seed: &str, work_id: &str, t: &Triage, now: i64) -> Result<()> {
+    c.execute(
+        "INSERT INTO paper_relation (seed_id, work_id, triage_json, scored_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(seed_id, work_id) DO UPDATE SET triage_json = excluded.triage_json, scored_at = excluded.scored_at",
+        params![seed, work_id, serde_json::to_string(t)?, now],
+    )?;
+    c.execute("DELETE FROM paper_relation WHERE scored_at < ?1", [now - RELATION_MAX_AGE_SECS])?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,7 +138,7 @@ mod tests {
     fn migration_creates_the_cache() {
         let db = Db::open_in_memory().unwrap();
         let version: i64 = db.with(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)).unwrap();
-        assert_eq!(version, 7);
+        assert_eq!(version, 8);
         let cols: Vec<String> = db
             .with(|c| {
                 let mut st = c.prepare("SELECT name FROM pragma_table_info('paper_cache')")?;
@@ -139,5 +173,26 @@ mod tests {
         assert!(db.with(|c| get(c, t, "W1")).unwrap().is_some());
         db.with(|c| topics::delete(c, t)).unwrap();
         assert!(db.with(|c| get(c, t, "W1")).unwrap().is_none());
+    }
+
+    #[test]
+    fn keeps_scores_against_a_paper_per_seed() {
+        let db = Db::open_in_memory().unwrap();
+        let tri = |value| Triage { value, risk: 10, ..Default::default() };
+        db.with(|c| save_relation(c, "W1", "W2", &tri(80), 100)).unwrap();
+        db.with(|c| save_relation(c, "W1", "W1", &tri(60), 100)).unwrap();
+        db.with(|c| save_relation(c, "W9", "W2", &tri(20), 100)).unwrap();
+        db.with(|c| save_relation(c, "W1", "W2", &tri(85), 101)).unwrap();
+        let ask = |seed: &str| {
+            let ids = ["W3".to_string(), "W2".into(), "W1".into()];
+            let found = db.with(|c| relations(c, seed, &ids)).unwrap();
+            found.into_iter().map(|(id, t)| (id, t.value)).collect::<Vec<_>>()
+        };
+        assert_eq!(ask("W1"), [("W2".to_string(), 85), ("W1".to_string(), 60)]);
+        assert_eq!(ask("W9"), [("W2".to_string(), 20)]);
+        assert_eq!(db.with(|c| relation(c, "W2", "W1")).unwrap().map(|t| t.value), None);
+        // Saving later drops what is too old.
+        db.with(|c| save_relation(c, "W5", "W6", &tri(1), 102 + RELATION_MAX_AGE_SECS)).unwrap();
+        assert!(ask("W1").is_empty() && ask("W9").is_empty());
     }
 }

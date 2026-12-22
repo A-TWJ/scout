@@ -50,6 +50,10 @@ They come from triage, which only reads the title and abstract. Run a deep analy
 
 Treat them as a well-informed first opinion that helps you decide what to read first. They are produced by a language model, which can be wrong. The red flags, claims and questions to verify in a deep analysis are there to help you check.
 
+### An analysis failed. Do I have to retry items one by one?
+
+No. While items have a failed triage or analysis, a line above the item list says how many and offers **Retry all**, which runs again whatever failed on each of them. **Show** lists them. See [the inbox](topics.md#the-inbox).
+
 ### Why did Scout miss an item I expected?
 
 Common reasons: it was published before the topic's look-back window, it matched an excluded keyword, the source's result limit was reached, or the keywords did not match its title or abstract. Use **Preview** on the source to see what it returns, and check the log for errors from that source.

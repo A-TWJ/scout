@@ -10,7 +10,7 @@ export type ItemStatus = "new" | "read" | "archived";
 export type Feedback = "up" | "down";
 export type ProviderKind = "anthropic" | "openai-compatible";
 export type FieldKind = "text" | "textarea" | "password" | "number" | "bool" | "select" | "list" | "url";
-export type ItemView = "all" | "unread" | "starred" | "must-read" | "analyzed" | "not-analyzed" | "liked" | "disliked" | "archived";
+export type ItemView = "all" | "unread" | "starred" | "must-read" | "analyzed" | "not-analyzed" | "liked" | "disliked" | "failed" | "archived";
 export type ItemSort = "published" | "fetched" | "value" | "risk";
 
 export interface SourceConfig {
@@ -232,6 +232,8 @@ export interface TopicStats {
   mustRead: number;
   liked: number;
   disliked: number;
+  /** Items whose last triage or analysis failed (archived ones aside). */
+  failed: number;
 }
 
 /** Proposed profile and keywords learned from the reader's reactions (models.rs TopicSuggestion). */
@@ -513,11 +515,17 @@ export interface TopicFromPaper {
 }
 
 /** The papers around one paper, a few levels deep (models.rs CitationGraph). */
+/** What a citation graph's papers are scored against: the graph's topic, or the paper it
+ *  starts from (always the paper in My papers, which has no topic). */
+export type GraphBasis = "topic" | "paper";
+
 export interface CitationGraph {
   /** Id of the paper it starts from (see GraphNode.id). */
   seedId: string;
   /** The topic whose scores and items it shows, if any. */
   topicId: TopicId | null;
+  /** What its scores are measured against. */
+  basis: GraphBasis;
   nodes: GraphNode[];
   edges: GraphEdge[];
   /** Levels expanded from the seed. */
