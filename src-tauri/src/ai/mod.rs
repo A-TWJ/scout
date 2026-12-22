@@ -36,9 +36,10 @@ use anyhow::Result;
 
 pub use error::AiError;
 pub use pdf::{extract_text as pdf_text, is_pdf};
+pub use topic_gen::default_source;
 
 use crate::models::{
-    Analysis, ChatMessage, FeedbackExample, Item, ItemAnswer, ProviderConfig, ProviderKind, SourceInfo, Topic,
+    Analysis, ChatMessage, FeedbackExample, Item, ItemAnswer, Paper, ProviderConfig, ProviderKind, SourceInfo, Topic,
     TopicSuggestion, Triage, Usage,
 };
 use call::{call_chat, call_tool, is_local, provider_name, ChatCall, ChatOutput, Effort, ToolCall};
@@ -243,6 +244,34 @@ pub async fn generate_topic(c: &AiClient, description: &str, sources: &[SourceIn
         model: c.deep_model()?,
         system: &system,
         user: prompts::topic_user(description, &topic_gen::registry_json(sources)),
+        pdf: None,
+        tool: &tool,
+        max_tokens: 8000,
+        effort: Effort::Medium,
+        timeout: c.timeout(300),
+    };
+    let out = call_tool(c, &call).await?;
+    let topic = topic_gen::build_topic(&out.input, description, sources);
+    if topic.profile.is_empty() && topic.keywords.is_empty() {
+        return Err(AiError::NoStructuredOutput.into());
+    }
+    Ok((topic, out.usage(c)))
+}
+
+/// Drafts a topic around one paper, for a reader following its line of work. `description`
+/// becomes the topic's description.
+pub async fn generate_topic_from_paper(
+    c: &AiClient,
+    paper: &Paper,
+    description: &str,
+    sources: &[SourceInfo],
+) -> Result<(Topic, Usage)> {
+    let tool = schema::topic_tool();
+    let system = prompts::topic_system();
+    let call = ToolCall {
+        model: c.deep_model()?,
+        system: &system,
+        user: prompts::topic_from_paper_user(paper, &topic_gen::registry_json(sources)),
         pdf: None,
         tool: &tool,
         max_tokens: 8000,

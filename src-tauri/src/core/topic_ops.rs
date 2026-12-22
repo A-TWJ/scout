@@ -6,8 +6,8 @@ use anyhow::{anyhow, Result};
 
 use super::app::{now, Core};
 use super::db::{config, items, topics};
-use super::{export, providers, scheduler};
-use crate::models::{Topic, TopicId, TopicSuggestion};
+use super::{export, follow, papers, providers, scheduler};
+use crate::models::{Paper, PaperRef, SourceInfo, Topic, TopicFromPaper, TopicId, TopicSuggestion};
 
 /// Reactions needed before suggesting changes to a topic.
 pub const MIN_FEEDBACK_FOR_SUGGESTIONS: usize = 5;
@@ -91,33 +91,157 @@ pub async fn generate(core: &Arc<Core>, description: &str) -> Result<Topic> {
         return Err(anyhow!("Describe the topic in a sentence first."));
     }
     let client = providers::active_client(core).await?;
-    // Following a paper or author needs real OpenAlex ids, which a model cannot know.
-    let registry: Vec<_> =
-        sources::registry().into_iter().filter(|s| !sources::FOLLOW_KINDS.contains(&s.kind.as_str())).collect();
+    let registry = draft_registry();
     let (draft, usage) = ai::generate_topic(&client, description, &registry).await?;
     providers::record_usage(core, None, &client.config, "generate", &usage).await;
     let base = template(core).await?;
-    let mut t = draft;
-    t.id = 0;
-    t.created_at = 0;
-    t.last_scan = None;
-    if t.notify.channel_ids.is_empty() {
-        t.notify.channel_ids = base.notify.channel_ids;
-    }
+    let mut t = finish_draft(draft, &base, &registry);
     if t.name.trim().is_empty() {
         t.name = description.chars().take(60).collect();
     }
     if t.description.trim().is_empty() {
         t.description = description.to_string();
     }
-    // Drop sources of kinds this build does not know.
+    Ok(t)
+}
+
+/// The sources a drafted topic may use. Following a paper or author needs real OpenAlex ids,
+/// which a model cannot know.
+fn draft_registry() -> Vec<SourceInfo> {
+    sources::registry().into_iter().filter(|s| !sources::FOLLOW_KINDS.contains(&s.kind.as_str())).collect()
+}
+
+/// A model's draft as a new topic: no id or scan history, the default notification channels,
+/// only sources of kinds this build knows, each with an id.
+fn finish_draft(mut t: Topic, base: &Topic, registry: &[SourceInfo]) -> Topic {
+    t.id = 0;
+    t.created_at = 0;
+    t.last_scan = None;
+    if t.notify.channel_ids.is_empty() {
+        t.notify.channel_ids = base.notify.channel_ids.clone();
+    }
     t.sources.retain(|s| registry.iter().any(|r| r.kind == s.kind));
     for s in &mut t.sources {
         if s.id.trim().is_empty() {
             s.id = uuid::Uuid::new_v4().to_string();
         }
     }
-    Ok(t)
+    t
+}
+
+/// Drafts a new topic around a paper: who builds on it, its methods and competitors. Works
+/// without AI (a skeleton from the paper's OpenAlex keywords); with a provider the AI writes
+/// the profile, keywords and sources. A paper found on OpenAlex also gets a source following
+/// its new citations. Nothing is saved.
+pub async fn generate_from_paper(core: &Arc<Core>, source: PaperRef) -> Result<TopicFromPaper> {
+    let paper = papers::resolve(core, source).await?;
+    if paper.item.title.trim().is_empty() {
+        return Err(anyhow!("This paper has no title to build a topic around."));
+    }
+    let registry = draft_registry();
+    let base = template(core).await?;
+    let skeleton = paper_skeleton(&paper, base.clone(), &registry);
+    let Ok(client) = providers::active_client(core).await else {
+        return Ok(TopicFromPaper { topic: skeleton, paper, ai_error: None });
+    };
+    let description = skeleton.description.clone();
+    match ai::generate_topic_from_paper(&client, &paper, &description, &registry).await {
+        Ok((draft, usage)) => {
+            providers::record_usage(core, None, &client.config, "generate", &usage).await;
+            let topic = refine_skeleton(skeleton, finish_draft(draft, &base, &registry), &paper);
+            Ok(TopicFromPaper { topic, paper, ai_error: None })
+        }
+        Err(e) => {
+            core.warn(None, format!("Couldn't draft a topic from “{}” with AI: {e:#}", paper.item.title));
+            Ok(TopicFromPaper { topic: skeleton, paper, ai_error: Some(format!("{e:#}")) })
+        }
+    }
+}
+
+/// Keywords taken from the paper's OpenAlex keywords and topics.
+const SKELETON_KEYWORDS: usize = 12;
+/// Characters of the title kept in the topic name.
+const NAME_CHARS: usize = 60;
+
+/// "Work building on “Title” (Doe et al., 2021)".
+fn paper_description(paper: &Paper) -> String {
+    let title = paper.item.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut authors = paper.item.authors.split(',').map(str::trim).filter(|a| !a.is_empty() && *a != "et al.");
+    let by = match (authors.next(), authors.next()) {
+        (Some(a), Some(_)) => Some(format!("{a} et al.")),
+        (Some(a), None) => Some(a.to_string()),
+        _ => None,
+    };
+    let year = paper.year.map(|y| y.to_string());
+    let cite = [by, year].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    if cite.is_empty() {
+        format!("Work building on “{title}”")
+    } else {
+        format!("Work building on “{title}” ({cite})")
+    }
+}
+
+/// The title cut to a topic name, at a word boundary.
+fn clip_name(title: &str) -> String {
+    let words: Vec<&str> = title.split_whitespace().collect();
+    let full = words.join(" ");
+    if full.chars().count() <= NAME_CHARS {
+        return full;
+    }
+    let mut name = String::new();
+    for w in words {
+        if name.chars().count() + w.chars().count() + 1 > NAME_CHARS - 1 {
+            break;
+        }
+        if !name.is_empty() {
+            name.push(' ');
+        }
+        name.push_str(w);
+    }
+    if name.is_empty() {
+        name = full.chars().take(NAME_CHARS - 1).collect();
+    }
+    format!("{}…", name.trim_end_matches([',', ':', ';', '-', ' ']))
+}
+
+/// The draft made without AI: named after the paper, research scoring, its OpenAlex keywords,
+/// keyword searches on arXiv and OpenAlex, and its citations when OpenAlex knows it.
+fn paper_skeleton(paper: &Paper, base: Topic, registry: &[SourceInfo]) -> Topic {
+    let mut t = Topic {
+        name: clip_name(&paper.item.title),
+        description: paper_description(paper),
+        keywords: dedupe_trimmed(&paper.keywords).into_iter().take(SKELETON_KEYWORDS).collect(),
+        sources: ["arxiv", "openalex"].iter().filter_map(|k| ai::default_source(k, registry)).collect(),
+        ..base
+    };
+    t.scoring.kind = "research".into();
+    follow_citations(&mut t, paper);
+    t
+}
+
+/// The AI's draft, falling back to the skeleton for what it left out, always with research
+/// scoring and the paper's citations.
+fn refine_skeleton(skeleton: Topic, mut draft: Topic, paper: &Paper) -> Topic {
+    if draft.name.trim().is_empty() {
+        draft.name = skeleton.name;
+    }
+    draft.description = skeleton.description;
+    if draft.keywords.is_empty() {
+        draft.keywords = skeleton.keywords;
+    }
+    if draft.sources.is_empty() {
+        draft.sources = skeleton.sources;
+    }
+    draft.scoring.kind = "research".into();
+    follow_citations(&mut draft, paper);
+    draft
+}
+
+/// Adds a source following the paper's new citations when it is on OpenAlex.
+fn follow_citations(t: &mut Topic, paper: &Paper) {
+    if let Some(id) = paper.openalex_id.as_deref() {
+        let _ = follow::add_follow(t, "citations", id, &paper.item.title);
+    }
 }
 
 /// Asks the AI for a better profile and keywords from the topic's liked and disliked items.
@@ -153,7 +277,90 @@ pub async fn import(core: &Arc<Core>, json: &str) -> Result<Topic> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::SourceConfig;
+    use crate::models::{LocalPaper, NewItem, SourceConfig};
+
+    fn paper(openalex_id: Option<&str>) -> Paper {
+        Paper {
+            item: NewItem {
+                external_id: "doi:10.48550/arxiv.1706.03762".into(),
+                title: "Attention   Is All You Need".into(),
+                authors: "Ashish Vaswani, Noam Shazeer, Niki Parmar".into(),
+                ..Default::default()
+            },
+            openalex_id: openalex_id.map(Into::into),
+            year: Some(2017),
+            keywords: (1..=15).map(|i| format!("keyword {i}")).chain(["Keyword 1".into()]).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn skeleton_from_a_paper_on_openalex() {
+        let registry = sources::registry();
+        let t = paper_skeleton(&paper(Some("W2963403868")), Topic::default(), &registry);
+        assert_eq!(t.name, "Attention Is All You Need");
+        assert_eq!(t.description, "Work building on “Attention Is All You Need” (Ashish Vaswani et al., 2017)");
+        assert_eq!(t.scoring.kind, "research");
+        assert_eq!(t.keywords.len(), SKELETON_KEYWORDS);
+        assert_eq!(t.keywords[0], "keyword 1");
+        let kinds: Vec<&str> = t.sources.iter().map(|s| s.kind.as_str()).collect();
+        assert_eq!(kinds, ["arxiv", "openalex", "citations"]);
+        assert_eq!(t.sources[2].params["workId"], "W2963403868");
+        assert!(t.sources.iter().all(|s| s.enabled && !s.id.is_empty()));
+        // The arXiv source searches the keywords across arXiv by default.
+        assert_eq!(t.sources[0].params["searchAllArxiv"], true);
+    }
+
+    #[test]
+    fn skeleton_from_an_unknown_pdf_follows_no_citations() {
+        let mut p = paper(None);
+        p.item.external_id = "file:0011223344556677".into();
+        p.item.authors = String::new();
+        p.year = None;
+        p.keywords = vec![];
+        p.local = Some(LocalPaper { file_id: "file:0011223344556677".into(), ..Default::default() });
+        let t = paper_skeleton(&p, Topic::default(), &sources::registry());
+        assert_eq!(t.description, "Work building on “Attention Is All You Need”");
+        assert!(t.keywords.is_empty());
+        assert!(t.sources.iter().all(|s| s.kind != "citations"));
+        assert_eq!(t.sources.len(), 2);
+    }
+
+    #[test]
+    fn ai_draft_keeps_one_citations_source() {
+        let p = paper(Some("W2963403868"));
+        let registry = sources::registry();
+        let skeleton = paper_skeleton(&p, Topic::default(), &registry);
+        // A draft that already follows the paper (named by its DOI) and left out keywords.
+        let mut draft = Topic {
+            name: "Transformers".into(),
+            scoring: crate::models::Scoring { kind: "general".into(), ..Default::default() },
+            sources: vec![ai::default_source("pubmed", &registry).unwrap()],
+            ..Default::default()
+        };
+        follow::add_follow(&mut draft, "citations", "W2963403868", "Attention").unwrap();
+        let t = refine_skeleton(skeleton.clone(), draft, &p);
+        assert_eq!(t.name, "Transformers");
+        assert_eq!(t.description, skeleton.description);
+        assert_eq!(t.keywords, skeleton.keywords);
+        assert_eq!(t.scoring.kind, "research");
+        assert_eq!(t.sources.iter().filter(|s| s.kind == "citations").count(), 1);
+        assert_eq!(t.sources.len(), 2);
+        // A draft with nothing usable takes the skeleton, citations once.
+        let t = refine_skeleton(skeleton, Topic::default(), &p);
+        assert_eq!(t.sources.iter().filter(|s| s.kind == "citations").count(), 1);
+        assert_eq!(t.name, "Attention Is All You Need");
+    }
+
+    #[test]
+    fn clips_long_titles_at_a_word() {
+        let long = "A very long paper title about sparse attention mechanisms for extremely long documents: a survey";
+        let name = clip_name(long);
+        assert!(name.chars().count() <= NAME_CHARS && name.ends_with('…'), "{name}");
+        assert!(long.starts_with(name.trim_end_matches('…')));
+        assert_eq!(clip_name("Short title"), "Short title");
+        assert_eq!(clip_name(&"x".repeat(80)).chars().count(), NAME_CHARS);
+    }
 
     #[test]
     fn normalize_fills_ids_and_cleans() {

@@ -16,7 +16,7 @@ use super::jobs::{self, JobKind};
 use super::paths::sanitize;
 use super::pdf_meta;
 use crate::ai;
-use crate::models::{ItemId, LocalPaper, NewItem, Paper, TopicId};
+use crate::models::{ItemId, LocalPaper, NewItem, Paper, PaperRef, TopicId};
 use crate::sources::{self, util, WorkRecord, WorkRef};
 
 /// Results shown for a search by title words.
@@ -223,6 +223,55 @@ pub async fn open_local(core: &Arc<Core>, path: &Path, online: bool) -> Result<P
     };
     mark_in_inbox(core, std::slice::from_mut(&mut paper)).await?;
     Ok(paper)
+}
+
+/// The paper an item, a typed reference, a PDF or a found paper names. An item OpenAlex does
+/// not know (or can't be asked about) stays as it is; a typed reference must be found.
+pub async fn resolve(core: &Arc<Core>, source: PaperRef) -> Result<Paper> {
+    match source {
+        PaperRef::Paper { paper } => Ok(*paper),
+        PaperRef::File { path } => open_local(core, Path::new(&path), true).await,
+        PaperRef::Ref { input } => {
+            let work = query_ref(&input)?;
+            let ctx = lookup_ctx(core).await;
+            let found = timed(sources::lookup_work(&ctx, &work)).await?;
+            found.map(paper_of).ok_or_else(|| anyhow!("OpenAlex has no paper matching “{}”.", input.trim()))
+        }
+        PaperRef::Item { id } => {
+            let item = core.db.call(move |c| items::require(c, id)).await?;
+            let urls: Vec<&str> = [Some(item.url.as_str()), item.pdf_url.as_deref()].into_iter().flatten().collect();
+            let found = match sources::item_work_ref(&item.external_id, &urls, &item.title) {
+                Some(work) => {
+                    let ctx = lookup_ctx(core).await;
+                    timed(sources::lookup_work(&ctx, &work)).await.unwrap_or_else(|e| {
+                        core.warn(Some(item.topic_id), format!("Couldn't look “{}” up on OpenAlex: {e:#}", item.title));
+                        None
+                    })
+                }
+                None => None,
+            };
+            let mut paper = found.map(paper_of).unwrap_or_else(|| Paper {
+                item: NewItem {
+                    external_id: item.external_id.clone(),
+                    source_kind: item.source_kind.clone(),
+                    source_label: item.source_label.clone(),
+                    title: item.title.clone(),
+                    authors: item.authors.clone(),
+                    venue: item.venue.clone(),
+                    url: item.url.clone(),
+                    pdf_url: item.pdf_url.clone(),
+                    published: item.published.clone(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            if paper.item.abstract_text.is_empty() {
+                paper.item.abstract_text = item.abstract_text;
+            }
+            paper.year = paper.year.or_else(|| item.published.as_deref().and_then(|p| p.get(..4)?.parse().ok()));
+            Ok(paper)
+        }
+    }
 }
 
 /// Copies a PDF into the topic's documents folder as the item's document, unless the item

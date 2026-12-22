@@ -56,6 +56,12 @@ pub async fn generate_topic(core: St<'_>, description: String) -> Res<Topic> {
     topic_ops::generate(&core, &description).await.map_err(err)
 }
 
+/// Drafts a new topic around a paper (not saved).
+#[tauri::command]
+pub async fn generate_topic_from_paper(core: St<'_>, paper: PaperRef) -> Res<TopicFromPaper> {
+    topic_ops::generate_from_paper(&core, paper).await.map_err(err)
+}
+
 #[tauri::command]
 pub async fn suggest_topic_changes(core: St<'_>, topic: Topic) -> Res<TopicSuggestion> {
     topic_ops::suggest(&core, topic).await.map_err(err)

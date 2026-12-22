@@ -21,12 +21,14 @@ import type {
   ItemStatus,
   LogEntry,
   Paper,
+  PaperRef,
   ProviderConfig,
   ScanStatus,
   Settings,
   SourceInfo,
   Topic,
   TopicBriefing,
+  TopicFromPaper,
   TopicId,
   TopicStats,
   TopicSuggestion,
@@ -49,6 +51,8 @@ export const api = {
   newTopicTemplate: () => invoke<Topic>("new_topic_template"),
   /** AI drafts a full topic (keywords, sources, profile, scoring) from one sentence. Not saved. */
   generateTopic: (description: string) => invoke<Topic>("generate_topic", { description }),
+  /** Drafts a topic around a paper (with AI when a provider is set up). Not saved. */
+  generateTopicFromPaper: (paper: PaperRef) => invoke<TopicFromPaper>("generate_topic_from_paper", { paper }),
   /** AI proposes a better profile and keywords from the topic's liked and disliked items. Not saved. */
   suggestTopicChanges: (topic: Topic) => invoke<TopicSuggestion>("suggest_topic_changes", { topic }),
   topicStats: () => invoke<TopicStats[]>("topic_stats"),

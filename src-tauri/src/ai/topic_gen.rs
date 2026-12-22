@@ -124,6 +124,11 @@ pub(super) fn dedupe(items: Vec<String>, max: usize) -> Vec<String> {
     out
 }
 
+/// A source of `kind` with its default params, labelled with the kind's name.
+pub fn default_source(kind: &str, registry: &[SourceInfo]) -> Option<SourceConfig> {
+    source(&json!({ "kind": kind }), registry)
+}
+
 fn sources(raw: Option<&Value>, registry: &[SourceInfo]) -> Vec<SourceConfig> {
     let Some(arr) = raw.and_then(Value::as_array) else { return vec![] };
     arr.iter().filter_map(|s| source(s, registry)).take(MAX_SOURCES).collect()

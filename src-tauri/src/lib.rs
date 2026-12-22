@@ -128,6 +128,7 @@ pub fn run(minimized: bool) {
             commands::delete_topic,
             commands::new_topic_template,
             commands::generate_topic,
+            commands::generate_topic_from_paper,
             commands::suggest_topic_changes,
             commands::topic_stats,
             commands::export_topic,

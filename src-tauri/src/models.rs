@@ -682,13 +682,26 @@ pub struct InboxRef {
     pub risk: Option<u8>,
 }
 
-/// A paper to start from: an item, a typed reference (DOI, arXiv id, URL, title) or a PDF.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// A paper to start from: an item, a typed reference (DOI, arXiv id, URL, title), a PDF, or
+/// a paper already looked up (a "Find a paper" result, kept as the user confirmed it).
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PaperRef {
     Item { id: ItemId },
     Ref { input: String },
     File { path: String },
+    Paper { paper: Box<Paper> },
+}
+
+/// A topic drafted around one paper, not saved yet, and the paper it starts from (its first
+/// item once the topic is created).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TopicFromPaper {
+    pub topic: Topic,
+    pub paper: Paper,
+    /// Why the AI could not refine the draft, when a provider is set up but failed.
+    pub ai_error: Option<String>,
 }
 
 /// A paper that can be followed for new citations (OpenAlex work).

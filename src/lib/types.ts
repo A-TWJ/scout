@@ -483,11 +483,22 @@ export interface InboxRef {
   risk: number | null;
 }
 
-/** A paper to start from: an item, a typed reference (DOI, arXiv id, URL, title) or a PDF. */
+/** A paper to start from: an item, a typed reference (DOI, arXiv id, URL, title), a PDF, or a
+ *  paper already looked up (models.rs PaperRef). */
 export type PaperRef =
   | { kind: "item"; id: ItemId }
   | { kind: "ref"; input: string }
-  | { kind: "file"; path: string };
+  | { kind: "file"; path: string }
+  | { kind: "paper"; paper: Paper };
+
+/** A topic drafted around one paper, not saved yet (models.rs TopicFromPaper). */
+export interface TopicFromPaper {
+  topic: Topic;
+  /** The paper it starts from; it becomes the topic's first item. */
+  paper: Paper;
+  /** Why the AI could not refine the draft, when a provider is set up but failed. */
+  aiError: string | null;
+}
 
 /** A paper that can be followed for new citations (models.rs FollowPaper). */
 export interface FollowPaper {
