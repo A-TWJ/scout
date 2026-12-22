@@ -449,6 +449,30 @@ export interface Paper extends NewItemPreview {
   keywords: string[];
   /** The items it already is, one per topic. */
   inInbox: InboxRef[];
+  /** Set when the paper was read from a PDF on the user's computer. */
+  local: LocalPaper | null;
+}
+
+/** A paper read from a PDF on the user's computer (models.rs LocalPaper). */
+export interface LocalPaper {
+  /** The PDF, as the user picked it. */
+  path: string;
+  /** "file:<hash>": the paper's id when OpenAlex does not know it. */
+  fileId: string;
+  /** Whether the paper was found on OpenAlex. */
+  matched: boolean;
+  /** The reference list as printed in the PDF. */
+  references: ParsedRef[];
+}
+
+/** One entry of a PDF's reference list (models.rs ParsedRef). */
+export interface ParsedRef {
+  raw: string;
+  doi: string | null;
+  arxivId: string | null;
+  /** A low-confidence title guess, only without DOI or arXiv id. */
+  title: string | null;
+  year: number | null;
 }
 
 /** Where a paper already is in the inbox (models.rs InboxRef). */

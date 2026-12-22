@@ -3,8 +3,10 @@ import * as RTooltip from "@radix-ui/react-tooltip";
 import { useEffect, useRef } from "react";
 import { Toaster, toast } from "sonner";
 import { AppShell } from "./components/layout/AppShell";
+import { DropOverlay } from "./components/layout/DropOverlay";
 import { UpdateDialog, showUpdate } from "./components/layout/UpdateDialog";
 import { useBackendEvents } from "./hooks/useBackendEvents";
+import { useFileDrop } from "./hooks/useFileDrop";
 import { useGlobalHotkeys } from "./hooks/useHotkeys";
 import { useTheme } from "./hooks/useTheme";
 import { api, errMsg } from "./lib/api";
@@ -19,6 +21,7 @@ export default function App() {
   const theme = useTheme();
   useInitialLoad();
   useBackendEvents();
+  const dropping = useFileDrop();
   useGlobalHotkeys();
 
   return (
@@ -33,6 +36,7 @@ export default function App() {
         </AppShell>
       )}
       <UpdateDialog />
+      {dropping && <DropOverlay />}
       <Toaster
         theme={theme}
         position="bottom-right"

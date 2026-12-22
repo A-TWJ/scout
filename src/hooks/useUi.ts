@@ -14,8 +14,8 @@ interface UiState {
   selection: ItemId[];
   /** Anchor for shift-click ranges. */
   anchor: ItemId | null;
-  /** "Find a paper" dialog: open with this query (may be empty), or closed. */
-  findPaper: string | null;
+  /** "Find a paper" dialog: open with a query (may be empty) or a PDF to read, or closed. */
+  findPaper: { query: string } | { file: string } | null;
 
   setPaletteOpen: (open: boolean) => void;
   setLogOpen: (open: boolean) => void;
@@ -24,6 +24,8 @@ interface UiState {
   clearLogs: () => void;
   setSelection: (ids: ItemId[], anchor?: ItemId | null) => void;
   setFindPaper: (query: string | null) => void;
+  /** Opens "Find a paper" on a PDF from the user's computer. */
+  setFindPaperFile: (path: string) => void;
 }
 
 export const useUi = create<UiState>((set, get) => ({
@@ -45,7 +47,8 @@ export const useUi = create<UiState>((set, get) => ({
   },
   clearLogs: () => set({ logs: [] }),
   setSelection: (selection, anchor) => set(anchor === undefined ? { selection } : { selection, anchor }),
-  setFindPaper: (findPaper) => set({ findPaper }),
+  setFindPaper: (query) => set({ findPaper: query === null ? null : { query } }),
+  setFindPaperFile: (file) => set({ findPaper: { file } }),
 }));
 
 /** Focus the item search box (used by "/" and the command palette). */

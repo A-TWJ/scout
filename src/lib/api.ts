@@ -82,6 +82,8 @@ export const api = {
   /** Adds a found paper to a topic (or returns the item it already is there). */
   addPaper: (topicId: TopicId, paper: Paper, localPath: string | null = null) =>
     invoke<ItemId>("add_paper", { topicId, paper, localPath }),
+  /** Reads a PDF from the user's computer and, when `online`, looks it up on OpenAlex. */
+  readLocalPaper: (path: string, online = true) => invoke<Paper>("read_local_paper", { path, online }),
 
   // ---- items
   listItems: (filter: ItemFilter) => invoke<ItemRow[]>("list_items", { filter }),

@@ -1,7 +1,7 @@
 // Item and topic actions shared by the list, the reader, menus and the palette.
 // Every backend call reports failures with a toast and refreshes what it changed.
 
-import { save } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
 import { useUi } from "../../hooks/useUi";
@@ -215,15 +215,22 @@ export function showItem(topicId: TopicId, itemId: ItemId) {
   useUi.getState().setSelection([itemId], itemId);
 }
 
-/** Adds a found paper to a topic and shows it there. Resolves true on success. */
-export async function addPaper(topicId: TopicId, paper: Paper): Promise<boolean> {
-  const id = await attempt(() => api.addPaper(topicId, paper));
+/** Adds a found paper to a topic and shows it there; `localPath` is a PDF from the user's
+ *  computer to keep as its document. Resolves true on success. */
+export async function addPaper(topicId: TopicId, paper: Paper, localPath: string | null = null): Promise<boolean> {
+  const id = await attempt(() => api.addPaper(topicId, paper, localPath));
   if (id === undefined) return false;
   const topic = useApp.getState().topics.find((t) => t.id === topicId);
   refreshItems();
   showItem(topicId, id);
   toast.success(topic ? `Added to ${topic.name}` : "Paper added", { description: paper.title });
   return true;
+}
+
+/** Asks for a PDF on the user's computer and opens "Find a paper" on it. */
+export async function pickPdf() {
+  const path = await attempt(() => openDialog({ multiple: false, filters: [{ name: "PDF", extensions: ["pdf"] }] }));
+  if (typeof path === "string") useUi.getState().setFindPaperFile(path);
 }
 
 export async function stopScan() {

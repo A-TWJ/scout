@@ -1,10 +1,11 @@
 // "What do you want to follow?" — describe a topic in one sentence and let the AI draft it.
 // Used by the topic editor for new topics and by onboarding.
 
-import { ArrowRight, PencilLine, Sparkles } from "lucide-react";
+import { ArrowRight, FileText, PencilLine, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { RadarSweep } from "../../components/forms/brand";
+import { pickPdf } from "../../components/inbox/actions";
 import { Note } from "../../components/forms/layout";
 import { Button, Kbd, Spinner, cx } from "../../components/ui";
 import { useAiReady } from "../../hooks/useAiReady";
@@ -127,6 +128,14 @@ export function TopicHero({
             <PencilLine size={14} />
             Set up manually instead
             <ArrowRight size={13} className="transition-transform group-hover:translate-x-0.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void pickPdf()}
+            className="mt-2 flex items-center gap-2 pl-[22px] text-[12.5px] text-faint hover:text-fg"
+          >
+            <FileText size={13} />
+            or start from a PDF
           </button>
         </div>
       )}
