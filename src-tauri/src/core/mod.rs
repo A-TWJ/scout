@@ -15,6 +15,7 @@ pub mod jobs;
 mod limiter;
 pub mod papers;
 pub mod paths;
+mod pdf_meta;
 pub mod pipeline;
 pub mod providers;
 pub mod scheduler;

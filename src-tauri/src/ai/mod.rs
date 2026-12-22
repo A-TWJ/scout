@@ -10,6 +10,7 @@
 //!   briefing(&AiClient, &Topic, &[Item]) -> Result<(String, Usage)>
 //!   test(&AiClient) -> Result<String>
 //!   list_models(&AiClient) -> Result<Vec<String>>
+//!   is_pdf(&[u8]) -> bool, pdf_text(Vec<u8>) -> Option<String>   (text of a PDF, tidied)
 //!
 //! Errors are `AiError`s wrapped in `anyhow`, with user-facing messages
 //! ("Invalid API key", "Model not found: x", "Rate limited: ...").
@@ -34,6 +35,7 @@ use std::time::Duration;
 use anyhow::Result;
 
 pub use error::AiError;
+pub use pdf::{extract_text as pdf_text, is_pdf};
 
 use crate::models::{
     Analysis, ChatMessage, FeedbackExample, Item, ItemAnswer, ProviderConfig, ProviderKind, SourceInfo, Topic,

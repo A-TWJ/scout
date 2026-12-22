@@ -640,6 +640,36 @@ pub struct Paper {
     pub keywords: Vec<String>,
     /// The items it already is, one per topic.
     pub in_inbox: Vec<InboxRef>,
+    /// Set when the paper was read from a PDF on the user's computer.
+    pub local: Option<LocalPaper>,
+}
+
+/// A paper read from a PDF on the user's computer.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LocalPaper {
+    /// The PDF, as the user picked it.
+    pub path: String,
+    /// "file:<first 16 hex of its SHA-256>": the paper's id when OpenAlex does not know it.
+    pub file_id: String,
+    /// Whether the paper was found on OpenAlex (its metadata then comes from there).
+    pub matched: bool,
+    /// The reference list as printed in the PDF.
+    pub references: Vec<ParsedRef>,
+}
+
+/// One entry of a PDF's reference list, with what could be read from it.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ParsedRef {
+    pub raw: String,
+    /// Bare lowercase DOI.
+    pub doi: Option<String>,
+    /// arXiv id without version.
+    pub arxiv_id: Option<String>,
+    /// A low-confidence title guess, only when there is no DOI or arXiv id.
+    pub title: Option<String>,
+    pub year: Option<i32>,
 }
 
 /// Where a paper already is in the inbox: a primary item and its best scores.

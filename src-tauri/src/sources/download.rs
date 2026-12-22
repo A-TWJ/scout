@@ -10,7 +10,8 @@ use tokio::io::AsyncWriteExt;
 use super::util;
 use crate::events::LogFn;
 
-const MAX_DOC_BYTES: usize = 60 * 1024 * 1024;
+/// Larger documents are not downloaded or read.
+pub const MAX_DOC_BYTES: usize = 60 * 1024 * 1024;
 /// Files at least this large are considered complete and reused.
 const REUSE_MIN_BYTES: u64 = 1024;
 const SNIFF_BYTES: usize = 1024;

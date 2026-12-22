@@ -273,3 +273,50 @@ async fn found_papers_are_added_once() {
     assert_eq!(found.len(), 1);
     assert!(super::papers::add_to_topic(&core, t.id + 1, paper, None).await.is_err());
 }
+
+#[tokio::test]
+async fn local_pdfs_are_copied_into_the_documents_folder() {
+    let (core, _) = core();
+    let automation = Automation { auto_triage: false, ..Default::default() };
+    let topic = Topic { name: "Local PDFs test".into(), automation, ..Default::default() };
+    let t = topic_ops::save(&core, topic).await.unwrap();
+    let dir = std::env::temp_dir().join("scout-test-local-pdf");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("paper.pdf");
+    std::fs::write(&src, b"%PDF-1.4 not really a paper").unwrap();
+    let not_pdf = dir.join("notes.pdf");
+    std::fs::write(&not_pdf, b"hello").unwrap();
+
+    let paper = Paper {
+        item: NewItem {
+            external_id: "file:0011223344556677".into(),
+            source_kind: "local".into(),
+            source_label: "Your files".into(),
+            title: "A Paper Only On My Disk".into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let papers = super::papers::add_to_topic;
+    assert!(papers(&core, t.id, paper.clone(), Some(not_pdf)).await.is_err());
+    let id = papers(&core, t.id, paper.clone(), Some(src.clone())).await.unwrap();
+    let item = core.db.call(move |c| items::require(c, id)).await.unwrap();
+    assert_eq!((item.source_kind.as_str(), item.source_label.as_str()), ("local", "Your files"));
+    let doc = std::path::PathBuf::from(item.doc_path.unwrap());
+    assert!(doc.starts_with(core.documents_dir()) && doc.ends_with("file_0011223344556677.pdf"));
+    assert_eq!(std::fs::read(&doc).unwrap(), b"%PDF-1.4 not really a paper");
+    assert!(src.is_file(), "the original stays");
+    assert_eq!(papers(&core, t.id, paper, Some(src.clone())).await.unwrap(), id);
+
+    // Found on OpenAlex: an OpenAlex item, still from the user's files.
+    let found = Paper {
+        item: NewItem { external_id: "doi:10.1000/local".into(), title: "A Found Paper".into(), ..Default::default() },
+        ..Default::default()
+    };
+    let id = papers(&core, t.id, found, Some(src)).await.unwrap();
+    let item = core.db.call(move |c| items::require(c, id)).await.unwrap();
+    assert_eq!((item.source_kind.as_str(), item.source_label.as_str()), ("openalex", "Your files"));
+    assert!(item.doc_path.is_some_and(|p| p.ends_with("doi_10.1000_local.pdf")));
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(core.topic_docs_dir(&t));
+}

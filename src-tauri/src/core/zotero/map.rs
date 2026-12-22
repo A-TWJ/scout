@@ -14,7 +14,8 @@ pub struct MapOptions {
     pub collection: Option<String>,
 }
 
-const RESEARCH_KINDS: &[&str] = &["arxiv", "openalex", "citations", "author", "semantic_scholar", "pubmed", "crossref"];
+const RESEARCH_KINDS: &[&str] =
+    &["arxiv", "openalex", "citations", "author", "semantic_scholar", "pubmed", "crossref", "local"];
 
 /// Name parts that belong to the last name ("Ludwig van Beethoven").
 const PARTICLES: &[&str] =
@@ -185,7 +186,9 @@ pub fn item_json(it: &Item, opts: &MapOptions) -> Value {
         o.insert("accessDate".into(), json!(d));
     }
     let venue = it.venue.trim();
-    let site = if venue.is_empty() { it.source_label.trim() } else { venue };
+    // A PDF from the user's files has no site to name ("Your files" is Scout's label).
+    let label = if it.source_kind == "local" { "" } else { it.source_label.trim() };
+    let site = if venue.is_empty() { label } else { venue };
     match ty {
         "preprint" => match arxiv_id(it) {
             Some(id) => {
@@ -407,6 +410,13 @@ mod tests {
         let v = item_json(&bare, &opts());
         assert_eq!(v["itemType"], "preprint");
         assert_eq!(v["repository"], "OpenAlex");
+        // A PDF from the user's files is a preprint too, without Scout's label as repository.
+        let local = Item { source_label: "Your files".into(), url: String::new(), ..item("local", "file:0123abcd") };
+        let v = item_json(&local, &opts());
+        assert_eq!(v["itemType"], "preprint");
+        assert!(v.get("repository").is_none() && v.get("url").is_none());
+        let local_arxiv = Item { url: "https://arxiv.org/abs/2401.01234".into(), ..local };
+        assert_eq!(item_json(&local_arxiv, &opts())["archiveID"], "arXiv:2401.01234");
     }
 
     #[test]

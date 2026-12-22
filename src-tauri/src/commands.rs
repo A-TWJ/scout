@@ -152,6 +152,12 @@ pub async fn search_papers(core: St<'_>, query: String) -> Res<Vec<Paper>> {
     papers::search(&core, &query).await.map_err(err)
 }
 
+/// Reads a PDF the user picked or dropped and, when `online` (the default), looks it up on OpenAlex.
+#[tauri::command]
+pub async fn read_local_paper(core: St<'_>, path: String, online: Option<bool>) -> Res<Paper> {
+    papers::open_local(&core, std::path::Path::new(&path), online.unwrap_or(true)).await.map_err(err)
+}
+
 #[tauri::command]
 pub async fn add_paper(core: St<'_>, topic_id: TopicId, paper: Paper, local_path: Option<String>) -> Res<ItemId> {
     papers::add_to_topic(&core, topic_id, paper, local_path.map(Into::into)).await.map_err(err)

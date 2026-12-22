@@ -1,23 +1,35 @@
-//! "Find a paper": looking papers up on OpenAlex on demand and adding one to a topic.
+//! "Find a paper": looking papers up on OpenAlex on demand, reading a PDF from the user's
+//! computer, and adding a paper to a topic.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use once_cell::sync::Lazy;
 use regex::Regex;
+use sha2::{Digest, Sha256};
 
 use super::app::{now, Core};
 use super::db::{items, topics};
 use super::follow::{lookup_ctx, timed};
 use super::jobs::{self, JobKind};
-use crate::models::{ItemId, Paper, TopicId};
+use super::paths::sanitize;
+use super::pdf_meta;
+use crate::ai;
+use crate::models::{ItemId, LocalPaper, NewItem, Paper, TopicId};
 use crate::sources::{self, util, WorkRecord, WorkRef};
 
 /// Results shown for a search by title words.
 pub const SEARCH_RESULTS: usize = 10;
 /// Source label of papers added from a search.
 const FOUND_LABEL: &str = "Found by search";
+/// Source kind and label of papers read from the user's PDFs ("openalex" kind when found there).
+const LOCAL_KIND: &str = "local";
+const LOCAL_LABEL: &str = "Your files";
+/// Title search results compared with a PDF's title.
+const TITLE_MATCHES: usize = 5;
+/// Share of title words two titles must have in common to name the same paper.
+const SAME_TITLE: f64 = 0.9;
 
 static DOI_IN_URL_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"10\.\d{4,9}/[^\s?#]+").expect("valid regex"));
 
@@ -30,6 +42,7 @@ pub fn paper_of(w: WorkRecord) -> Paper {
         referenced_works: w.referenced_works,
         keywords: w.keywords,
         in_inbox: vec![],
+        local: None,
     }
 }
 
@@ -59,12 +72,174 @@ pub async fn search(core: &Arc<Core>, query: &str) -> Result<Vec<Paper>> {
         id => timed(sources::lookup_work(&ctx, id)).await?.into_iter().collect(),
     };
     let mut papers: Vec<Paper> = found.into_iter().map(paper_of).collect();
-    let ids: Vec<String> = papers.iter().map(|p| p.item.external_id.clone()).collect();
-    let stored = core.db.call(move |c| items::find_by_external_ids(c, &ids, None)).await?;
-    for p in &mut papers {
-        p.in_inbox = stored.iter().filter(|(ext, _)| *ext == p.item.external_id).map(|(_, r)| r.clone()).collect();
-    }
+    mark_in_inbox(core, &mut papers).await?;
     Ok(papers)
+}
+
+/// The ids a paper may be stored under: its own, and the DOI or arXiv id of its link.
+fn stored_ids(p: &Paper) -> Vec<String> {
+    let mut ids = vec![p.item.external_id.clone()];
+    ids.extend(sources::known_id_from_url(&p.item.url).filter(|id| *id != p.item.external_id));
+    ids
+}
+
+/// Fills in the items each paper already is.
+async fn mark_in_inbox(core: &Arc<Core>, papers: &mut [Paper]) -> Result<()> {
+    let ids: Vec<String> = papers.iter().flat_map(stored_ids).collect();
+    let stored = core.db.call(move |c| items::find_by_external_ids(c, &ids, None)).await?;
+    for p in papers {
+        let ids = stored_ids(p);
+        p.in_inbox = vec![];
+        for (_, r) in stored.iter().filter(|(ext, _)| ids.contains(ext)) {
+            if !p.in_inbox.iter().any(|x| x.topic_id == r.topic_id) {
+                p.in_inbox.push(r.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------ local PDFs
+
+/// The bytes of a PDF on the user's computer, checked to be one and not too large.
+async fn read_pdf(path: &Path) -> Result<Vec<u8>> {
+    let meta = tokio::fs::metadata(path).await.with_context(|| format!("Scout can't open {}", path.display()))?;
+    if !meta.is_file() {
+        bail!("{} is not a file.", path.display());
+    }
+    if meta.len() > sources::MAX_DOC_BYTES as u64 {
+        bail!("This PDF is larger than {} MB.", sources::MAX_DOC_BYTES / (1024 * 1024));
+    }
+    let bytes = tokio::fs::read(path).await.with_context(|| format!("Scout can't read {}", path.display()))?;
+    if !ai::is_pdf(&bytes) {
+        bail!("This file is not a PDF.");
+    }
+    Ok(bytes)
+}
+
+/// "file:" and the first 16 hex digits of the file's SHA-256, so the same PDF read twice
+/// is the same paper.
+fn file_id(bytes: &[u8]) -> String {
+    let hash = Sha256::digest(bytes);
+    format!("file:{}", hash.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+/// The paper as the PDF itself describes it, without looking it up online.
+fn local_paper(path: &Path, id: String, text: &str) -> Paper {
+    let meta = pdf_meta::parse(text);
+    let stem = path.file_stem().map(|s| s.to_string_lossy().replace(['_', '-'], " ")).unwrap_or_default();
+    let title = Some(util::clean_text(&meta.title)).filter(|t| !t.is_empty()).unwrap_or_else(|| stem.trim().into());
+    // The link carries the identifier, so the item groups with copies from arXiv or a journal.
+    let url = match (&meta.arxiv_id, &meta.doi) {
+        (Some(a), _) => format!("https://arxiv.org/abs/{a}"),
+        (None, Some(d)) => format!("https://doi.org/{d}"),
+        _ => String::new(),
+    };
+    Paper {
+        item: NewItem {
+            external_id: id.clone(),
+            source_kind: LOCAL_KIND.into(),
+            source_label: LOCAL_LABEL.into(),
+            title,
+            abstract_text: util::plain_text(&meta.abstract_text),
+            url,
+            ..Default::default()
+        },
+        year: meta.year,
+        local: Some(LocalPaper {
+            path: path.to_string_lossy().into(),
+            file_id: id,
+            matched: false,
+            references: meta.references,
+        }),
+        ..Default::default()
+    }
+}
+
+/// Reads a PDF from the user's computer: its identifiers, title, abstract and references.
+pub async fn read_local(path: &Path) -> Result<Paper> {
+    let bytes = read_pdf(path).await?;
+    let id = file_id(&bytes);
+    let text = ai::pdf_text(bytes).await.ok_or_else(|| anyhow!("This PDF has no text layer; Scout can't read it."))?;
+    Ok(local_paper(path, id, &text))
+}
+
+/// Normalized words of a title, each once.
+fn title_words(t: &str) -> Vec<String> {
+    let mut words: Vec<String> =
+        t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    words.sort();
+    words.dedup();
+    words
+}
+
+/// Whether two titles name the same paper: the same words, or nearly (Jaccard ≥ 0.9).
+fn same_title(a: &str, b: &str) -> bool {
+    let (a, b) = (title_words(a), title_words(b));
+    if a.len() < 3 || b.len() < 3 {
+        return false;
+    }
+    let shared = a.iter().filter(|w| b.contains(w)).count();
+    shared as f64 / (a.len() + b.len() - shared) as f64 >= SAME_TITLE
+}
+
+/// Looks a paper read from a PDF up on OpenAlex: by the DOI or arXiv id it prints, else by
+/// its title. A found paper takes OpenAlex's metadata; otherwise it stays as the PDF says.
+pub async fn resolve_local(core: &Arc<Core>, paper: Paper) -> Result<Paper> {
+    let ctx = lookup_ctx(core).await;
+    let id = sources::known_id_from_url(&paper.item.url).and_then(|id| sources::parse_work_ref(&id));
+    let found = match id {
+        Some(work) => timed(sources::lookup_work(&ctx, &work)).await?,
+        None if title_words(&paper.item.title).len() >= 3 => {
+            let hits = timed(sources::search_works(&ctx, &paper.item.title, TITLE_MATCHES)).await?;
+            hits.into_iter().find(|w| same_title(&w.item.title, &paper.item.title))
+        }
+        None => None,
+    };
+    let Some(work) = found else { return Ok(paper) };
+    let mut resolved = paper_of(work);
+    if resolved.item.abstract_text.is_empty() {
+        resolved.item.abstract_text = paper.item.abstract_text;
+    }
+    resolved.year = resolved.year.or(paper.year);
+    resolved.local = paper.local.map(|l| LocalPaper { matched: true, ..l });
+    Ok(resolved)
+}
+
+/// Reads a PDF and, when `online`, looks it up on OpenAlex; marks where it already is.
+/// When OpenAlex can't be reached the paper is described by the PDF alone.
+pub async fn open_local(core: &Arc<Core>, path: &Path, online: bool) -> Result<Paper> {
+    let paper = read_local(path).await?;
+    let mut paper = if online {
+        match resolve_local(core, paper.clone()).await {
+            Ok(p) => p,
+            Err(e) => {
+                core.warn(None, format!("Couldn't look “{}” up on OpenAlex: {e:#}", paper.item.title));
+                paper
+            }
+        }
+    } else {
+        paper
+    };
+    mark_in_inbox(core, std::slice::from_mut(&mut paper)).await?;
+    Ok(paper)
+}
+
+/// Copies a PDF into the topic's documents folder as the item's document, unless the item
+/// already has one. The user's original is left alone.
+async fn keep_document(core: &Arc<Core>, item_id: ItemId, bytes: Vec<u8>) -> Result<()> {
+    let item = core.db.call(move |c| items::require(c, item_id)).await?;
+    if item.doc_path.as_deref().is_some_and(|p| Path::new(p).is_file()) {
+        return Ok(());
+    }
+    let topic_id = item.topic_id;
+    let topic = core.db.call(move |c| topics::require(c, topic_id)).await?;
+    let dir = core.topic_docs_dir(&topic);
+    tokio::fs::create_dir_all(&dir).await.with_context(|| format!("cannot create the folder {}", dir.display()))?;
+    let dest = dir.join(format!("{}.pdf", sanitize(&item.external_id, 80)));
+    tokio::fs::write(&dest, bytes).await.with_context(|| format!("cannot write {}", dest.display()))?;
+    let stored = dest.to_string_lossy().to_string();
+    core.db.call(move |c| items::set_doc_path(c, item_id, Some(&stored))).await
 }
 
 /// Adds a paper to a topic as a new item, triaged when the topic triages new items
@@ -76,16 +251,22 @@ pub async fn add_to_topic(
     paper: Paper,
     local_path: Option<PathBuf>,
 ) -> Result<ItemId> {
-    if local_path.is_some() {
-        bail!("Adding a PDF from your computer is not supported yet.");
-    }
+    // Read first, so a bad file adds nothing.
+    let pdf = match &local_path {
+        Some(p) => Some(read_pdf(p).await?),
+        None => None,
+    };
     let topic = core.db.call(move |c| topics::require(c, topic_id)).await?;
     let mut item = paper.item;
     item.title = util::clean_text(&item.title);
     if item.title.is_empty() || item.external_id.trim().is_empty() {
         bail!("This paper has no title or id to add.");
     }
-    if item.source_kind.is_empty() || item.source_kind == "openalex" {
+    if pdf.is_some() {
+        let unknown = item.external_id.starts_with("file:");
+        item.source_kind = if unknown { LOCAL_KIND } else { "openalex" }.into();
+        item.source_label = LOCAL_LABEL.into();
+    } else if item.source_kind.is_empty() || item.source_kind == "openalex" {
         item.source_kind = "openalex".into();
         item.source_label = FOUND_LABEL.into();
     }
@@ -101,8 +282,14 @@ pub async fn add_to_topic(
         })
         .await?;
     let id = id.ok_or_else(|| anyhow!("Scout could not add this paper to {}.", topic.name))?;
+    if let Some(bytes) = pdf {
+        if let Err(e) = keep_document(core, id, bytes).await {
+            core.warn(Some(topic_id), format!("Couldn't keep the PDF of “{title}”: {e:#}"));
+        }
+    }
     if added {
-        core.info(Some(topic_id), format!("Added “{title}” from a search."));
+        let from = if local_path.is_some() { "your files" } else { "a search" };
+        core.info(Some(topic_id), format!("Added “{title}” from {from}."));
         // Without a usable AI provider the item waits for a manual triage, like after a scan.
         if topic.automation.auto_triage {
             let _ = jobs::enqueue(core, JobKind::Triage, vec![id]).await;
@@ -138,6 +325,43 @@ mod tests {
         let p = paper_of(WorkRecord { openalex_id: "W1".into(), cited_by_count: 3, ..Default::default() });
         assert_eq!((p.openalex_id.as_deref(), p.cited_by_count), (Some("W1"), 3));
         assert_eq!(paper_of(WorkRecord::default()).openalex_id, None);
+    }
+
+    #[test]
+    fn describes_a_pdf_by_its_text() {
+        let text =
+            "arXiv:2401.01234v1 [cs.LG] 3 Jan 2024\nSparse Attention for Long Documents\nAbstract\nWe study it.\n\
+            1 Introduction\nReferences\n[1] A. Vaswani. Attention is all you need. arXiv:1706.03762, 2017.\n\
+            [2] J. Doe. Another paper on attention. doi:10.1000/xyz, 2019.";
+        let p = local_paper(Path::new("/papers/my_paper.pdf"), "file:0011223344556677".into(), text);
+        assert_eq!((p.item.external_id.as_str(), p.item.source_kind.as_str()), ("file:0011223344556677", "local"));
+        assert_eq!(p.item.title, "Sparse Attention for Long Documents");
+        assert_eq!(p.item.abstract_text, "We study it.");
+        assert_eq!(p.item.url, "https://arxiv.org/abs/2401.01234");
+        assert_eq!(stored_ids(&p), vec!["file:0011223344556677".to_string(), "arxiv:2401.01234".into()]);
+        assert_eq!(p.year, Some(2024));
+        let local = p.local.unwrap();
+        assert!(!local.matched);
+        assert_eq!(local.references.len(), 2);
+        assert_eq!(local.references[1].doi.as_deref(), Some("10.1000/xyz"));
+        // Without a readable title, the file name stands in.
+        let p = local_paper(Path::new("/papers/my_paper-v2.pdf"), "file:1".into(), "12\n%%\n");
+        assert_eq!((p.item.title.as_str(), p.item.url.as_str()), ("my paper v2", ""));
+    }
+
+    #[test]
+    fn identifies_files_and_titles() {
+        let id = file_id(b"%PDF-1.4 hello");
+        assert!(id.starts_with("file:") && id.len() == 21 && id[5..].chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(id, file_id(b"%PDF-1.4 hello"));
+        assert_ne!(id, file_id(b"%PDF-1.4 hello!"));
+        assert!(same_title("Attention Is All You Need", "attention is all you need."));
+        assert!(same_title(
+            "Deep residual learning for image recognition in practice today and tomorrow",
+            "Deep Residual Learning for Image Recognition in Practice: Today and Tomorrow!"
+        ));
+        assert!(!same_title("Attention Is All You Need", "Attention Is Not All You Need"));
+        assert!(!same_title("Deep learning", "Deep learning"), "too short to tell");
     }
 
     #[test]

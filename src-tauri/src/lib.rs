@@ -144,6 +144,7 @@ pub fn run(minimized: bool) {
             commands::follow_source,
             commands::search_papers,
             commands::add_paper,
+            commands::read_local_paper,
             commands::list_items,
             commands::get_item,
             commands::set_items_status,
