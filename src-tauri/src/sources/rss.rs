@@ -95,11 +95,20 @@ fn pdf_link(entry: &Entry, link: &str) -> Option<String> {
     if path.to_ascii_lowercase().ends_with(".pdf") {
         return Some(link.to_string());
     }
-    entry
+    let link = entry
         .links
         .iter()
         .find(|l| l.media_type.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("application/pdf")))
-        .map(|l| l.href.clone())
+        .map(|l| l.href.clone());
+    // RSS <enclosure type="application/pdf"> (e.g. the IACR ePrint feed).
+    link.or_else(|| {
+        entry
+            .media
+            .iter()
+            .flat_map(|m| &m.content)
+            .find(|c| c.content_type.as_ref().is_some_and(|t| t.to_string().eq_ignore_ascii_case("application/pdf")))
+            .and_then(|c| c.url.as_ref().map(|u| u.to_string()))
+    })
 }
 
 pub fn parse(body: &[u8], feed_url: &str) -> Result<Vec<NewItem>> {
@@ -157,6 +166,8 @@ mod tests {
     <pubDate>Sun, 04 Aug 2024 12:00:00 +0000</pubDate>
   </item>
   <item><title>Slides</title><link>https://example.com/slides.pdf?x=1</link></item>
+  <item><title>Enclosed</title><link>https://eprint.iacr.org/2026/1834</link>
+    <enclosure url="https://eprint.iacr.org/2026/1834.pdf" length="590539" type="application/pdf"/></item>
   <item><description>no title</description></item>
 </channel></rss>"#;
 
@@ -170,7 +181,7 @@ mod tests {
     #[test]
     fn parses_rss() {
         let items = parse(RSS.as_bytes(), "https://chipsandcheese.com/feed").unwrap();
-        assert_eq!(items.len(), 3);
+        assert_eq!(items.len(), 4);
         let a = &items[0];
         assert_eq!(a.source_label, "Chips & Cheese");
         assert_eq!(a.title, "Zen 5\u{2019}s AVX-512");
@@ -181,6 +192,7 @@ mod tests {
         assert_eq!(items[1].external_id, "doi:10.1000/abc");
         assert_eq!(items[2].pdf_url.as_deref(), Some("https://example.com/slides.pdf?x=1"));
         assert_eq!(items[2].published, None);
+        assert_eq!(items[3].pdf_url.as_deref(), Some("https://eprint.iacr.org/2026/1834.pdf"));
     }
 
     #[test]

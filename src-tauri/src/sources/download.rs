@@ -99,6 +99,10 @@ async fn download_new(
         })?;
     let status = resp.status();
     if !status.is_success() {
+        // The site only serves the file to a browser that passes its check (e.g. IACR ePrint).
+        if resp.headers().get("cf-mitigated").is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"challenge")) {
+            bail!("{url} can only be opened in a web browser");
+        }
         bail!("Download failed for {url}: HTTP {}", status.as_u16());
     }
     if resp.content_length().is_some_and(|len| len as usize > MAX_DOC_BYTES) {
