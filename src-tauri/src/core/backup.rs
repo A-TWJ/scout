@@ -295,8 +295,8 @@ fn unpack(paths: &Paths, path: &Path, pending: &Path) -> Result<BackupInfo> {
 }
 
 /// Swaps in a restore that is waiting. Called before the database is opened. Returns what to
-/// tell the reader, if there was one: where the earlier data went, or why nothing changed.
-pub fn apply_pending(paths: &Paths) -> Option<String> {
+/// tell the reader, if there was one: where the earlier data went (Ok), or why nothing changed.
+pub fn apply_pending(paths: &Paths) -> Option<Result<String, String>> {
     let pending = paths.data.join(PENDING_DIR);
     if !pending.join(READY).is_file() {
         if pending.exists() {
@@ -305,11 +305,11 @@ pub fn apply_pending(paths: &Paths) -> Option<String> {
         return None;
     }
     let note = match swap_in(paths, &pending) {
-        Ok(kept) => format!(
+        Ok(kept) => Ok(format!(
             "Backup restored. What Scout held before is in {}: delete that folder once you no longer need it.",
             kept.display()
-        ),
-        Err(e) => format!("The backup could not be restored, nothing was changed: {e:#}"),
+        )),
+        Err(e) => Err(format!("The backup could not be restored, nothing was changed: {e:#}")),
     };
     let _ = fs::remove_dir_all(&pending);
     Some(note)

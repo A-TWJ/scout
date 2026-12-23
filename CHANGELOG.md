@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Duplicate topic** opens a copy in the editor; nothing is created until you save it.
 - **Import topic…** in the sidebar's **+** menu and the command palette.
 - **Pause and resume scheduled scans** from the status bar and the command palette, not only from the tray menu. While they are paused the status bar says so.
-- A **…** menu in the reader with **Move to**, **Attach or replace the PDF**, **Mark unread** and **Delete**, which were only in the right-click menu. **Delete** and the thumbs are also in the bar shown for several selected items.
+- A **…** menu in the reader with **Move to**, **Attach or replace the PDF**, **Mark unread** and **Delete**, which were only in the right-click menu. The bar shown for several selected items has the same under **…** (with the thumbs, Move and Export), and now fits a narrow list.
 - Keys: **Y** marks the selected items useful, **N** marks them not relevant and archives them, **Del** deletes after asking, and **?** lists every shortcut (also in the command palette).
 - Command palette: **Edit** and **Duplicate** the topic shown, **Mark all read**, **Import topic…**, **Pause scheduled scans**, **Back up or restore Scout…**, **Keyboard shortcuts**.
 

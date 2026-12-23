@@ -61,8 +61,10 @@ impl Core {
         let secrets =
             Secrets::new(db.clone(), Box::new(move |msg| write_log(&wdb, &wsink, log_entry("warn", None, msg))));
         let core = Self::build(db, secrets, paths, sink)?;
-        if let Some(note) = restored {
-            core.info(None, note);
+        match restored {
+            Some(Ok(note)) => core.info(None, note),
+            Some(Err(note)) => core.error(None, note),
+            None => {}
         }
         super::backup::after_restore(&core);
         Ok(core)

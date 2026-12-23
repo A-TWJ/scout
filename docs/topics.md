@@ -123,7 +123,7 @@ The topic's name above its list is a menu: **Edit topic**, **Scan now**, **Mark 
 
 ## Teaching Scout your taste
 
-**Reactions.** Every item has a thumbs up (useful, **Y**) and a thumbs down (not relevant) in the reader, in the bar shown for several selected items, and in the item list's right-click menu. **N** marks the selected items not relevant and archives them in one go. Rated items show a small thumb in the list. A thumbs down offers to archive the item too. Click the same thumb again to remove the reaction.
+**Reactions.** Every item has a thumbs up (useful, **Y**) and a thumbs down (not relevant) in the reader, under **…** in the bar shown for several selected items, and in the item list's right-click menu. **N** marks the selected items not relevant and archives them in one go. Rated items show a small thumb in the list. A thumbs down offers to archive the item too. Click the same thumb again to remove the reaction.
 
 Reactions calibrate future triage of the same topic. When new items are triaged, the prompt includes up to 8 of the topic's most recently liked and up to 8 most recently disliked items (title plus the triage one-liner, each cut to a short line) as examples of what you found useful or not. Reactions never cross topics: a topic only ever sees its own. With no reactions the prompt is unchanged. The examples add at most about 1,200 input tokens to each triage call, and are the same for every item of a scan, so providers with prompt caching (Anthropic) charge little for them after the first item. Deep analysis does not use them.
 
