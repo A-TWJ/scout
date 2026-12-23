@@ -38,12 +38,12 @@ A PDF that OpenAlex doesn't know (or can't be asked about) has no OpenAlex keywo
 | Setting | Default | Meaning |
 | ------- | ------- | ------- |
 | Scan interval | 360 min | How often the topic is scanned while Scout runs. The minimum is 15 minutes. |
-| Look-back window | 14 days | Only items published within this many days are collected. |
+| Look-back window | 14 days | Only items published within this many days are collected, on every scan. After Scout was closed or offline for longer than this, the next scan reaches back to the last scan that collected (60 days at most), so nothing published in between is lost. |
 | Max results per source | 50 | Upper limit of items each source returns per scan. |
 
 ### Sources
 
-A topic has any number of sources, each with a label, an on/off switch and its own parameters. Sources that search by keyword use the topic's keywords unless you give them their own query. Use **Preview** to run a source once without saving anything. All sources and their parameters: [sources.md](sources.md).
+A topic has any number of sources, each with a label, an on/off switch and its own parameters. Sources that search by keyword use the topic's keywords unless you give them their own query. Use **Preview** to run a source once without saving anything, and **Test topic** (below) to run them all. All sources and their parameters: [sources.md](sources.md).
 
 ### Scoring
 
@@ -109,9 +109,21 @@ Value and Risk are independent: a high-Value, high-Risk item is interesting but 
 
 The scores are an AI's judgement, not a fact. Use them to decide what to read first, not what to believe.
 
+### Excluded keywords
+
+Items with an excluded word or phrase in their title or abstract are dropped before any AI call. A keyword matches whole words, with plurals: `sensor` drops "sensor" and "sensors", not "sensory". End a word with `*` to also drop every longer word that starts with it (`nano*`). Case does not matter. The activity log names the first items each scan dropped, and **Test topic** lists them before you save.
+
+### Test topic
+
+**Test topic**, at the bottom of the topic editor, asks every enabled source with the topic exactly as it stands in the editor (keywords, exclusions, look-back window, result limits), without saving anything and without using AI. It shows how many items each source returned and which sources failed, what the excluded keywords dropped, how many items are already in the topic, and what a scan would add, with what scoring them is likely to cost from what a triage has cost you lately. **Score the first 5** runs the quick triage on a few of them, so you can see how the profile and criteria judge them before a scan scores hundreds; that costs what five triages cost, and nothing is stored.
+
+### Duplicating, exporting and importing
+
+The topic's name above its list is a menu: **Edit topic**, **Scan now**, **Mark all read**, **Duplicate topic** and **Export topic** (the same is in the right-click menu of its sidebar row). **Duplicate topic** opens a copy in the editor, and **Import topic…** (the **+** next to *Topics*, or the command palette) opens a topic from a file or pasted JSON the same way: nothing is created or scanned until you save it. An exported topic holds its setup only: no items, no API keys, no notification channels.
+
 ## Teaching Scout your taste
 
-**Reactions.** Every item has a thumbs up (useful) and a thumbs down (not relevant) in the reader, and in the item list's right-click menu. Rated items show a small thumb in the list. A thumbs down offers to archive the item too. Click the same thumb again to remove the reaction.
+**Reactions.** Every item has a thumbs up (useful, **Y**) and a thumbs down (not relevant) in the reader, in the bar shown for several selected items, and in the item list's right-click menu. **N** marks the selected items not relevant and archives them in one go. Rated items show a small thumb in the list. A thumbs down offers to archive the item too. Click the same thumb again to remove the reaction.
 
 Reactions calibrate future triage of the same topic. When new items are triaged, the prompt includes up to 8 of the topic's most recently liked and up to 8 most recently disliked items (title plus the triage one-liner, each cut to a short line) as examples of what you found useful or not. Reactions never cross topics: a topic only ever sees its own. With no reactions the prompt is unchanged. The examples add at most about 1,200 input tokens to each triage call, and are the same for every item of a scan, so providers with prompt caching (Anthropic) charge little for them after the first item. Deep analysis does not use them.
 
@@ -119,13 +131,17 @@ Reactions calibrate future triage of the same topic. When new items are triaged,
 
 ## The inbox
 
-Views: all, unread, starred, must-read, analyzed, not analyzed, liked, disliked, archived, and **Unfinished** while something is. You can filter by minimum Value and maximum Risk, search (every word must match the title, authors, venue, source, tags or summaries) and sort by publication date, fetch date, Value or Risk. The same paper or story reported by several sources is shown once, with an **Also on** line listing the other sources (see [Same story from several sources](sources.md#same-story-from-several-sources)). Items can be starred, rated with a thumbs up or down (see [Teaching Scout your taste](#teaching-scout-your-taste)), marked read, archived or deleted, exported as Markdown, BibTeX, CSV or JSON, and sent to Zotero (see [zotero.md](zotero.md)).
+Views: all, unread, starred, must-read, analyzed, not analyzed, useful, not relevant, archived, and **Unfinished** while something is. You can filter by minimum Value and maximum Risk, search (every word must match the title, authors, venue, source, tags or summaries) and sort by publication date, fetch date, Value or Risk. The same paper or story reported by several sources is shown once, with an **Also on** line listing the other sources (see [Same story from several sources](sources.md#same-story-from-several-sources)). Items can be starred, rated with a thumbs up or down (see [Teaching Scout your taste](#teaching-scout-your-taste)), marked read, archived or deleted, exported as Markdown, BibTeX, CSV or JSON, and sent to Zotero (see [zotero.md](zotero.md)).
 
 **Unfinished items.** Some items end up without the scores they should have: the AI provider was down or overloaded, a request timed out, the key ran out of credit, no provider was set up when a scan found them, or a scan was stopped. While a topic (or My papers) has such items, a line above its list says how many and what went wrong most often. **Show** lists them (the **Unfinished** view, next to **All**), and **Retry all** runs them again in one click: the triage or the deep analysis that failed, and a triage for what was found in the last 30 days and never scored. Ten or more deep analyses, or 200 or more triages, ask first. Without a working AI provider the button is **Set up AI** instead. In **All items** it covers everything; **Run N unfinished items again** in the command palette does the same.
 
 A topic's next scans also try again, on their own, what the topic does automatically: the triage of items found within its look-back window that were left unscored or failed for a passing reason (overload, network), until an item has failed three times in a row, and, with automatic deep analysis on, a failed analysis once more. A failure that needs you (a wrong key, no credit) waits for **Retry all**. An item that can't be done at all (a document too large for the model, a request the model declined) keeps its error on its row and is not counted as unfinished; open it to see why. Archived items are left alone, and so are unscored items of a topic whose automatic triage is off.
 
-**Moving items.** Right-click an item, or select several, and pick **Move to** to put them in another topic or in My papers, with their document (moved to the new place's folder), analysis, questions, stars and thumbs. Their triage was made for where they were, so items without a deep analysis are triaged again when the new place scores what comes in; a deep analysis stays until you run **Re-analyze**. An item the destination already has stays where it is. The topic an item left doesn't bring it back with its next scans, unless you add it there again.
+**Deleting items.** **Delete** (the **…** menu in the reader, the right-click menu, or **Del**) removes items for good, with their scores, analysis, questions and downloaded document, after asking. Scans don't bring a deleted item back; adding it by hand with Find a paper does. To only clear items out of the way, archive them (**E**).
+
+**Keyboard.** Press **?** in the inbox for the list of shortcuts.
+
+**Moving items.** Open the **…** menu in the reader, right-click an item, or select several, and pick **Move to** to put them in another topic or in My papers, with their document (moved to the new place's folder), analysis, questions, stars and thumbs. Their triage was made for where they were, so items without a deep analysis are triaged again when the new place scores what comes in; a deep analysis stays until you run **Re-analyze**. An item the destination already has stays where it is. The topic an item left doesn't bring it back with its next scans, unless you add it there again.
 
 **When Scout can't get the PDF.** Some sites only serve a PDF to a web browser (IACR ePrint, for one), some papers are behind a login, and some items carry no PDF link at all. Deep analysis then reads the abstract only and says so, with the reason. Download the PDF in your browser and click **Attach the PDF…** under the scores (or **Attach a PDF…** under the title, or in the right-click menu), pick the file, then **Re-analyze**: the analysis and your questions now read the whole document. The same button replaces a document Scout has (**Use another PDF…**, **Replace its PDF…**), for when the one it downloaded is the wrong file. For items stored without a PDF link, Scout also works one out from the item's page where the two go together (arXiv, IACR ePrint, bioRxiv and medRxiv, OpenReview, the ACL Anthology), and a later scan fills in a link the feed has started to give.
 

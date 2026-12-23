@@ -56,5 +56,6 @@ Under **Settings → Notifications**, add a channel (desktop notifications work 
 
 - Let Scout start with your computer and stay in the tray (Settings).
 - Turn on automatic deep analysis for high-Value items in a topic's automation settings.
-- Keep an eye on the usage meter, and set a monthly budget warning (Settings → Usage).
+- Keep an eye on the usage meter, and set a monthly budget (Settings → Usage).
+- Back up now and then (Settings → General → Backup).
 - Run scans from a script or cron job with the [command-line interface](cli.md).

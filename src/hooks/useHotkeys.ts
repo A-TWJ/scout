@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { scanNow } from "../components/inbox/actions";
+import { canLeaveEditor, scanNow } from "../components/inbox/actions";
 import { useApp } from "../lib/store";
 import { focusSearch, isTypingTarget, useUi } from "./useUi";
 
@@ -26,7 +26,7 @@ export function useGlobalHotkeys() {
       }
       if (mod && e.key === ",") {
         e.preventDefault();
-        useApp.getState().navigate({ name: "settings" });
+        void canLeaveEditor().then((ok) => ok && useApp.getState().navigate({ name: "settings" }));
         return;
       }
       if (e.key === "?" && !mod && !e.altKey && !isTypingTarget(e.target)) {

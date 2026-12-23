@@ -26,7 +26,7 @@ Two items are linked when, strongest signal first:
 
 Matching is deliberately conservative, because hiding a different item is worse than showing a duplicate. Items whose DOIs or arXiv ids disagree are never linked (two papers with the same title, or a preprint and a differently numbered paper). URL and title matches never link two items of the same source, so a feed's recurring "Weekly roundup" posts stay separate. Short generic titles ("Show HN: Ember", "Chip news today") are not matched on title. Site home pages are not matched on URL.
 
-Which item is primary: the first one seen stays primary. Within one scan, papers (arXiv, OpenAlex, Semantic Scholar, PubMed, Crossref) are stored before other items, so a paper rather than a post about it becomes the primary. If a post arrives in one scan and the paper in a later one, the post stays primary and the paper is listed under **Also on**.
+Which item is primary: the first one seen stays primary. Within one scan, papers (arXiv, OpenAlex, Semantic Scholar, PubMed, Europe PMC, Crossref) are stored before other items, so a paper rather than a post about it becomes the primary. If a post arrives in one scan and the paper in a later one, the post stays primary and the paper is listed under **Also on**.
 
 Copies are not triaged, analyzed or notified on their own, so they cost nothing. When the primary is triaged, the prompt mentions the other sources that already reported it ("Also covered by: 2 other sources (Hacker News, r/hardware)") as context; copies that arrive after triage are only shown in the inbox, and stored scores are never changed because of them. Counts, filters and views count primaries only. Starring, reactions, archiving and export act on the primary; Markdown and JSON exports include its **Also on** links. Deleting the primary deletes its copies.
 
@@ -40,6 +40,7 @@ Copies are not triaged, analyzed or notified on their own, so they cost nothing.
 | `author` | New work by an author | research | no | OpenAlex key, optional |
 | `semantic_scholar` | Semantic Scholar | research | yes | optional (recommended) |
 | `pubmed` | PubMed | research | yes | optional |
+| `europepmc` | Europe PMC | research | yes | no |
 | `crossref` | Crossref | research | yes | no |
 | `rss` | RSS / Atom feeds | general | optional filter | no |
 | `google_news` | Google News | news | yes | no |
@@ -67,7 +68,9 @@ Every service limits how often an app may call it. Scout stays within the publis
 | OpenAlex: Find a paper, PDFs, citation graphs | the OpenAlex limits | same as OpenAlex | Only when you use them. Finding a paper: 1 request (a search when looked up by title). Reading a PDF: up to 2 (a lookup by the id it carries, if any, then a title search if needed). A citation graph: 1 request to look up the paper, then 2 lookups per level, and 2 for each paper you double-click; a PDF OpenAlex doesn't know needs 1 lookup per 100 references instead. |
 | Semantic Scholar | one pool shared by every keyless app, refused when busy | 1 request per second of your own ([request a key](https://www.semanticscholar.org/product/api#api-key-form)) | 1 request per scan. |
 | PubMed | 3 requests per second | 10 per second ([NCBI account settings](https://account.ncbi.nlm.nih.gov/settings/)) | 2 requests per scan, one after the other. |
+| Europe PMC | 10 requests per second | no keys | 1 request per scan. |
 | Crossref | 1 search per second, one at a time | with a contact email: 3 per second, 3 at a time | 1 request per scan. |
+| Unpaywall (open-access PDFs) | 100,000 requests a day per email address | no keys | 1 request for a paper with a DOI whose PDF Scout could not get, when its document is wanted. Needs the contact email. |
 | Hacker News | 10,000 requests per hour | no keys | Up to 10 searches per scan. |
 | GitHub | 10 searches per minute | 30 per minute ([personal access token](https://github.com/settings/personal-access-tokens/new)) | At most 3 searches per scan; release feeds do not count. |
 | Google News, YouTube | not published | no keys | 1 request per search or channel. |
@@ -143,6 +146,18 @@ Biomedical and life-science literature from MEDLINE and PubMed Central via NCBI'
 | Search query | `query` | text | empty | Leave empty to search titles and abstracts for any of the topic keywords. Accepts full [PubMed query syntax](https://pubmed.ncbi.nlm.nih.gov/help/), e.g. `crispr[tiab] AND (therapy OR clinical trial[pt])`. |
 | Date to filter on | `dateType` | select | `edat` | `edat`: date added to PubMed (catches new records reliably). `pdat`: publication date. |
 | Free full text only | `freeFullTextOnly` | on/off | off | Only records with a free full text (e.g. in PubMed Central). |
+
+## Europe PMC
+
+Life-science and medical literature from [Europe PMC](https://europepmc.org): PubMed and PubMed Central records together with preprints from bioRxiv, medRxiv, Research Square and other servers, with links to free full text when there is one. It needs no key. Records Europe PMC shares with PubMed or Crossref are shown once (see [Same story from several sources](#same-story-from-several-sources)).
+
+New means listed by Europe PMC within the look-back window. An issue dated months ahead counts as published the day its record appears.
+
+| Parameter | Key | Type | Default | Description |
+| --------- | --- | ---- | ------- | ----------- |
+| Search query | `query` | text | empty | Leave empty to search for any of the topic keywords. Accepts [Europe PMC's query syntax](https://europepmc.org/Help#SSR), e.g. `("gene therapy" OR crispr) AND TITLE:delivery`. |
+| Include | `include` | select | everything | Everything, preprints only, or no preprints. |
+| Open access only | `openAccessOnly` | on/off | off | Only records whose full text is free to read and reuse. |
 
 ## Crossref
 

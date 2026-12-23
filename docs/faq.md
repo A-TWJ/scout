@@ -56,7 +56,7 @@ No. While items are unfinished (their triage or analysis failed, or they were ne
 
 ### The analysis says "Based on the abstract only". How do I get the whole paper read?
 
-Scout couldn't get the PDF: the site only serves it to a web browser, the paper is behind a login, or the item has no PDF link. Download the PDF in your browser, click **Attach the PDF…** under the scores, pick the file, and run **Re-analyze**. See [the inbox](topics.md#the-inbox).
+Scout couldn't get the PDF: the site only serves it to a web browser, the paper is behind a login, or the item has no PDF link. With a contact email set (Settings → General), Scout first asks Unpaywall for a free copy of a paper that has a DOI; when there is none, the abstract is what is left. Download the PDF in your browser, click **Attach the PDF…** under the scores, pick the file, and run **Re-analyze**. See [the inbox](topics.md#the-inbox).
 
 ### I only want to read a paper or two. Do I need a topic?
 
@@ -84,7 +84,11 @@ Use the [command-line interface](cli.md) (`scout scan`) from cron or a task sche
 
 ### Can I move my setup to another computer?
 
-Export each topic as JSON and import it on the other machine, then re-enter your AI key and channel secrets there (they are never exported on purpose).
+Yes. **Settings → General → Backup → Back up…** writes everything Scout keeps to one zip file: topics, items, scores, analyses, your questions, settings and, if you leave the switch on, the downloaded documents. On the other computer, install Scout and pick **Restore…**. Scout restarts with the backup in place and moves what it held before to a folder beside its data (`before-restore-…`), which you can delete once you are satisfied. API keys and channel secrets live in the keychain and are never part of a backup: enter them again on the new computer.
+
+To copy one topic's setup only, use **Export topic** and **Import topic…**.
+
+Don't keep Scout's data folder itself in a cloud-synced folder (Dropbox, OneDrive, iCloud): a database that is synced while it is open can be damaged. Back up to such a folder instead.
 
 ### How do I add a new source or notification channel?
 

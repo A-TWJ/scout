@@ -88,8 +88,10 @@ export function TopicTestDialog({ topic, open, onOpenChange }: { topic: Topic; o
 
           {topic.automation.autoTriage && test.newCount > 0 && (
             <Note>
-              A scan scores each of the {count(test.newCount, "new item")} with the quick triage.
-              {triageCost != null ? ` At what a triage has cost you lately, that is about ${usd(triageCost)}.` : " Scout has no recent triage to estimate the cost from."}
+              A scan scores {test.newCount === 1 ? "the new item" : `each of the ${test.newCount} new items`} with the quick triage.
+              {triageCost == null
+                ? " Scout has no recent triage to estimate the cost from."
+                : ` At what a triage has cost you lately, that is ${triageCost < 0.01 ? "less than a cent" : `about ${usd(triageCost)}`}.`}
               {topic.automation.autoAnalyze && ` Those scoring ${topic.automation.analyzeMinValue} or more in Value are then analyzed in depth, which costs far more per item.`}
             </Note>
           )}
@@ -133,7 +135,7 @@ export function TopicTestDialog({ topic, open, onOpenChange }: { topic: Topic; o
               <h3 className="text-[12px] font-medium text-muted">{test.newCount === 0 ? "Nothing new" : `What a scan would add${test.newCount > test.newItems.length ? ` (the newest ${test.newItems.length})` : ""}`}</h3>
               {test.newCount > 0 && (
                 <Button size="sm" variant="outline" icon={<Gauge size={12} />} loading={scoring} onClick={() => void scoreSample()}>
-                  {scores ? "Score them again" : `Score the first ${Math.min(SAMPLE, test.newItems.length)}`}
+                  {scores ? "Score again" : test.newItems.length === 1 ? "Score it" : `Score the first ${Math.min(SAMPLE, test.newItems.length)}`}
                 </Button>
               )}
             </div>
@@ -173,7 +175,7 @@ export function TopicTestDialog({ topic, open, onOpenChange }: { topic: Topic; o
                 })}
               </ul>
             )}
-            {test.newCount > 0 && !scores && <p className="mt-1.5 text-[12px] text-muted">Scoring a few shows how the topic's profile and criteria judge them, for the price of {Math.min(SAMPLE, test.newItems.length)} quick triages.</p>}
+            {test.newCount > 0 && !scores && <p className="mt-1.5 text-[12px] text-muted">Scoring shows how the topic's profile and criteria judge what it finds, for the price of {count(Math.min(SAMPLE, test.newItems.length), "quick triage")}.</p>}
           </section>
         </div>
       )}

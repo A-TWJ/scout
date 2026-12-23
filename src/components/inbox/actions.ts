@@ -425,15 +425,14 @@ export async function duplicateTopic(topicId: TopicId) {
   if (!(await canLeaveEditor())) return;
   const copy = await attempt(() => api.duplicateTopic(topicId));
   if (!copy) return;
+  // The editor it opens in says the rest: the name ends in "(copy)" and nothing is created yet.
   useApp.getState().startTopicDraft(copy);
-  toast("Copy ready to review", { description: "It is created, and first scanned, when you save it." });
 }
 
 /** Opens the topic editor on a topic read from a file or pasted. Nothing is saved until the reader does. */
 export async function openImportedTopic(topic: Topic) {
   if (!(await canLeaveEditor())) return;
   useApp.getState().startTopicDraft(topic);
-  toast.success("Imported. Review and create it.", { description: "It is first scanned when you create it." });
 }
 
 /** Pauses or resumes the scans Scout starts on its own. Scans started by hand still run. */

@@ -91,7 +91,9 @@ Scout needs JSON results with specific fields. It first asks for them with tool 
 
 ## Costs
 
-Every AI call is recorded with its token counts. **Settings → Usage** shows calls, tokens and estimated cost per topic, per model and per day, using the prices in the provider settings. Set a **monthly budget** in Settings to get a warning when spending passes it.
+Every AI call is recorded with its token counts. **Settings → Usage** shows calls, tokens and estimated cost per topic, per model and per day, using the prices in the provider settings. The **By kind of work** table splits it into triage, deep analysis, questions, citation graph scoring and the rest. Input read from or written to Anthropic's prompt cache is counted at what it is billed (a tenth of the input price for reads, a quarter more for writes).
+
+Set a **monthly budget** there to be told when this month's spending nears and reaches it: in the status bar, as a message in the window and as a desktop notification. With **Stop automatic AI work when it is reached** on, scans keep collecting new items but stop scoring and analyzing them on their own until next month; the items wait under **Unfinished**, and anything you start yourself still runs. Without it the budget only warns.
 
 Rough sizes, to estimate your own costs:
 
@@ -112,7 +114,8 @@ Ways to keep costs down:
 - Use precise keywords and **excluded keywords**: excluded items are dropped before any AI call.
 - Lower **max results per source** and lengthen the scan interval for noisy topics.
 - Keep **auto analyze** off, or set a high Value threshold.
-- Use a local model for triage. Note that one provider is active at a time, so triage and deep analysis run on the same provider; pick its two models accordingly.
+- Use a local or cheaper provider for triage: **Settings → AI providers → Run the quick triage on**. Triage and citation graph scoring then run on that provider's triage model, while the active provider keeps deep analysis, questions and everything else.
+- Try a topic with **Test topic** before saving it: it shows what a scan would find and what triaging it would cost.
 
 Prices shown in Scout are estimates. Your provider's billing page is authoritative.
 

@@ -18,7 +18,7 @@ Scout is a desktop app that keeps up with a field so you don't have to. Describe
 ## Features
 
 - **Plain-language topics.** One sentence in, a complete topic out: reader profile, keywords, excluded keywords, sources and scoring criteria. Edit anything, preview any source before saving.
-- **13 kinds of sources.** arXiv, OpenAlex, Semantic Scholar, PubMed, Crossref, RSS/Atom, Google News, Hacker News, Reddit, GitHub (repository search and releases) and YouTube, plus following a paper's new citations or an author's new work.
+- **14 kinds of sources.** arXiv, OpenAlex, Semantic Scholar, PubMed, Europe PMC, Crossref, RSS/Atom, Google News, Hacker News, Reddit, GitHub (repository search and releases) and YouTube, plus following a paper's new citations or an author's new work.
 - **Find any paper.** Look a paper up on OpenAlex by DOI, arXiv or PubMed id, link or title, right from the inbox search, or drop PDFs from your computer on the window. Add it to a topic, or start a whole topic from it.
 - **Papers without a topic.** Just want to read one paper? Save it to **My papers** and score it, analyze it, ask questions about it and explore its citations, with nothing to set up.
 - **Citation graphs.** See the papers a paper cites and the papers citing it, a few levels deep, each scored for your topic or against the paper you started from.
@@ -30,7 +30,8 @@ Scout is a desktop app that keeps up with a field so you don't have to. Describe
 - **A real inbox.** Filters, search, stars, read and archived states, sorting by Value or Risk, export to Markdown, BibTeX, CSV and JSON.
 - **Send to Zotero.** Send papers and articles to your Zotero library, with authors, DOI or arXiv id, Scout's tags and scores, and its summary as a note. Scout remembers what it sent.
 - **One story, one item.** The same paper from arXiv, OpenAlex and Crossref, or the Hacker News and Reddit posts linking to it, are grouped under one item with an "Also on" line, and triaged only once.
-- **Cost under control.** A usage meter per topic, model and day, and a monthly budget warning.
+- **Cost under control.** A usage meter per topic, model, day and kind of work, a monthly budget that can stop automatic AI work, and a local or cheaper provider for the quick triage if you want one.
+- **Yours to keep.** Back up everything to one file and restore it on another computer.
 - **Private by design.** Keys in the OS keychain, data in a local SQLite database, no account, no server, no telemetry.
 - **Always on, never in the way.** Runs in the tray, starts with your computer if you like, scans on a schedule, and has a headless CLI for cron jobs.
 - **One-click updates.** Scout tells you when a new version is out, shows what changed, and downloads, verifies and installs it for you.
@@ -160,6 +161,7 @@ High Value with low Risk is what you read first. High Value with high Risk is in
 | New work by an author | New papers by an author you follow (via OpenAlex) |
 | Semantic Scholar | Papers with citation data, across all fields |
 | PubMed | Biomedical and life-science literature |
+| Europe PMC | Life-science literature and preprints from bioRxiv, medRxiv and other servers |
 | Crossref | Journal articles, books and proceedings by DOI metadata |
 | RSS / Atom | Any blog, journal, newsletter or site with a feed |
 | Google News | News coverage of your keywords |

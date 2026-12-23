@@ -7,6 +7,7 @@ The Scout binary doubles as a headless command-line tool. It uses the same datab
 ```
 scout scan [--topic ID]
 scout topics
+scout backup FILE [--no-documents]
 ```
 
 | Command | What it does |
@@ -14,8 +15,9 @@ scout topics
 | `scout topics` | Lists your topics with their ids. |
 | `scout scan` | Scans every enabled topic once: collect, triage, download, analyze and notify, exactly like a scheduled scan in the app. Progress and log lines are printed to the terminal. |
 | `scout scan --topic ID` | Scans one topic only. Get the id from `scout topics`. |
+| `scout backup FILE` | Writes everything Scout keeps to one zip file, as **Back up…** in the app does. `--no-documents` leaves the downloaded documents out. API keys are never included. Restoring is done in the app. |
 
-Notifications go to the topic's channels as usual. Desktop notifications are not shown in CLI mode. Run `scout --help` for the full usage.
+Notifications go to the topic's channels as usual, and after its scans `scout scan` also sends the daily and weekly digests that are due and what quiet hours or the hourly limit held back, so a cron job needs no running app. Desktop notifications are not shown in CLI mode. Run `scout --help` for the full usage.
 
 ## Where is the binary?
 

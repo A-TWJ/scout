@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Backup and restore** in **Settings → General**: everything Scout keeps (topics, items, scores, analyses, questions, settings and, if you want, the downloaded documents) in one zip file, to keep safe or to move to another computer. Restoring replaces what Scout holds and restarts it; what it held before is moved to a folder beside its data. API keys stay in the keychain and are never part of a backup. Also `scout backup <file>` on the command line.
+- **Test topic** in the topic editor: asks every enabled source with the topic as it stands, without saving, and shows what a scan would find, what the excluded keywords drop, what is already in the topic, what the first scan would cost to triage, and, on request, how a few of the items would be scored.
+- **Europe PMC** as a source: PubMed and PubMed Central records together with preprints from bioRxiv, medRxiv, Research Square and other servers, by keyword, with free PDFs when there are any.
+- Scout asks **Unpaywall** for an open-access copy when a paper with a DOI has no PDF it can download (no link, a paywall, a site that only serves browsers), before falling back to the abstract. It needs the contact email and can be turned off in **Settings → General → Sources**.
+- **Another provider for the quick triage** (**Settings → AI providers**): triage and citation graph scoring can run on a local or cheaper provider while the active one keeps deep analysis and your questions.
+- **Stop automatic AI work when the budget is reached** (**Settings → Usage**): scans still collect, but stop scoring and analyzing on their own until next month. Reaching the budget now shows in the status bar, as a message in the window and as a desktop notification, instead of one line in the activity log. The budget setting moved to **Settings → Usage**, which also splits the cost **by kind of work** (triage, deep analysis, questions, citation graphs and so on).
+- A topic's name above its list is a menu: **Edit topic**, **Scan now**, **Mark all read**, **Duplicate topic**, **Export topic**. Before, editing a topic was only on a double-click or right-click of its sidebar row. My papers has the same kind of menu.
+- **Duplicate topic** opens a copy in the editor; nothing is created until you save it.
+- **Import topic…** in the sidebar's **+** menu and the command palette.
+- **Pause and resume scheduled scans** from the status bar and the command palette, not only from the tray menu. While they are paused the status bar says so.
+- A **…** menu in the reader with **Move to**, **Attach or replace the PDF**, **Mark unread** and **Delete**, which were only in the right-click menu. **Delete** and the thumbs are also in the bar shown for several selected items.
+- Keys: **Y** marks the selected items useful, **N** marks them not relevant and archives them, **Del** deletes after asking, and **?** lists every shortcut (also in the command palette).
+- Command palette: **Edit** and **Duplicate** the topic shown, **Mark all read**, **Import topic…**, **Pause scheduled scans**, **Back up or restore Scout…**, **Keyboard shortcuts**.
+
+### Changed
+
+- **Delete asks first**, and says that archiving is the way to only clear items out of the way. **Mark all read** asks before it marks 50 items or more, or every topic at once.
+- A topic imported from a file or pasted opens in the editor as a draft. Before, it was saved and scanned at once.
+- **Excluded keywords match whole words and phrases**, plurals included. Before, a short word also dropped every longer word that contains it. End a word with `*` to keep that behaviour for it. The activity log names the first items a scan dropped.
+- Starting many deep analyses by hand (5 or more) says what they cost and asks first.
+- One word per thing: the tabs **Not analyzed**, **Useful** and **Not relevant** (were Pending, Liked, Disliked), **Unarchive** (was Move to inbox), **Open PDFs…**, **Import topic** and **Export topic**.
+- The lightest text (dates, counts, hints) and the green and amber of scores in the light theme are darker, to be readable at small sizes.
+- The topic editor says what its fields do: the description is read by the AI, and the look-back window applies to every scan.
+
+### Fixed
+
+- **Deleted items came back.** The next scan found a deleted item again, added it as new and scored it again. Scans now leave deleted items alone; adding one by hand brings it back.
+- **Items published while Scout was closed for longer than a topic's look-back window were never collected.** The next scan now reaches back to the last one, 60 days at most.
+- **Cached input was counted at the full price**, so follow-up questions and triage showed a higher cost than Anthropic charges. Cache reads and writes are now priced as they are billed.
+- `scout scan` never sent the daily and weekly digests, or what quiet hours and the hourly limit held back, unless the app was also running.
+- Scout's window now has a content security policy, and Markdown written by a model or in release notes never loads an image: the link is shown instead. Before, an answer could make the window fetch a picture from any server.
+- Citation graph scoring was counted as triage in the usage figures.
+- Leaving the topic editor with **Ctrl ,** dropped unsaved changes without asking.
+
 ## [0.5.1] - 2026-12-24
 
 ### Fixed
