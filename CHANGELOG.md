@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-24
+
+### Fixed
+
+- On Windows, the window went blank when leaving the inbox (opening Settings, a topic or a citation graph) or switching between the tabs above the item list. Restarting brought it back until the next time. This affected 0.5.0 with a current WebView2.
+
 ## [0.5.0] - 2026-12-23
 
 ### Added
@@ -116,7 +122,8 @@ First public release.
 - Headless command line: `scout scan [--topic ID]` and `scout topics`.
 - Installers for Windows (.msi, .exe), macOS (.dmg for Apple Silicon and Intel) and Linux (.AppImage, .deb, .rpm).
 
-[Unreleased]: https://github.com/A-TWJ/scout/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/A-TWJ/scout/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/A-TWJ/scout/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/A-TWJ/scout/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/A-TWJ/scout/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/A-TWJ/scout/compare/v0.2.1...v0.3.0

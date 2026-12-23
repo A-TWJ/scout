@@ -51,7 +51,11 @@ export function FilterBar({ count }: { count: number }) {
   const scanningThis = !!scan?.running && (topicId == null || scan.topicId === topicId);
   // A view chosen elsewhere (the sidebar, a notice) may be scrolled out of the strip.
   const activeTab = useRef<HTMLButtonElement>(null);
-  useEffect(() => activeTab.current?.scrollIntoView({ block: "nearest", inline: "nearest" }), [filter.view]);
+  // In braces: newer browser engines return a promise from scrollIntoView, and an effect must
+  // return nothing or its cleanup.
+  useEffect(() => {
+    void activeTab.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [filter.view]);
 
   return (
     <div className="shrink-0 border-b border-border">
