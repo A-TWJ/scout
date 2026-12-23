@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-24
+
 ### Added
 
 - **Backup and restore** in **Settings → General**: everything Scout keeps (topics, items, scores, analyses, questions, settings and, if you want, the downloaded documents) in one zip file, to keep safe or to move to another computer. Restoring replaces what Scout holds and restarts it; what it held before is moved to a folder beside its data. API keys stay in the keychain and are never part of a backup. Also `scout backup <file>` on the command line.
@@ -158,7 +160,8 @@ First public release.
 - Headless command line: `scout scan [--topic ID]` and `scout topics`.
 - Installers for Windows (.msi, .exe), macOS (.dmg for Apple Silicon and Intel) and Linux (.AppImage, .deb, .rpm).
 
-[Unreleased]: https://github.com/A-TWJ/scout/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/A-TWJ/scout/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/A-TWJ/scout/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/A-TWJ/scout/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/A-TWJ/scout/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/A-TWJ/scout/compare/v0.3.0...v0.4.0
