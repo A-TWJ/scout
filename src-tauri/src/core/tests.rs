@@ -816,3 +816,62 @@ async fn a_backup_restores_on_another_data_folder() {
     drop(b);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A sink for the command line: it records like `RecSink` but has no desktop to notify on.
+#[derive(Default)]
+struct HeadlessSink(RecSink);
+
+impl EventSink for HeadlessSink {
+    fn log(&self, e: LogEntry) {
+        self.0.log(e)
+    }
+    fn items_changed(&self, _t: Option<TopicId>) {}
+    fn scan_status(&self, _s: &ScanStatus) {}
+    fn busy_items(&self, _ids: &[ItemId]) {}
+    fn desktop_notify(&self, t: &str, b: &str) {
+        self.0.desktop_notify(t, b)
+    }
+    fn shows_desktop_notifications(&self) -> bool {
+        false
+    }
+}
+
+#[tokio::test]
+async fn the_command_line_leaves_desktop_digests_for_the_app() {
+    let sink = Arc::new(HeadlessSink::default());
+    let core = Core::open_in_memory(sink.clone()).unwrap();
+    let tid = digest_ready(&core).await;
+    dispatch::flush_due(&core).await;
+    assert!(sink.0.desktop.lock().unwrap().is_empty(), "nothing is 'shown' where nothing can be");
+    let pending = core.db.call(move |c| notifyq::pending(c, notifyq::REASON_DIGEST, Some(tid))).await.unwrap();
+    assert_eq!(pending.len(), 1, "the digest still waits");
+    let slot = core.db.call(move |c| super::db::config::get_meta(c, &format!("digest_sent:{tid}"))).await.unwrap();
+    assert_eq!(slot, None, "and its slot stays open for the app");
+}
+
+#[tokio::test]
+async fn a_finished_restore_is_never_applied_twice() {
+    use super::backup;
+    use super::paths::Paths;
+    let home = std::env::temp_dir().join(format!("scout-restore-twice-{}", uuid::Uuid::new_v4()));
+    let pending = home.join("restore-pending");
+    std::fs::create_dir_all(&pending).unwrap();
+    let paths = Paths::at(&home);
+    // The live data, as a restore left it; the pending folder was not cleaned up (the swap was
+    // done, the deletion failed): READY is still there, the database is not.
+    std::fs::write(paths.db_file(), b"restored").unwrap();
+    std::fs::write(pending.join("READY"), b"").unwrap();
+    assert!(backup::apply_pending(&paths).is_none());
+    assert_eq!(std::fs::read(paths.db_file()).unwrap(), b"restored", "the live database stays where it is");
+    assert!(!pending.exists());
+    let moved: Vec<String> =
+        std::fs::read_dir(&home).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    assert!(!moved.iter().any(|n| n.starts_with("before-restore-")), "{moved:?}");
+
+    // A folder still being unpacked (no READY yet) is left alone by another process starting.
+    std::fs::create_dir_all(&pending).unwrap();
+    std::fs::write(pending.join("scout.db"), b"half").unwrap();
+    assert!(backup::apply_pending(&paths).is_none());
+    assert!(pending.join("scout.db").exists());
+    let _ = std::fs::remove_dir_all(&home);
+}

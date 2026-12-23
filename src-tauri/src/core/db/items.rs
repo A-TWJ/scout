@@ -682,6 +682,17 @@ pub fn unfinished(
     Ok(rows)
 }
 
+/// Whether the reader moved this item out of the topic or deleted it there (scans skip it).
+pub fn was_removed(c: &Connection, topic_id: TopicId, n: &NewItem) -> Result<bool> {
+    let ext = n.external_id.trim();
+    Ok(c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM moved_out
+                        WHERE topic_id = ?1 AND (external_id = ?2 OR (title_key != '' AND title_key = ?3)))",
+        params![topic_id, ext, title_key(&n.title, ext)],
+        |r| r.get(0),
+    )?)
+}
+
 /// Lets a topic take an item (again) that was moved out of it or deleted before: the reader is adding it.
 pub fn forget_moved(c: &Connection, topic_id: TopicId, n: &NewItem) -> Result<()> {
     let ext = n.external_id.trim();

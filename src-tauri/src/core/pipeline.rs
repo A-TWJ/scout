@@ -1,5 +1,6 @@
 //! One scan of one topic: collect → dedupe/insert → triage → download → analyze → notify.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -25,9 +26,10 @@ const AUTO_RETRY_ITEMS: u32 = 50;
 /// How far back a scan reaches to catch up on what was published while Scout was not scanning.
 const MAX_CATCH_UP_DAYS: i64 = 60;
 
-/// Where the time up to which a topic's scans have collected is kept.
-fn covered_key(topic: TopicId) -> String {
-    format!("scan_covered:{topic}")
+/// Where the time up to which one source of a topic has been collected is kept. Per source:
+/// one that is down for a while catches up on its own gap once it answers again.
+fn covered_key(topic: TopicId, source: &str) -> String {
+    format!("scan_covered:{topic}:{source}")
 }
 
 /// The earliest publication date a scan collects: the topic's look-back window, reaching
@@ -57,8 +59,6 @@ pub struct ScanReport {
     pub analyzed: usize,
     pub failed_sources: usize,
     pub cancelled: bool,
-    /// At least one source answered: what was published up to now has been collected.
-    pub collected: bool,
 }
 
 /// Whether lowercase `hay` has lowercase `keyword` as a whole word or phrase. A plural ending
@@ -112,19 +112,9 @@ pub async fn scan_topic(core: &Arc<Core>, topic_id: TopicId) -> Result<ScanRepor
     let topic = core.db.call(move |c| topics::require(c, topic_id)).await?;
     let started = Instant::now();
     core.info(Some(topic_id), format!("Scan started: {}", topic.name));
-    let began = now();
     let res = run(core, &topic).await;
     // Even a failed or stopped scan counts, so a broken source does not cause a retry loop.
-    let collected = res.as_ref().is_ok_and(|r| r.collected);
-    let _ = core
-        .db
-        .call(move |c| {
-            if collected {
-                config::set_meta(c, &covered_key(topic_id), &began.to_string())?;
-            }
-            topics::set_last_scan(c, topic_id, now())
-        })
-        .await;
+    let _ = core.db.call(move |c| topics::set_last_scan(c, topic_id, now())).await;
     core.status.scan_finished();
     core.sink.items_changed(Some(topic_id));
     match &res {
@@ -152,28 +142,32 @@ pub async fn scan_topic(core: &Arc<Core>, topic_id: TopicId) -> Result<ScanRepor
     res
 }
 
-/// Asks every enabled source of the topic, all at once, for what was published since `since`.
-/// `answered` is called as each one comes back. One result per source, in the topic's order.
+/// Asks every enabled source of the topic, all at once, for what was published since the date
+/// `since` gives for it. `answered` is called as each one comes back. One result per source,
+/// in the topic's order.
 pub async fn collect(
     core: &Arc<Core>,
     topic: &Topic,
-    since: chrono::NaiveDate,
+    since: impl Fn(&SourceConfig) -> chrono::NaiveDate,
     answered: impl Fn(),
 ) -> Vec<(SourceConfig, Result<Vec<NewItem>>)> {
     let settings = core.settings();
-    let ctx = FetchCtx {
-        http: core.http.clone(),
-        since,
-        max_results: topic.max_results_per_source.max(1),
-        keywords: topic.keywords.iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect(),
-        contact_email: Some(settings.contact_email.clone()).filter(|e| !e.is_empty()),
-        api_keys: super::source_keys::load(core).await,
-        // A topic being tested before it is saved has no id to log under.
-        log: core.log_fn(Some(topic.id).filter(|id| *id != 0)),
-    };
+    let api_keys = super::source_keys::load(core).await;
+    let keywords: Vec<String> = topic.keywords.iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect();
     let fetches = topic.sources.iter().filter(|s| s.enabled).map(|src| {
-        let (ctx, answered) = (&ctx, &answered);
+        let ctx = FetchCtx {
+            http: core.http.clone(),
+            since: since(src),
+            max_results: topic.max_results_per_source.max(1),
+            keywords: keywords.clone(),
+            contact_email: Some(settings.contact_email.clone()).filter(|e| !e.is_empty()),
+            api_keys: api_keys.clone(),
+            // A topic being tested before it is saved has no id to log under.
+            log: core.log_fn(Some(topic.id).filter(|id| *id != 0)),
+        };
+        let answered = &answered;
         async move {
+            let ctx = &ctx;
             let r = match tokio::time::timeout(FETCH_TIMEOUT, sources::fetch(&src.kind, ctx, &src.params)).await {
                 Ok(r) => r,
                 Err(_) => Err(anyhow::anyhow!("timed out after {} s", FETCH_TIMEOUT.as_secs())),
@@ -203,26 +197,45 @@ async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
         return Ok(report);
     }
     core.status.scan_phase(tid, &topic.name, "collecting", enabled as u32);
-    let covered = core.db.call(move |c| config::get_meta(c, &covered_key(tid))).await.ok().flatten();
-    let covered = covered
-        .and_then(|ts| ts.parse::<i64>().ok())
-        .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
-        .map(|t| t.with_timezone(&chrono::Local).date_naive());
+    let began = now();
+    // Up to when each source has been collected. A source without a record of its own (a topic
+    // last scanned by an earlier version, a source just added) goes by the topic's last scan.
+    let ids: Vec<String> = topic.sources.iter().filter(|s| s.enabled).map(|s| s.id.clone()).collect();
+    let covered: HashMap<String, i64> = core
+        .db
+        .call(move |c| {
+            let mut found = HashMap::new();
+            for id in ids {
+                if let Some(ts) = config::get_meta(c, &covered_key(tid, &id))?.and_then(|v| v.parse().ok()) {
+                    found.insert(id, ts);
+                }
+            }
+            Ok(found)
+        })
+        .await
+        .unwrap_or_default();
+    let day = |ts: i64| chrono::DateTime::from_timestamp(ts, 0).map(|t| t.with_timezone(&chrono::Local).date_naive());
     let today = chrono::Local::now().date_naive();
-    let since = collect_since(today, topic.lookback_days, covered);
-    if since < collect_since(today, topic.lookback_days, None) {
+    let since = |src: &SourceConfig| {
+        let covered = covered.get(&src.id).copied().or(topic.last_scan).and_then(day);
+        collect_since(today, topic.lookback_days, covered)
+    };
+    let earliest = topic.sources.iter().filter(|s| s.enabled).map(since).min();
+    if let Some(from) = earliest.filter(|d| *d < collect_since(today, topic.lookback_days, None)) {
         core.info(
             Some(tid),
-            format!("Catching up: collecting what was published since {since}, when this topic was last scanned."),
+            format!("Catching up: collecting what was published since {from}, when this topic was last scanned."),
         );
     }
     let mut collected: Vec<NewItem> = vec![];
+    let mut answered: Vec<String> = vec![];
     for (src, r) in collect(core, topic, since, || core.status.scan_tick()).await {
         let label = if src.label.is_empty() { &src.kind } else { &src.label };
         match r {
             Ok(list) => {
                 core.info(Some(tid), format!("{label}: {} item(s)", list.len()));
                 collected.extend(list);
+                answered.push(src.id);
             }
             Err(e) => {
                 report.failed_sources += 1;
@@ -234,7 +247,6 @@ async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
     if cancelled(core, &mut report) {
         return Ok(report);
     }
-    report.collected = report.failed_sources < enabled;
 
     let (kept, dropped) = split_excluded(collected, &topic.excluded_keywords);
     if !dropped.is_empty() {
@@ -247,7 +259,17 @@ async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
     }
     // Copies of the same work from other sources are linked to their primary here; only the
     // new primaries go on to triage, analysis and notification.
-    let inserted = core.db.call(move |c| items::insert_new(c, tid, &kept, now())).await?;
+    let inserted = core
+        .db
+        .call(move |c| {
+            let inserted = items::insert_new(c, tid, &kept, now())?;
+            // What the sources that answered had up to now is in: their next scan starts from here.
+            for id in answered {
+                config::set_meta(c, &covered_key(tid, &id), &began.to_string())?;
+            }
+            Ok(inserted)
+        })
+        .await?;
     let new_ids: Vec<ItemId> = inserted.new;
     report.new_items = new_ids.len();
     report.linked = inserted.linked;
@@ -357,6 +379,17 @@ async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
     }
 
     // ---- deep analysis
+    // The triage above may have used up the budget: the costly part is asked about again.
+    let deep_client = match &deep_client {
+        Some(_) if auto.auto_triage => match providers::scans_may_spend(core).await {
+            Ok(()) => deep_client,
+            Err(e) => {
+                core.warn(Some(tid), format!("Deep analysis skipped: {e:#}"));
+                None
+            }
+        },
+        _ => deep_client,
+    };
     if let Some(client) = &deep_client {
         let candidates: Vec<ItemId> = fresh
             .iter()

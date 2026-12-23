@@ -365,7 +365,7 @@ pub async fn test(core: &Arc<Core>, topic: Topic) -> Result<TopicTest> {
     let since = pipeline::collect_since(chrono::Local::now().date_naive(), topic.lookback_days, None);
     let mut out = TopicTest { since: since.to_string(), ..Default::default() };
     let mut all: Vec<NewItem> = vec![];
-    for (src, r) in pipeline::collect(core, &topic, since, || {}).await {
+    for (src, r) in pipeline::collect(core, &topic, |_| since, || {}).await {
         let label = if src.label.is_empty() { src.kind.clone() } else { src.label };
         let (found, error) = match r {
             Ok(list) => {
@@ -404,8 +404,9 @@ pub async fn test(core: &Arc<Core>, topic: Topic) -> Result<TopicTest> {
         .call(move |c| {
             let mut known = std::collections::HashSet::new();
             if tid != 0 {
+                // In the topic already, or taken out of it by the reader: a scan adds neither.
                 for n in &unique {
-                    if items::primary_of(c, tid, n)?.is_some() {
+                    if items::primary_of(c, tid, n)?.is_some() || items::was_removed(c, tid, n)? {
                         known.insert(n.external_id.clone());
                     }
                 }

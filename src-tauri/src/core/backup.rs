@@ -29,6 +29,12 @@ const DOCS_DIR: &str = "documents";
 const PENDING_DIR: &str = "restore-pending";
 /// Written last into the pending folder: a restore that never finished unpacking is not applied.
 const READY: &str = "READY";
+/// How many starts try to swap a restore in before it is given up.
+const MAX_ATTEMPTS: u32 = 3;
+/// A pending folder without `READY` this old was abandoned; a younger one may still be unpacking.
+const ABANDONED_AFTER: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+/// How long a move waits for a Scout that is still closing to let go of its files.
+const MOVE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(8);
 /// Set in a restored database until the first start with it has tidied up.
 const META_RESTORED: &str = "restored_from_backup";
 
@@ -298,21 +304,58 @@ fn unpack(paths: &Paths, path: &Path, pending: &Path) -> Result<BackupInfo> {
 /// tell the reader, if there was one: where the earlier data went (Ok), or why nothing changed.
 pub fn apply_pending(paths: &Paths) -> Option<Result<String, String>> {
     let pending = paths.data.join(PENDING_DIR);
-    if !pending.join(READY).is_file() {
-        if pending.exists() {
+    let ready = pending.join(READY);
+    if !ready.is_file() {
+        // Still being unpacked by a running Scout, unless it has sat there for a while.
+        let age = fs::metadata(&pending).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if age.is_some_and(|a| a > ABANDONED_AFTER) {
             let _ = fs::remove_dir_all(&pending);
         }
         return None;
     }
-    let note = match swap_in(paths, &pending) {
-        Ok(kept) => Ok(format!(
-            "Backup restored. What Scout held before is in {}: delete that folder once you no longer need it.",
-            kept.display()
-        )),
-        Err(e) => Err(format!("The backup could not be restored, nothing was changed: {e:#}")),
-    };
-    let _ = fs::remove_dir_all(&pending);
-    Some(note)
+    // Nothing to put in place (the swap was done and only the clean-up was left): never move
+    // the live data aside for nothing.
+    if !pending.join(DB_NAME).is_file() {
+        let _ = fs::remove_dir_all(&pending);
+        return None;
+    }
+    match swap_in(paths, &pending) {
+        Ok(kept) => {
+            // First of all, so the swap can never run a second time.
+            let _ = fs::remove_file(&ready);
+            let _ = fs::remove_dir_all(&pending);
+            Some(Ok(format!(
+                "Backup restored. What Scout held before is in {}: delete that folder once you no longer need it.",
+                kept.display()
+            )))
+        }
+        Err(e) => {
+            // Another Scout may have held the files: the next start tries again, a few times.
+            let tries = pending.join("ATTEMPTS");
+            let n = fs::read_to_string(&tries).ok().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(0) + 1;
+            let again = n < MAX_ATTEMPTS && fs::write(&tries, n.to_string()).is_ok();
+            if !again {
+                let _ = fs::remove_dir_all(&pending);
+            }
+            let then =
+                if again { "Scout tries again the next time it starts" } else { "Restore it again from Settings" };
+            Some(Err(format!("The backup could not be restored, nothing was changed: {e:#}. {then}.")))
+        }
+    }
+}
+
+/// Renames, waiting a little while a process that is closing still holds the file.
+fn patient_rename(from: &Path, to: &Path) -> io::Result<()> {
+    let started = std::time::Instant::now();
+    loop {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) if started.elapsed() < MOVE_PATIENCE && e.kind() != io::ErrorKind::NotFound => {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 fn swap_in(paths: &Paths, pending: &Path) -> Result<PathBuf> {
@@ -328,7 +371,7 @@ fn swap_in(paths: &Paths, pending: &Path) -> Result<PathBuf> {
         if !from.exists() {
             return Ok(());
         }
-        fs::rename(&from, &to)
+        patient_rename(&from, &to)
             .with_context(|| format!("cannot move {} (is another Scout running?)", from.display()))?;
         moved.push((from, to));
         Ok(())

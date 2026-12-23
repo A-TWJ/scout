@@ -28,6 +28,9 @@ mod rules;
 
 pub use render::MessageItem;
 
+/// The kind of the channel that notifies on this computer's desktop.
+pub const DESKTOP_KIND: &str = "desktop";
+
 /// Shows a native desktop notification (title, body).
 pub type DesktopNotifier = dyn Fn(&str, &str) + Send + Sync;
 

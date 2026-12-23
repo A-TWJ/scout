@@ -9,7 +9,7 @@ import { useUi } from "../../hooks/useUi";
 import { api, errMsg } from "../../lib/api";
 import { confirmDestructive } from "../forms/confirm";
 import { placeOf, useApp, type GraphBack } from "../../lib/store";
-import type { ExportFormat, Feedback, FollowKind, GraphBasis, ItemId, ItemStatus, Paper, PaperRef, Topic, TopicId, ZoteroSendResult } from "../../lib/types";
+import type { ExportFormat, Feedback, FollowKind, GraphBasis, ItemId, ItemRow, ItemStatus, Paper, PaperRef, Topic, TopicId, ZoteroSendResult } from "../../lib/types";
 
 async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
   try {
@@ -152,9 +152,22 @@ export async function setFeedback(ids: ItemId[], feedback: Feedback | null, quie
   }
 }
 
-/** "Not relevant" and out of the way in one go (the N key): thumbs down, then archive. */
-export async function dismissItems(ids: ItemId[]) {
-  if (!ids.length) return;
+/** "Not relevant" and out of the way in one go (the N key): thumbs down, then archive. Undo
+ *  puts each item back as it was, unread ones included. */
+export async function dismissItems(items: Pick<ItemRow, "id" | "status" | "feedback">[]) {
+  if (!items.length) return;
+  const ids = items.map((r) => r.id);
+  const undo = async () => {
+    for (const feedback of ["up", "down", null] as const) {
+      const had = items.filter((r) => (r.feedback ?? null) === feedback).map((r) => r.id);
+      if (had.length) await attempt(() => api.setFeedback(had, feedback));
+    }
+    for (const status of ["new", "read", "archived"] as const) {
+      const had = items.filter((r) => r.status === status).map((r) => r.id);
+      if (had.length) await attempt(() => api.setItemsStatus(had, status));
+    }
+    refreshItems();
+  };
   const ok = await attempt(() => api.setFeedback(ids, "down"));
   if (ok === undefined) return;
   const archived = await attempt(() => api.setItemsStatus(ids, "archived"));
@@ -162,10 +175,7 @@ export async function dismissItems(ids: ItemId[]) {
   if (archived === undefined) return;
   toast(`Marked ${ids.length === 1 ? "it" : plural(ids.length, "item")} not relevant and archived`, {
     description: "Scout uses this to calibrate future scores.",
-    action: {
-      label: "Undo",
-      onClick: () => void attempt(() => api.setFeedback(ids, null)).then(() => setStatus(ids, "read", true)),
-    },
+    action: { label: "Undo", onClick: () => void undo() },
   });
 }
 

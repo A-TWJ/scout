@@ -94,7 +94,7 @@ export function useListKeyboard(opts: Options) {
         case "n": {
           if (!ids.length) break;
           const after = next();
-          void dismissItems(ids);
+          void dismissItems(targets);
           focus(after?.id ?? null);
           break;
         }

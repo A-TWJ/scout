@@ -38,7 +38,7 @@ A PDF that OpenAlex doesn't know (or can't be asked about) has no OpenAlex keywo
 | Setting | Default | Meaning |
 | ------- | ------- | ------- |
 | Scan interval | 360 min | How often the topic is scanned while Scout runs. The minimum is 15 minutes. |
-| Look-back window | 14 days | Only items published within this many days are collected, on every scan. After Scout was closed or offline for longer than this, the next scan reaches back to the last scan that collected (60 days at most), so nothing published in between is lost. |
+| Look-back window | 14 days | Only items published within this many days are collected, on every scan. After Scout was closed or offline for longer than this, the next scan reaches back to the last scan that collected (60 days at most), so nothing published in between is lost. Each source keeps its own mark, so one that was failing catches up once it answers again. |
 | Max results per source | 50 | Upper limit of items each source returns per scan. |
 
 ### Sources

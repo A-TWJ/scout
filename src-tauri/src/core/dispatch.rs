@@ -145,6 +145,7 @@ impl Briefings {
 /// as the topic's latest. None (with a warning) when it fails or takes too long.
 async fn write_briefing(core: &Arc<Core>, topic: &Topic, items: &[Item]) -> Option<String> {
     let work = async {
+        providers::scans_may_spend(core).await?;
         let client = providers::active_client(core).await?;
         let _permit = core.ai_limit.acquire().await;
         let (text, usage) = ai::briefing(&client, topic, items).await?;
@@ -408,6 +409,8 @@ pub async fn flush_due(core: &Arc<Core>) {
     }
 
     let mut briefings = Briefings::default();
+    // Topics with something left for the app to show: their digest slot stays open.
+    let mut waiting: Vec<TopicId> = vec![];
     for ((topic_id, ch_id), ids) in batches {
         let (Some(topic), Some(ch)) = (all_topics.get(&topic_id), load_channel(core, &ch_id).await) else {
             let ch2 = ch_id.clone();
@@ -415,6 +418,11 @@ pub async fn flush_due(core: &Arc<Core>) {
             continue;
         };
         if !ch.enabled {
+            continue;
+        }
+        // The command line has no desktop to notify on: what is queued for it waits for the app.
+        if ch.kind == notify::DESKTOP_KIND && !core.sink.shows_desktop_notifications() {
+            waiting.push(topic_id);
             continue;
         }
         if !rate_allows(sent_last_hour(core, &ch.id).await, settings.max_notifications_per_hour) {
@@ -431,7 +439,7 @@ pub async fn flush_due(core: &Arc<Core>) {
         deliver(core, topic, &ch, &list, briefing.as_deref()).await;
     }
 
-    for (topic_id, slot) in digest_due {
+    for (topic_id, slot) in digest_due.into_iter().filter(|(t, _)| !waiting.contains(t)) {
         let key = digest_meta_key(topic_id);
         let _ = core.db.call(move |c| config::set_meta(c, &key, &slot.to_string())).await;
     }

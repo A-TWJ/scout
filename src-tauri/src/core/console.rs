@@ -53,6 +53,10 @@ impl EventSink for StdoutSink {
     fn busy_items(&self, _ids: &[ItemId]) {}
 
     fn desktop_notify(&self, _title: &str, _body: &str) {}
+
+    fn shows_desktop_notifications(&self) -> bool {
+        false
+    }
 }
 
 fn open_core() -> Result<Arc<Core>> {

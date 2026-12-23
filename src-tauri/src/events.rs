@@ -13,6 +13,10 @@ pub trait EventSink: Send + Sync {
     fn busy_items(&self, ids: &[ItemId]);
     /// Show a native desktop notification. No-op in CLI mode.
     fn desktop_notify(&self, title: &str, body: &str);
+    /// Whether `desktop_notify` shows anything. Not on the command line.
+    fn shows_desktop_notifications(&self) -> bool {
+        true
+    }
     /// Scores of citation graph papers as they arrive. Only the UI shows them.
     fn graph_scores(&self, _scores: &GraphScores) {}
 }

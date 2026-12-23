@@ -36,9 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Deleted items came back.** The next scan found a deleted item again, added it as new and scored it again. Scans now leave deleted items alone; adding one by hand brings it back.
-- **Items published while Scout was closed for longer than a topic's look-back window were never collected.** The next scan now reaches back to the last one, 60 days at most.
+- **Items published while Scout was closed for longer than a topic's look-back window were never collected.** The next scan now reaches back to the last one, 60 days at most, and each source does so on its own: one that was failing catches up on its gap once it answers again.
 - **Cached input was counted at the full price**, so follow-up questions and triage showed a higher cost than Anthropic charges. Cache reads and writes are now priced as they are billed.
-- `scout scan` never sent the daily and weekly digests, or what quiet hours and the hourly limit held back, unless the app was also running.
+- `scout scan` never sent the daily and weekly digests, or what quiet hours and the hourly limit held back, unless the app was also running. It now does, for every channel but the desktop one, whose notifications wait for the app.
 - Scout's window now has a content security policy, and Markdown written by a model or in release notes never loads an image: the link is shown instead. Before, an answer could make the window fetch a picture from any server.
 - Citation graph scoring was counted as triage in the usage figures.
 - Leaving the topic editor with **Ctrl ,** dropped unsaved changes without asking.
