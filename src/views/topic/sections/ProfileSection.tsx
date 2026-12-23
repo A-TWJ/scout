@@ -32,13 +32,14 @@ export function KeywordsSection({ topic, set }: SectionProps) {
     <EditorSection
       id="keywords"
       title="Keywords"
-      description="Sources that search (arXiv, OpenAlex, Hacker News…) use these terms. Items matching an excluded keyword are dropped before any AI call."
+      description="Sources that search (arXiv, OpenAlex, Hacker News…) use these terms. Items with an excluded word or phrase in their title or abstract are dropped before any AI call."
     >
       <Label>Search for</Label>
       <ChipInput value={topic.keywords} onChange={(keywords) => set({ keywords })} placeholder="Type a keyword or phrase and press Enter" />
       <div className="mt-4">
         <Label>Exclude</Label>
-        <ChipInput value={topic.excludedKeywords} onChange={(excludedKeywords) => set({ excludedKeywords })} tone="bad" placeholder="e.g. sponsored, crypto" />
+        <ChipInput value={topic.excludedKeywords} onChange={(excludedKeywords) => set({ excludedKeywords })} tone="bad" placeholder="e.g. sponsored, webinar" />
+        <div className="mt-1 text-xs text-muted">Whole words and phrases, plurals included. End a word with * to also drop longer words that start with it. Test topic shows what they drop.</div>
       </div>
     </EditorSection>
   );

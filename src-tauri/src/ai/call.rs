@@ -42,22 +42,37 @@ pub struct ToolCall<'a> {
     pub timeout: Duration,
 }
 
+/// The part of a call's input tokens that went through the provider's prompt cache.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Cached {
+    pub read: u64,
+    pub write: u64,
+}
+
 #[derive(Debug)]
 pub struct ToolOutput {
     pub input: Value,
     pub model: String,
+    /// All input tokens, the cached ones included.
     pub input_tokens: u64,
     pub output_tokens: u64,
+    pub cached: Cached,
+}
+
+fn usage(c: &AiClient, model: &str, input_tokens: u64, output_tokens: u64, cached: Cached) -> Usage {
+    Usage {
+        provider: c.config.name.clone(),
+        model: model.to_string(),
+        input_tokens,
+        output_tokens,
+        cache_read_tokens: cached.read,
+        cache_write_tokens: cached.write,
+    }
 }
 
 impl ToolOutput {
     pub fn usage(&self, c: &AiClient) -> Usage {
-        Usage {
-            provider: c.config.name.clone(),
-            model: self.model.clone(),
-            input_tokens: self.input_tokens,
-            output_tokens: self.output_tokens,
-        }
+        usage(c, &self.model, self.input_tokens, self.output_tokens, self.cached)
     }
 }
 
@@ -107,18 +122,14 @@ pub struct ChatOutput {
     pub model: String,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    pub cached: Cached,
     /// The answer hit the token limit and is cut off.
     pub truncated: bool,
 }
 
 impl ChatOutput {
     pub fn usage(&self, c: &AiClient) -> Usage {
-        Usage {
-            provider: c.config.name.clone(),
-            model: self.model.clone(),
-            input_tokens: self.input_tokens,
-            output_tokens: self.output_tokens,
-        }
+        usage(c, &self.model, self.input_tokens, self.output_tokens, self.cached)
     }
 }
 
@@ -136,6 +147,7 @@ pub fn chat_output(
     model: String,
     input_tokens: u64,
     output_tokens: u64,
+    cached: Cached,
 ) -> Result<ChatOutput, AiError> {
     let text = text.trim().to_string();
     let truncated = matches!(stop, Some("max_tokens" | "length"));
@@ -146,7 +158,7 @@ pub fn chat_output(
             _ => AiError::BadResponse("the answer was empty".into()),
         });
     }
-    Ok(ChatOutput { text, model, input_tokens, output_tokens, truncated })
+    Ok(ChatOutput { text, model, input_tokens, output_tokens, cached, truncated })
 }
 
 /// The key to send, or an error when the provider requires one.

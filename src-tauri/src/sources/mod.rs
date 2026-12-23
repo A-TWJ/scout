@@ -24,6 +24,7 @@ use crate::models::{FollowAuthor, FollowTargets, NewItem, SourceInfo};
 mod arxiv;
 mod crossref;
 mod download;
+mod europepmc;
 mod feed;
 mod follow;
 mod github;
@@ -34,6 +35,7 @@ mod pubmed;
 mod reddit;
 mod rss;
 mod semantic_scholar;
+mod unpaywall;
 pub(crate) mod util;
 mod youtube;
 
@@ -60,6 +62,7 @@ pub fn registry() -> Vec<SourceInfo> {
         follow::author_info(),
         semantic_scholar::info(),
         pubmed::info(),
+        europepmc::info(),
         crossref::info(),
         rss::info(),
         google_news::info(),
@@ -75,6 +78,7 @@ pub use follow::{
     arxiv_doi, doi_in_link, followed_key, item_work_ref, parse_work_ref, source_config as follow_source, WorkRef,
 };
 pub use openalex::{WorkRecord, IDS_PER_REQUEST};
+pub use unpaywall::pdf_links as open_access_pdfs;
 pub use util::{known_id_from_url, pdf_url_for};
 
 /// Source kinds that follow one paper or author rather than searching.
@@ -117,6 +121,7 @@ pub async fn fetch(kind: &str, ctx: &FetchCtx, params: &Value) -> Result<Vec<New
         follow::AUTHOR => follow::fetch_author(ctx, params).await?,
         "semantic_scholar" => semantic_scholar::fetch(ctx, params).await?,
         "pubmed" => pubmed::fetch(ctx, params).await?,
+        "europepmc" => europepmc::fetch(ctx, params).await?,
         "crossref" => crossref::fetch(ctx, params).await?,
         "rss" => rss::fetch(ctx, params).await?,
         "google_news" => google_news::fetch(ctx, params).await?,
@@ -217,7 +222,7 @@ mod tests {
     #[test]
     fn registry_is_well_formed() {
         let reg = registry();
-        assert_eq!(reg.len(), 13);
+        assert_eq!(reg.len(), 14);
         let mut kinds = HashSet::new();
         for info in &reg {
             assert!(kinds.insert(info.kind.clone()), "duplicate kind {}", info.kind);
@@ -279,6 +284,7 @@ mod tests {
             "hackernews",
             "crossref",
             "pubmed",
+            "europepmc",
             "google_news",
             "semantic_scholar",
             "citations",

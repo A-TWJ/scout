@@ -54,11 +54,18 @@ fn write_log(db: &Db, sink: &Sink, entry: LogEntry) {
 
 impl Core {
     pub fn open(paths: Paths, sink: Sink) -> Result<Arc<Core>> {
+        // A backup the reader asked to restore takes the place of the data before it is opened.
+        let restored = super::backup::apply_pending(&paths);
         let db = Db::open(&paths.db_file())?;
         let (wdb, wsink) = (db.clone(), sink.clone());
         let secrets =
             Secrets::new(db.clone(), Box::new(move |msg| write_log(&wdb, &wsink, log_entry("warn", None, msg))));
-        Self::build(db, secrets, paths, sink)
+        let core = Self::build(db, secrets, paths, sink)?;
+        if let Some(note) = restored {
+            core.info(None, note);
+        }
+        super::backup::after_restore(&core);
+        Ok(core)
     }
 
     /// In-memory database and no keychain. For tests.
@@ -71,9 +78,10 @@ impl Core {
     fn build(db: Db, secrets: Secrets, paths: Paths, sink: Sink) -> Result<Arc<Core>> {
         let settings = db.with(|c| config::load_settings(c))?;
         let paused = db.with(|c| config::get_meta(c, super::scheduler::META_PAUSED))?.as_deref() == Some("1");
+        let month = db.with(|c| super::db::usage::month_cost(c)).unwrap_or(0.0);
         let core = Arc::new(Core {
             http: new_http()?,
-            status: StatusHub::new(sink.clone()),
+            status: StatusHub::new(sink.clone(), paused, month),
             ai_limit: AiLimiter::new(settings.ai_concurrency as usize),
             scheduler: Scheduler::new(paused),
             settings: RwLock::new(settings),
@@ -99,6 +107,13 @@ impl Core {
         s.contact_email = s.contact_email.trim().to_string();
         if s.monthly_budget_usd.is_nan() || s.monthly_budget_usd < 0.0 {
             s.monthly_budget_usd = 0.0;
+        }
+        // "The same as everything else" is stored as no choice at all.
+        if s.triage_provider
+            .as_deref()
+            .is_some_and(|id| id.trim().is_empty() || Some(id) == s.active_provider.as_deref())
+        {
+            s.triage_provider = None;
         }
         self.db.with(|c| config::save_settings(c, &s))?;
         self.ai_limit.resize(s.ai_concurrency as usize);

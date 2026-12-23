@@ -15,7 +15,7 @@ pub struct MapOptions {
 }
 
 const RESEARCH_KINDS: &[&str] =
-    &["arxiv", "openalex", "citations", "author", "semantic_scholar", "pubmed", "crossref", "local"];
+    &["arxiv", "openalex", "citations", "author", "semantic_scholar", "pubmed", "europepmc", "crossref", "local"];
 
 /// Name parts that belong to the last name ("Ludwig van Beethoven").
 const PARTICLES: &[&str] =

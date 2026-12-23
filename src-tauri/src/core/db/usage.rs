@@ -12,7 +12,7 @@ pub struct UsageRecord<'a> {
     pub topic_id: Option<TopicId>,
     pub provider: &'a str,
     pub model: &'a str,
-    /// "triage" | "analyze" | "ask" | "briefing" | "generate" | "suggest" | "test"
+    /// "triage" | "graph" | "analyze" | "ask" | "briefing" | "generate" | "suggest" | "test"
     pub kind: &'a str,
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -76,8 +76,35 @@ pub fn summary(c: &Connection, days: u32, now: i64, topic_names: &HashMap<TopicI
     let by_model = label_rows(grouped(c, "provider || ' · ' || model", since)?, &|k| k.unwrap_or_default());
     let mut by_day = label_rows(grouped(c, "date(ts, 'unixepoch', 'localtime')", since)?, &|k| k.unwrap_or_default());
     by_day.sort_by(|a, b| a.label.cmp(&b.label));
+    let by_kind = label_rows(grouped(c, "kind", since)?, &|k| kind_label(&k.unwrap_or_default()));
 
-    Ok(UsageSummary { days, total, by_topic, by_model, by_day })
+    Ok(UsageSummary { days, total, by_topic, by_model, by_day, by_kind, month_cost_usd: month_cost(c)? })
+}
+
+/// What a kind of AI work is called in the usage table.
+fn kind_label(kind: &str) -> String {
+    match kind {
+        "triage" => "Quick triage",
+        "graph" => "Citation graph scoring",
+        "analyze" => "Deep analysis",
+        "ask" => "Questions",
+        "briefing" => "Digest briefings",
+        "generate" => "Topic drafts",
+        "suggest" => "Topic suggestions",
+        "test" => "Provider tests",
+        other => other,
+    }
+    .to_string()
+}
+
+/// The average cost of one quick triage over the last 30 days, when any were paid for.
+pub fn triage_cost(c: &Connection, now: i64) -> Result<Option<f64>> {
+    let avg: Option<f64> = c.query_row(
+        "SELECT AVG(cost) FROM usage WHERE kind = 'triage' AND cost > 0 AND ts >= ?1",
+        [now - 30 * 86_400],
+        |r| r.get(0),
+    )?;
+    Ok(avg)
 }
 
 /// Spend since the start of the current local month.

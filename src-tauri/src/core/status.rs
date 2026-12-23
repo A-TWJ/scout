@@ -14,6 +14,8 @@ struct Inner {
     jobs_total: u32,
     busy: BTreeSet<ItemId>,
     next_scan_at: Option<i64>,
+    paused: bool,
+    month_cost: f64,
 }
 
 struct ScanProgress {
@@ -30,8 +32,8 @@ pub struct StatusHub {
 }
 
 impl StatusHub {
-    pub fn new(sink: Sink) -> Self {
-        Self { inner: Mutex::new(Inner::default()), sink }
+    pub fn new(sink: Sink, paused: bool, month_cost: f64) -> Self {
+        Self { inner: Mutex::new(Inner { paused, month_cost, ..Default::default() }), sink }
     }
 
     fn update<R>(&self, f: impl FnOnce(&mut Inner) -> R) -> R {
@@ -122,21 +124,39 @@ impl StatusHub {
         self.sink.busy_items(&all);
     }
 
-    pub fn set_next_scan(&self, at: Option<i64>) {
-        let changed = {
-            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let changed = g.next_scan_at != at;
-            g.next_scan_at = at;
-            changed
-        };
+    /// Applies `change` and tells the UI when it says something changed.
+    fn set(&self, change: impl FnOnce(&mut Inner) -> bool) {
+        let changed = change(&mut self.inner.lock().unwrap_or_else(|e| e.into_inner()));
         if changed {
             self.sink.scan_status(&self.snapshot());
         }
+    }
+
+    pub fn set_next_scan(&self, at: Option<i64>) {
+        self.set(|i| std::mem::replace(&mut i.next_scan_at, at) != at);
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.set(|i| std::mem::replace(&mut i.paused, paused) != paused);
+    }
+
+    /// AI spend since the start of the month. The UI hears of it a cent at a time.
+    pub fn set_month_cost(&self, usd: f64) {
+        self.set(|i| {
+            let cents = |v: f64| (v * 100.0).round() as i64;
+            cents(std::mem::replace(&mut i.month_cost, usd)) != cents(usd)
+        });
     }
 }
 
 fn snapshot(i: &Inner) -> ScanStatus {
     let busy_items = i.busy.iter().copied().collect();
+    let rest = ScanStatus {
+        next_scan_at: i.next_scan_at,
+        paused: i.paused,
+        month_cost_usd: i.month_cost,
+        ..Default::default()
+    };
     match &i.scan {
         Some(s) => ScanStatus {
             running: true,
@@ -146,7 +166,7 @@ fn snapshot(i: &Inner) -> ScanStatus {
             done: s.done,
             total: s.total,
             busy_items,
-            next_scan_at: i.next_scan_at,
+            ..rest
         },
         None if i.jobs_total > 0 => ScanStatus {
             running: true,
@@ -156,8 +176,8 @@ fn snapshot(i: &Inner) -> ScanStatus {
             done: i.jobs_done,
             total: i.jobs_total,
             busy_items,
-            next_scan_at: i.next_scan_at,
+            ..rest
         },
-        None => ScanStatus { phase: "idle".into(), busy_items, next_scan_at: i.next_scan_at, ..Default::default() },
+        None => ScanStatus { phase: "idle".into(), busy_items, ..rest },
     }
 }

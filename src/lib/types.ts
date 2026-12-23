@@ -74,8 +74,11 @@ export interface Topic {
 export interface Usage {
   provider: string;
   model: string;
+  /** All input tokens, the cached ones included. */
   inputTokens: number;
   outputTokens: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
 }
 
 export interface Triage {
@@ -360,6 +363,8 @@ export interface Settings {
   contactEmail: string;
   downloadDir: string;
   activeProvider: string | null;
+  /** The provider for quick triage and citation graph scoring. null = the active one. */
+  triageProvider: string | null;
   aiConcurrency: number;
   quietHours: QuietHours;
   maxNotificationsPerHour: number;
@@ -368,6 +373,10 @@ export interface Settings {
   /** Also offer beta versions (GitHub pre-releases). */
   betaUpdates: boolean;
   monthlyBudgetUsd: number;
+  /** Once the budget is reached, scans stop scoring and analyzing on their own until next month. */
+  budgetStopsScans: boolean;
+  /** Ask Unpaywall for an open-access PDF when an item with a DOI has none. Needs the contact email. */
+  openAccessLookup: boolean;
   onboardingDone: boolean;
   zotero: ZoteroSettings;
 }
@@ -419,6 +428,10 @@ export interface ScanStatus {
   total: number;
   busyItems: ItemId[];
   nextScanAt: number | null;
+  /** Scheduled scans are paused. */
+  paused: boolean;
+  /** AI spend since the start of the month. */
+  monthCostUsd: number;
 }
 
 export interface LogEntry {
@@ -442,6 +455,57 @@ export interface UsageSummary {
   byTopic: UsageRow[];
   byModel: UsageRow[];
   byDay: UsageRow[];
+  /** By kind of work: triage, deep analysis, questions... */
+  byKind: UsageRow[];
+  /** Spend since the start of the calendar month, whatever `days` is. */
+  monthCostUsd: number;
+}
+
+/** What a topic would find if it were scanned now (models.rs TopicTest). Nothing is stored. */
+export interface TopicTest {
+  sources: SourceTest[];
+  fetched: number;
+  /** Titles dropped by the excluded keywords (the first of them) and how many there were. */
+  dropped: string[];
+  droppedCount: number;
+  /** Returned more than once (several sources, same id or title). */
+  repeated: number;
+  /** Already in the topic, for a saved one. */
+  known: number;
+  /** What a scan would add, newest first (the first of them) and how many there are. */
+  newItems: NewItemPreview[];
+  newCount: number;
+  /** The earliest publication date asked for, "YYYY-MM-DD". */
+  since: string;
+  /** What one quick triage has cost lately, if known. */
+  triageCostUsd: number | null;
+}
+
+export interface SourceTest {
+  kind: string;
+  label: string;
+  found: number;
+  error: string | null;
+}
+
+/** One item of a topic test with the triage it would get. */
+export interface TriageSample {
+  externalId: string;
+  triage: Triage | null;
+  error: string | null;
+}
+
+/** A backup file: what it holds and when it was made. */
+export interface BackupInfo {
+  path: string;
+  /** Unix seconds. */
+  createdAt: number;
+  appVersion: string;
+  topics: number;
+  items: number;
+  documents: number;
+  withDocuments: boolean;
+  bytes: number;
 }
 
 export interface UpdateInfo {

@@ -44,7 +44,7 @@ export function ScheduleSection({ topic, set }: SectionProps) {
         <div>
           <Label>Look back</Label>
           <NumberInput value={topic.lookbackDays} min={1} max={365} suffix="days" onChange={(lookbackDays) => set({ lookbackDays })} className="w-32" />
-          <div className="mt-1 text-xs text-muted">How far back the first scan reaches. Later scans only pick up new items.</div>
+          <div className="mt-1 text-xs text-muted">Each scan collects what was published in this window. After Scout was closed for longer, the next scan reaches back to the last one, 60 days at most.</div>
         </div>
         <div>
           <Label>Results per source</Label>

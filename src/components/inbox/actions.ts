@@ -4,6 +4,7 @@
 import { open as openDialog, save } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
+import { deepCostEstimate } from "../../hooks/useDeepCostHint";
 import { useUi } from "../../hooks/useUi";
 import { api, errMsg } from "../../lib/api";
 import { confirmDestructive } from "../forms/confirm";
@@ -28,8 +29,22 @@ export function refreshItems() {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+/** From this many deep analyses started by hand on, Scout says what they cost and asks first. */
+const CONFIRM_SELECTED_ANALYSES = 5;
+
+/** "About $1.20 with <model>." for this many deep analyses, when the price is known. */
+async function deepCostNote(count: number): Promise<string> {
+  const cost = await deepCostEstimate(count);
+  return cost ? ` ${cost}, if each has a full document.` : "";
+}
+
 export async function analyzeItems(ids: ItemId[]) {
   if (!ids.length) return;
+  if (ids.length >= CONFIRM_SELECTED_ANALYSES) {
+    const cost = await deepCostNote(ids.length);
+    const ask = `Run the deep analysis for ${ids.length} items? Each one reads a full document with your deep analysis model.${cost}`;
+    if (!(await confirmDestructive(ask, "Analyze them all?", "Analyze"))) return;
+  }
   const ok = await attempt(() => api.analyzeItems(ids));
   if (ok !== undefined) toast(`Analyzing ${plural(ids.length, "item")}`, { description: "Results appear as each one finishes." });
 }
@@ -58,7 +73,8 @@ export async function runUnfinished(topicId: TopicId | null) {
       plan.analyze > 0 ? `the deep analysis for ${plural(plan.analyze, "item")} (each reads a full document with your deep analysis model)` : "",
       plan.triage > 0 ? `the quick triage for ${plural(plan.triage, "item")}` : "",
     ].filter(Boolean);
-    if (!(await confirmDestructive(`Run ${what.join(" and ")}?`, "Run them all?", "Run"))) return;
+    const cost = plan.analyze > 0 ? await deepCostNote(plan.analyze) : "";
+    if (!(await confirmDestructive(`Run ${what.join(" and ")}?${cost}`, "Run them all?", "Run"))) return;
   }
   const run = await attempt(() => api.runUnfinishedItems(topicId, false));
   if (!run) return;
@@ -121,13 +137,14 @@ export async function setStarred(ids: ItemId[], starred: boolean) {
   if (ok !== undefined) refreshItems();
 }
 
-/** Thumbs up / down (null clears). A thumbs down offers to archive, like archiving offers undo. */
-export async function setFeedback(ids: ItemId[], feedback: Feedback | null) {
+/** Thumbs up / down (null clears). A thumbs down offers to archive, like archiving offers undo;
+ *  `quiet` leaves that out, for a caller that archives itself. */
+export async function setFeedback(ids: ItemId[], feedback: Feedback | null, quiet = false) {
   if (!ids.length) return;
   const ok = await attempt(() => api.setFeedback(ids, feedback));
   if (ok === undefined) return;
   refreshItems();
-  if (feedback === "down") {
+  if (feedback === "down" && !quiet) {
     toast("Marked not relevant", {
       description: "Scout uses this to calibrate future scores.",
       action: { label: "Archive", onClick: () => void setStatus(ids, "archived") },
@@ -135,8 +152,32 @@ export async function setFeedback(ids: ItemId[], feedback: Feedback | null) {
   }
 }
 
+/** "Not relevant" and out of the way in one go (the N key): thumbs down, then archive. */
+export async function dismissItems(ids: ItemId[]) {
+  if (!ids.length) return;
+  const ok = await attempt(() => api.setFeedback(ids, "down"));
+  if (ok === undefined) return;
+  const archived = await attempt(() => api.setItemsStatus(ids, "archived"));
+  refreshItems();
+  if (archived === undefined) return;
+  toast(`Marked ${ids.length === 1 ? "it" : plural(ids.length, "item")} not relevant and archived`, {
+    description: "Scout uses this to calibrate future scores.",
+    action: {
+      label: "Undo",
+      onClick: () => void attempt(() => api.setFeedback(ids, null)).then(() => setStatus(ids, "read", true)),
+    },
+  });
+}
+
+/** Deletes items for good, after asking: there is no undo, and scans don't bring them back. */
 export async function deleteItems(ids: ItemId[]) {
   if (!ids.length) return;
+  const one = ids.length === 1;
+  const ask =
+    `Delete ${one ? "this item" : `these ${ids.length} items`}? ` +
+    `${one ? "Its" : "Their"} scores, analysis, questions and downloaded document are removed, and scans won't bring ${one ? "it" : "them"} back. ` +
+    `To only clear ${one ? "it" : "them"} out of the way, archive instead.`;
+  if (!(await confirmDestructive(ask, one ? "Delete item?" : `Delete ${ids.length} items?`))) return;
   const ok = await attempt(() => api.deleteItems(ids));
   if (ok === undefined) return;
   const s = useApp.getState();
@@ -356,9 +397,53 @@ export async function stopScan() {
   await attempt(() => api.stopScan());
 }
 
+/** From this many unread items on, marking all read asks first: it can't be undone. */
+const CONFIRM_MARK_READ = 50;
+
 export async function markAllRead(topicId: TopicId | null) {
+  const s = useApp.getState();
+  const unread = s.stats.filter((x) => topicId == null || x.topicId === topicId);
+  const count = unread.reduce((n, x) => n + x.unread, 0);
+  if (count === 0) {
+    toast("Nothing unread here");
+    return;
+  }
+  // Everything at once, or a lot: one click should not wipe out what was still to read.
+  const everywhere = topicId == null && unread.filter((x) => x.unread > 0).length > 1;
+  if (everywhere || count >= CONFIRM_MARK_READ) {
+    const where = topicId == null ? (everywhere ? " in every topic and My papers" : "") : ` in ${placeOf(s, topicId)?.name ?? "this topic"}`;
+    if (!(await confirmDestructive(`Mark ${plural(count, "unread item")}${where} as read? This can't be undone.`, "Mark all read?", "Mark read"))) return;
+  }
   const ok = await attempt(() => api.markAllRead(topicId));
-  if (ok !== undefined) refreshItems();
+  if (ok === undefined) return;
+  refreshItems();
+  toast(`Marked ${plural(count, "item")} read`);
+}
+
+/** Opens the topic editor on a copy of a topic. Nothing is saved until the reader does. */
+export async function duplicateTopic(topicId: TopicId) {
+  if (!(await canLeaveEditor())) return;
+  const copy = await attempt(() => api.duplicateTopic(topicId));
+  if (!copy) return;
+  useApp.getState().startTopicDraft(copy);
+  toast("Copy ready to review", { description: "It is created, and first scanned, when you save it." });
+}
+
+/** Opens the topic editor on a topic read from a file or pasted. Nothing is saved until the reader does. */
+export async function openImportedTopic(topic: Topic) {
+  if (!(await canLeaveEditor())) return;
+  useApp.getState().startTopicDraft(topic);
+  toast.success("Imported. Review and create it.", { description: "It is first scanned when you create it." });
+}
+
+/** Pauses or resumes the scans Scout starts on its own. Scans started by hand still run. */
+export async function setScansPaused(paused: boolean) {
+  const ok = await attempt(() => api.setScansPaused(paused));
+  if (ok === undefined) return;
+  toast(paused ? "Scheduled scans paused" : "Scheduled scans resumed", {
+    description: paused ? "Topics are scanned only when you start a scan." : undefined,
+    action: paused ? { label: "Resume", onClick: () => void setScansPaused(false) } : undefined,
+  });
 }
 
 /** Save a topic's setup (no items or secrets) as a JSON file. */

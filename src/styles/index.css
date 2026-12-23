@@ -21,16 +21,18 @@
   --color-border: #e4e4e9;
   --color-border-strong: #d1d1d8;
   --color-fg: #17171c;
-  --color-muted: #6b6b78;
-  --color-faint: #9b9ba8;
+  --color-muted: #5c5c68;
+  /* The lightest text still carries dates, counts and hints: 4.5:1 on the surfaces. */
+  --color-faint: #71717e;
 
   /* Brand is monochrome: the accent is ink (near-black in light, near-white in dark). */
   --color-accent: #18181b;
   --color-accent-fg: #ffffff;
   --color-accent-soft: #ececef;
 
-  --color-good: #16a34a;
-  --color-warn: #d97706;
+  /* Dark enough to read as text (scores) on white, not only as dots and bars. */
+  --color-good: #15803d;
+  --color-warn: #b45309;
   --color-bad: #dc2626;
   --color-info: #0284c7;
 
@@ -70,7 +72,7 @@
   --color-border-strong: #34343f;
   --color-fg: #ececf1;
   --color-muted: #9a9aa8;
-  --color-faint: #6a6a78;
+  --color-faint: #858594;
 
   --color-accent: #f4f4f5;
   --color-accent-fg: #0e0e12;

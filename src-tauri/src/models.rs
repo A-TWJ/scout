@@ -362,6 +362,48 @@ pub struct Item {
     pub zotero_key: Option<String>,
 }
 
+/// What a topic would find if it were scanned now (nothing is stored).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TopicTest {
+    /// One line per enabled source, in the topic's order.
+    pub sources: Vec<SourceTest>,
+    /// Everything the sources returned.
+    pub fetched: u32,
+    /// Titles dropped by the excluded keywords (the first of them) and how many there were.
+    pub dropped: Vec<String>,
+    pub dropped_count: u32,
+    /// Returned more than once (several sources, same id or title).
+    pub repeated: u32,
+    /// Already in the topic, for a saved one.
+    pub known: u32,
+    /// What a scan would add, newest first (the first of them) and how many there are.
+    pub new_items: Vec<NewItem>,
+    pub new_count: u32,
+    /// The earliest publication date asked for, "YYYY-MM-DD".
+    pub since: String,
+    /// What one quick triage has cost lately on the provider that does them, if known.
+    pub triage_cost_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SourceTest {
+    pub kind: String,
+    pub label: String,
+    pub found: u32,
+    pub error: Option<String>,
+}
+
+/// One item of a topic test with the triage it would get.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TriageSample {
+    pub external_id: String,
+    pub triage: Option<Triage>,
+    pub error: Option<String>,
+}
+
 /// Another source's report of the same work or story.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -504,8 +546,13 @@ pub struct TopicSuggestion {
 pub struct Usage {
     pub provider: String,
     pub model: String,
+    /// All input tokens, the cached ones included.
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// Input tokens read from the provider's prompt cache, billed at a fraction of the price.
+    pub cache_read_tokens: u64,
+    /// Input tokens written to the prompt cache, billed a little above the price.
+    pub cache_write_tokens: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -995,6 +1042,8 @@ pub struct Settings {
     /// Empty = <data dir>/documents.
     pub download_dir: String,
     pub active_provider: Option<String>,
+    /// The provider for quick triage and citation graph scoring. None = the active one.
+    pub triage_provider: Option<String>,
     /// Parallel AI requests.
     pub ai_concurrency: u8,
     pub quiet_hours: QuietHours,
@@ -1006,6 +1055,11 @@ pub struct Settings {
     pub beta_updates: bool,
     /// Monthly AI spend warning in USD. 0 = off.
     pub monthly_budget_usd: f64,
+    /// Once the budget is reached, scans stop scoring and analyzing on their own until next
+    /// month. What the reader starts by hand still runs.
+    pub budget_stops_scans: bool,
+    /// Ask Unpaywall for an open-access PDF when an item with a DOI has none. Needs the contact email.
+    pub open_access_lookup: bool,
     pub onboarding_done: bool,
     pub zotero: ZoteroSettings,
 }
@@ -1020,6 +1074,7 @@ impl Default for Settings {
             contact_email: String::new(),
             download_dir: String::new(),
             active_provider: None,
+            triage_provider: None,
             ai_concurrency: 3,
             quiet_hours: QuietHours { enabled: false, start: "22:00".into(), end: "07:00".into() },
             max_notifications_per_hour: 20,
@@ -1027,6 +1082,8 @@ impl Default for Settings {
             check_updates: true,
             beta_updates: false,
             monthly_budget_usd: 0.0,
+            budget_stops_scans: false,
+            open_access_lookup: true,
             onboarding_done: false,
             zotero: ZoteroSettings::default(),
         }
@@ -1114,6 +1171,10 @@ pub struct ScanStatus {
     pub busy_items: Vec<ItemId>,
     /// Unix seconds of the next scheduled scan of any topic.
     pub next_scan_at: Option<i64>,
+    /// Scheduled scans are paused.
+    pub paused: bool,
+    /// AI spend since the start of the month.
+    pub month_cost_usd: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1147,6 +1208,27 @@ pub struct UsageSummary {
     pub by_model: Vec<UsageRow>,
     /// label = "YYYY-MM-DD"
     pub by_day: Vec<UsageRow>,
+    /// By kind of work: triage, deep analysis, questions...
+    pub by_kind: Vec<UsageRow>,
+    /// Spend since the start of the calendar month, whatever `days` is.
+    pub month_cost_usd: f64,
+}
+
+/// A backup file: what it holds and when it was made.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BackupInfo {
+    pub path: String,
+    /// Unix seconds.
+    pub created_at: i64,
+    /// The Scout version that wrote it.
+    pub app_version: String,
+    pub topics: u32,
+    pub items: u32,
+    pub documents: u32,
+    pub with_documents: bool,
+    /// Size of the file.
+    pub bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

@@ -5,12 +5,17 @@ use std::sync::Arc;
 use anyhow::{anyhow, bail, Result};
 
 use super::app::{now, Core};
-use super::db::{config, items, topics};
-use super::{export, follow, papers, providers, scheduler};
+use super::db::{config, items, topics, usage};
+use super::{export, follow, papers, pipeline, providers, scheduler};
 use crate::models::{
-    LibrarySettings, Paper, PaperRef, SourceInfo, Topic, TopicFromPaper, TopicId, TopicKind, TopicSuggestion,
-    LIBRARY_NAME,
+    Item, LibrarySettings, NewItem, Paper, PaperRef, SourceInfo, SourceTest, Topic, TopicFromPaper, TopicId, TopicKind,
+    TopicSuggestion, TopicTest, TriageSample, LIBRARY_NAME,
 };
+
+/// Titles a topic test lists, of what it would add and of what the exclusions drop.
+const TEST_LISTED: usize = 40;
+/// Items a topic test scores at most.
+pub const TEST_SCORED: usize = 5;
 
 /// Reactions needed before suggesting changes to a topic.
 pub const MIN_FEEDBACK_FOR_SUGGESTIONS: usize = 5;
@@ -324,9 +329,142 @@ pub async fn export(core: &Arc<Core>, id: TopicId) -> Result<String> {
     export::topic_to_json(&t)
 }
 
+/// A topic read from an export, as a draft for the editor: nothing is saved or scanned until
+/// the reader has looked at it. It notifies where a new topic would.
 pub async fn import(core: &Arc<Core>, json: &str) -> Result<Topic> {
-    let t = export::topic_from_json(json)?;
-    save(core, t).await
+    let mut t = export::topic_from_json(json)?;
+    t.kind = TopicKind::Topic;
+    t.notify.channel_ids = template(core).await?.notify.channel_ids;
+    Ok(t)
+}
+
+/// A copy of a topic as a draft for the editor (not saved): everything but its items.
+pub async fn duplicate(core: &Arc<Core>, id: TopicId) -> Result<Topic> {
+    let mut t = core.db.call(move |c| topics::require(c, id)).await?;
+    if t.is_library() {
+        bail!("{LIBRARY_NAME} isn't a topic: there is nothing to copy.");
+    }
+    t.id = 0;
+    t.created_at = 0;
+    t.last_scan = None;
+    t.name = format!("{} (copy)", t.name);
+    for s in &mut t.sources {
+        s.id.clear();
+    }
+    Ok(t)
+}
+
+/// What the topic, as it stands in the editor, would find if scanned now: every enabled source
+/// is asked, with the topic's own look-back, limits and exclusions. Nothing is stored and no
+/// AI is used.
+pub async fn test(core: &Arc<Core>, topic: Topic) -> Result<TopicTest> {
+    let topic = normalize(topic)?;
+    if !topic.sources.iter().any(|s| s.enabled) {
+        bail!("Turn on at least one source first.");
+    }
+    let since = pipeline::collect_since(chrono::Local::now().date_naive(), topic.lookback_days, None);
+    let mut out = TopicTest { since: since.to_string(), ..Default::default() };
+    let mut all: Vec<NewItem> = vec![];
+    for (src, r) in pipeline::collect(core, &topic, since, || {}).await {
+        let label = if src.label.is_empty() { src.kind.clone() } else { src.label };
+        let (found, error) = match r {
+            Ok(list) => {
+                let n = list.len() as u32;
+                all.extend(list);
+                (n, None)
+            }
+            Err(e) => (0, Some(format!("{e:#}"))),
+        };
+        out.sources.push(SourceTest { kind: src.kind, label, found, error });
+    }
+    out.fetched = all.len() as u32;
+
+    let (kept, dropped) = pipeline::split_excluded(all, &topic.excluded_keywords);
+    out.dropped_count = dropped.len() as u32;
+    out.dropped = dropped.into_iter().take(TEST_LISTED).map(|d| d.title.trim().to_string()).collect();
+
+    // The same work from two sources becomes one item in a scan.
+    let (mut ids, mut titles) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+    let mut unique: Vec<NewItem> = vec![];
+    for n in kept {
+        let (new_id, new_title) = (
+            ids.insert(n.external_id.trim().to_string()),
+            titles.insert(items::title_key(&n.title, n.external_id.trim())),
+        );
+        if new_id && new_title && !n.external_id.trim().is_empty() && !n.title.trim().is_empty() {
+            unique.push(n);
+        } else {
+            out.repeated += 1;
+        }
+    }
+
+    let tid = topic.id;
+    let (known, triage_cost) = core
+        .db
+        .call(move |c| {
+            let mut known = std::collections::HashSet::new();
+            if tid != 0 {
+                for n in &unique {
+                    if items::primary_of(c, tid, n)?.is_some() {
+                        known.insert(n.external_id.clone());
+                    }
+                }
+            }
+            unique.retain(|n| !known.contains(&n.external_id));
+            Ok(((known.len() as u32, unique), usage::triage_cost(c, now())?))
+        })
+        .await?;
+    let (known, mut new_items) = known;
+    out.known = known;
+    out.triage_cost_usd = triage_cost;
+    new_items.sort_by(|a, b| b.published.cmp(&a.published));
+    out.new_count = new_items.len() as u32;
+    new_items.truncate(TEST_LISTED);
+    out.new_items = new_items;
+    Ok(out)
+}
+
+/// The quick triage a few items of a topic test would get, with the topic as it stands in the
+/// editor. Costs what triaging them costs; nothing is stored but the usage.
+pub async fn test_triage(core: &Arc<Core>, topic: Topic, sample: Vec<NewItem>) -> Result<Vec<TriageSample>> {
+    let topic = normalize(topic)?;
+    let client = providers::client(core, providers::Job::Triage).await?;
+    let tid = topic.id;
+    let feedback = match tid {
+        0 => vec![],
+        _ => super::jobs::feedback_examples(core, tid).await,
+    };
+    let (client, topic, feedback) = (&client, &topic, &feedback);
+    let scored = sample.into_iter().take(TEST_SCORED).map(|n| async move {
+        let item = Item {
+            external_id: n.external_id.clone(),
+            source_kind: n.source_kind,
+            source_label: n.source_label,
+            title: n.title,
+            authors: n.authors,
+            abstract_text: n.abstract_text,
+            venue: n.venue,
+            url: n.url,
+            pdf_url: n.pdf_url,
+            published: n.published,
+            ..Default::default()
+        };
+        let _permit = core.ai_limit.acquire().await;
+        let call = ai::triage(client, topic, feedback, &item);
+        let res = match tokio::time::timeout(super::jobs::TRIAGE_TIMEOUT, call).await {
+            Ok(r) => r,
+            Err(_) => Err(anyhow!("no answer within {} s", super::jobs::TRIAGE_TIMEOUT.as_secs())),
+        };
+        match res {
+            Ok(t) => {
+                let on = Some(tid).filter(|id| *id != 0);
+                providers::record_usage(core, on, &client.config, "triage", &t.usage).await;
+                TriageSample { external_id: n.external_id, triage: Some(t), error: None }
+            }
+            Err(e) => TriageSample { external_id: n.external_id, triage: None, error: Some(format!("{e:#}")) },
+        }
+    });
+    Ok(futures::future::join_all(scored).await)
 }
 
 #[cfg(test)]

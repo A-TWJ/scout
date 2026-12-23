@@ -1,17 +1,19 @@
 import * as DM from "@radix-ui/react-dropdown-menu";
-import { Archive, Circle, CircleDot, Download, FolderInput, Gauge, Sparkles, Star, X } from "lucide-react";
+import { Archive, Circle, CircleDot, Download, FolderInput, Gauge, Sparkles, Star, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { usePlaces } from "../../lib/store";
 import type { ItemRow } from "../../lib/types";
 import { menuContent, menuItem, menuLabel } from "../layout/menu";
 import { Tip } from "../ui";
-import { analyzeItems, moveItems, setStarred, setStatus, triageItems } from "./actions";
+import { analyzeItems, deleteItems, moveItems, setFeedback, setStarred, setStatus, triageItems } from "./actions";
 import { ExportMenu } from "./ExportMenu";
 
 /** Floating action bar shown while several items are selected. */
 export function BatchBar({ targets, onClear }: { targets: ItemRow[]; onClear: () => void }) {
   const ids = targets.map((r) => r.id);
   const allStarred = targets.every((r) => r.starred);
+  const allUseful = targets.every((r) => r.feedback === "up");
+  const allIrrelevant = targets.every((r) => r.feedback === "down");
   const all = usePlaces();
   const elsewhere = all.filter((t) => targets.some((r) => r.topicId !== t.id));
   return (
@@ -33,6 +35,12 @@ export function BatchBar({ targets, onClear }: { targets: ItemRow[]; onClear: ()
         </BarButton>
         <BarButton label={allStarred ? "Unstar" : "Star"} onClick={() => void setStarred(ids, !allStarred)}>
           <Star size={14} fill={allStarred ? "currentColor" : "none"} />
+        </BarButton>
+        <BarButton label={allUseful ? "Remove “Useful”" : "Useful"} onClick={() => void setFeedback(ids, allUseful ? null : "up")}>
+          <ThumbsUp size={14} fill={allUseful ? "currentColor" : "none"} />
+        </BarButton>
+        <BarButton label={allIrrelevant ? "Remove “Not relevant”" : "Not relevant"} onClick={() => void setFeedback(ids, allIrrelevant ? null : "down")}>
+          <ThumbsDown size={14} fill={allIrrelevant ? "currentColor" : "none"} />
         </BarButton>
         <BarButton label="Archive" onClick={() => void setStatus(ids, "archived")}>
           <Archive size={14} />
@@ -62,6 +70,9 @@ export function BatchBar({ targets, onClear }: { targets: ItemRow[]; onClear: ()
             <Download size={14} /> Export
           </button>
         </ExportMenu>
+        <BarButton label="Delete…" onClick={() => void deleteItems(ids)}>
+          <Trash2 size={14} />
+        </BarButton>
         <span className="mx-0.5 h-4 w-px bg-border" />
         <BarButton label="Clear selection (Esc)" onClick={onClear}>
           <X size={14} />

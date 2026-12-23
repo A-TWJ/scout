@@ -1,9 +1,9 @@
 import * as CM from "@radix-ui/react-context-menu";
-import { CheckCheck, Download, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { CheckCheck, Copy, Download, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useApp } from "../../lib/store";
 import type { Topic } from "../../lib/types";
-import { deleteTopic, exportTopic, markAllRead, scanNow } from "../inbox/actions";
+import { deleteTopic, duplicateTopic, exportTopic, markAllRead, scanNow } from "../inbox/actions";
 import { Button, Dialog, Spinner, cx } from "../ui";
 import { menuContent, menuItem, menuItemDanger, menuSeparator } from "./menu";
 
@@ -52,6 +52,9 @@ export function TopicRow({ topic, unread, active, scanning }: { topic: Topic; un
             </CM.Item>
             <CM.Item className={menuItem} disabled={unread === 0} onSelect={() => void markAllRead(topic.id)}>
               <CheckCheck size={14} /> Mark all read
+            </CM.Item>
+            <CM.Item className={menuItem} onSelect={() => void duplicateTopic(topic.id)}>
+              <Copy size={14} /> Duplicate topic
             </CM.Item>
             <CM.Item className={menuItem} onSelect={() => void exportTopic(topic.id)}>
               <Download size={14} /> Export topic

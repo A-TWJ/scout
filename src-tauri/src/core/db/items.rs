@@ -175,7 +175,7 @@ pub fn insert_new(c: &mut Connection, topic_id: TopicId, items: &[NewItem], now:
             if ext.is_empty() || n.title.trim().is_empty() {
                 continue;
             }
-            // The reader moved it out of this topic: a scan does not bring it back.
+            // The reader moved it out of this topic or deleted it: a scan does not bring it back.
             if moved_out.query_row(params![topic_id, ext, title_key(&n.title, ext)], |r| r.get::<_, bool>(0))? {
                 continue;
             }
@@ -606,6 +606,27 @@ fn clip(s: &str, max: usize) -> String {
     format!("{}…", cut.trim_end())
 }
 
+/// Records that the reader took the items matching `scope` (a WHERE clause over `items`) out of
+/// their topic, so its scans don't bring them back: under every id its sources gave them (a
+/// copy's "<id>@<kind>" is stored without the kind).
+fn remember_removed(c: &Connection, scope: &str, params: impl rusqlite::Params) -> Result<()> {
+    c.execute(
+        &format!(
+            "INSERT OR IGNORE INTO moved_out (topic_id, external_id, title_key)
+             SELECT topic_id,
+                    CASE WHEN external_id LIKE '%@' || source_kind
+                         THEN substr(external_id, 1, length(external_id) - length(source_kind) - 1)
+                         ELSE external_id END,
+                    CASE WHEN title_key LIKE 'copy:%' OR title_key LIKE 'id:%' THEN '' ELSE title_key END
+             FROM items WHERE {scope}"
+        ),
+        params,
+    )?;
+    Ok(())
+}
+
+/// Deletes items with the copies shown under them, and returns their documents. Their topic's
+/// scans don't bring them back; adding one by hand does (see [`forget_moved`]).
 pub fn delete(c: &Connection, ids: &[ItemId]) -> Result<Vec<String>> {
     if ids.is_empty() {
         return Ok(vec![]);
@@ -613,6 +634,7 @@ pub fn delete(c: &Connection, ids: &[ItemId]) -> Result<Vec<String>> {
     let list = in_list(ids);
     let mut st = c.prepare(&format!("SELECT doc_path FROM items WHERE id IN ({list}) AND doc_path IS NOT NULL"))?;
     let docs = st.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    remember_removed(c, &format!("id IN ({list}) OR duplicate_of IN ({list})"), [])?;
     c.execute(&format!("DELETE FROM items WHERE id IN ({list})"), [])?;
     Ok(docs)
 }
@@ -660,7 +682,7 @@ pub fn unfinished(
     Ok(rows)
 }
 
-/// Lets a topic take an item (again) that was moved out of it before: the reader is adding it.
+/// Lets a topic take an item (again) that was moved out of it or deleted before: the reader is adding it.
 pub fn forget_moved(c: &Connection, topic_id: TopicId, n: &NewItem) -> Result<()> {
     let ext = n.external_id.trim();
     c.execute(
@@ -695,18 +717,8 @@ pub fn move_to(c: &mut Connection, ids: &[ItemId], dest: TopicId) -> Result<(Vec
             already_there += 1;
             continue;
         }
-        // The topic it leaves must not find it again with its next scan, under any of the ids
-        // its sources gave it (a copy's "<id>@<kind>" is stored without the kind).
-        tx.execute(
-            "INSERT OR IGNORE INTO moved_out (topic_id, external_id, title_key)
-             SELECT topic_id,
-                    CASE WHEN external_id LIKE '%@' || source_kind
-                         THEN substr(external_id, 1, length(external_id) - length(source_kind) - 1)
-                         ELSE external_id END,
-                    CASE WHEN title_key LIKE 'copy:%' OR title_key LIKE 'id:%' THEN '' ELSE title_key END
-             FROM items WHERE id = ?1 OR duplicate_of = ?1",
-            [primary],
-        )?;
+        // The topic it leaves must not find it again with its next scan.
+        remember_removed(&tx, "id = ?1 OR duplicate_of = ?1", [primary])?;
         tx.execute("UPDATE items SET topic_id = ?2 WHERE id = ?1 OR duplicate_of = ?1", params![primary, dest])?;
         // ...and the place it comes (back) to takes it.
         tx.execute(

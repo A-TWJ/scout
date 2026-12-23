@@ -142,6 +142,9 @@ pub fn run(minimized: bool) {
             commands::import_topic,
             commands::export_topic_file,
             commands::import_topic_file,
+            commands::duplicate_topic,
+            commands::test_topic,
+            commands::test_topic_triage,
             commands::list_source_kinds,
             commands::preview_source,
             commands::source_keys_stored,
@@ -184,6 +187,7 @@ pub fn run(minimized: bool) {
             commands::scan_now,
             commands::stop_scan,
             commands::scan_status,
+            commands::set_scans_paused,
             commands::get_logs,
             commands::clear_logs,
             commands::list_providers,
@@ -203,6 +207,9 @@ pub fn run(minimized: bool) {
             commands::usage_summary,
             commands::check_updates,
             commands::prepare_update,
+            commands::create_backup,
+            commands::inspect_backup,
+            commands::restore_backup,
             commands::data_dir,
             commands::app_version,
         ])
@@ -231,6 +238,18 @@ pub fn cli_scan(topic: Option<TopicId>) -> i32 {
     let Some(rt) = cli_runtime() else { return 1 };
     match rt.block_on(crate::core::console::scan(topic)) {
         Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            1
+        }
+    }
+}
+
+/// `scout backup <file>`: writes a backup, returns the exit code.
+pub fn cli_backup(file: std::path::PathBuf, with_documents: bool) -> i32 {
+    let Some(rt) = cli_runtime() else { return 1 };
+    match rt.block_on(crate::core::console::backup(file, with_documents)) {
+        Ok(()) => 0,
         Err(e) => {
             eprintln!("error: {e:#}");
             1

@@ -56,7 +56,7 @@ export function BasicsSection({ topic, set }: SectionProps) {
           value={topic.description}
           rows={2}
           className="min-h-0"
-          placeholder="A short note for yourself about what this topic covers."
+          placeholder="What this topic covers, in a sentence. The AI reads this: it scores items as an expert in it."
           onChange={(e) => set({ description: e.target.value })}
         />
       </div>

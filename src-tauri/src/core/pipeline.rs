@@ -7,11 +7,11 @@ use anyhow::Result;
 use futures::stream::{self, StreamExt};
 
 use super::app::{now, Core};
-use super::db::{items, topics};
+use super::db::{config, items, topics};
 use super::jobs::{analyze_one, feedback_examples, triage_one, ChangeThrottle};
 use super::{dispatch, docs, providers};
 
-use crate::models::{DownloadPolicy, Item, ItemId, NewItem, Topic, TopicId};
+use crate::models::{DownloadPolicy, Item, ItemId, NewItem, SourceConfig, Topic, TopicId};
 use crate::sources::{self, FetchCtx};
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(180);
@@ -22,6 +22,29 @@ const AUTO_RETRIES: u32 = 3;
 const AUTO_ANALYSIS_RETRIES: u32 = 2;
 /// Unfinished items of earlier scans one scan takes on.
 const AUTO_RETRY_ITEMS: u32 = 50;
+/// How far back a scan reaches to catch up on what was published while Scout was not scanning.
+const MAX_CATCH_UP_DAYS: i64 = 60;
+
+/// Where the time up to which a topic's scans have collected is kept.
+fn covered_key(topic: TopicId) -> String {
+    format!("scan_covered:{topic}")
+}
+
+/// The earliest publication date a scan collects: the topic's look-back window, reaching
+/// further back (to the day before the last scan that collected, `MAX_CATCH_UP_DAYS` at most)
+/// when Scout was closed or offline for longer than the window.
+pub fn collect_since(
+    today: chrono::NaiveDate,
+    lookback_days: u32,
+    covered: Option<chrono::NaiveDate>,
+) -> chrono::NaiveDate {
+    let days = chrono::Duration::days;
+    let window = today - days(lookback_days.max(1) as i64);
+    match covered {
+        Some(c) => window.min(c - days(1)).max(today - days(MAX_CATCH_UP_DAYS.max(lookback_days as i64))),
+        None => window,
+    }
+}
 
 #[derive(Debug, Default, Clone)]
 pub struct ScanReport {
@@ -34,30 +57,74 @@ pub struct ScanReport {
     pub analyzed: usize,
     pub failed_sources: usize,
     pub cancelled: bool,
+    /// At least one source answered: what was published up to now has been collected.
+    pub collected: bool,
 }
 
-/// Drops items whose title or abstract contains an excluded keyword (case-insensitive).
-pub fn drop_excluded(items: Vec<NewItem>, excluded: &[String]) -> Vec<NewItem> {
+/// Whether lowercase `hay` has lowercase `keyword` as a whole word or phrase. A plural ending
+/// ("s", "es") still counts, and a keyword ending in `*` matches every word that starts with
+/// it. A keyword without ASCII letters or digits matches anywhere: text in scripts that do not
+/// put spaces between words cannot be split into words here.
+pub fn has_keyword(hay: &str, keyword: &str) -> bool {
+    let (word, any_ending) = match keyword.strip_suffix('*') {
+        Some(stem) => (stem.trim_end(), true),
+        None => (keyword, false),
+    };
+    if word.is_empty() {
+        return false;
+    }
+    if !word.chars().any(|c| c.is_ascii_alphanumeric()) {
+        return hay.contains(word);
+    }
+    let in_word = |c: char| c.is_alphanumeric();
+    let ends_here = |rest: &str| !rest.starts_with(in_word);
+    let mut from = 0;
+    while let Some(at) = hay[from..].find(word) {
+        let (start, end) = (from + at, from + at + word.len());
+        let starts_ok = !word.starts_with(in_word) || !hay[..start].ends_with(in_word);
+        let rest = &hay[end..];
+        let ends_ok = any_ending
+            || !word.ends_with(in_word)
+            || ends_here(rest)
+            || ["es", "s"].iter().any(|plural| rest.strip_prefix(plural).is_some_and(ends_here));
+        if starts_ok && ends_ok {
+            return true;
+        }
+        from = start + hay[start..].chars().next().map_or(1, char::len_utf8);
+    }
+    false
+}
+
+/// Splits items into those kept and those dropped because their title or abstract has an
+/// excluded keyword (see [`has_keyword`]; case-insensitive).
+pub fn split_excluded(items: Vec<NewItem>, excluded: &[String]) -> (Vec<NewItem>, Vec<NewItem>) {
     let words: Vec<String> = excluded.iter().map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()).collect();
     if words.is_empty() {
-        return items;
+        return (items, vec![]);
     }
-    items
-        .into_iter()
-        .filter(|it| {
-            let hay = format!("{}\n{}", it.title, it.abstract_text).to_lowercase();
-            !words.iter().any(|w| hay.contains(w.as_str()))
-        })
-        .collect()
+    items.into_iter().partition(|it| {
+        let hay = format!("{}\n{}", it.title, it.abstract_text).to_lowercase();
+        !words.iter().any(|w| has_keyword(&hay, w))
+    })
 }
 
 pub async fn scan_topic(core: &Arc<Core>, topic_id: TopicId) -> Result<ScanReport> {
     let topic = core.db.call(move |c| topics::require(c, topic_id)).await?;
     let started = Instant::now();
     core.info(Some(topic_id), format!("Scan started: {}", topic.name));
+    let began = now();
     let res = run(core, &topic).await;
     // Even a failed or stopped scan counts, so a broken source does not cause a retry loop.
-    let _ = core.db.call(move |c| topics::set_last_scan(c, topic_id, now())).await;
+    let collected = res.as_ref().is_ok_and(|r| r.collected);
+    let _ = core
+        .db
+        .call(move |c| {
+            if collected {
+                config::set_meta(c, &covered_key(topic_id), &began.to_string())?;
+            }
+            topics::set_last_scan(c, topic_id, now())
+        })
+        .await;
     core.status.scan_finished();
     core.sink.items_changed(Some(topic_id));
     match &res {
@@ -85,6 +152,39 @@ pub async fn scan_topic(core: &Arc<Core>, topic_id: TopicId) -> Result<ScanRepor
     res
 }
 
+/// Asks every enabled source of the topic, all at once, for what was published since `since`.
+/// `answered` is called as each one comes back. One result per source, in the topic's order.
+pub async fn collect(
+    core: &Arc<Core>,
+    topic: &Topic,
+    since: chrono::NaiveDate,
+    answered: impl Fn(),
+) -> Vec<(SourceConfig, Result<Vec<NewItem>>)> {
+    let settings = core.settings();
+    let ctx = FetchCtx {
+        http: core.http.clone(),
+        since,
+        max_results: topic.max_results_per_source.max(1),
+        keywords: topic.keywords.iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect(),
+        contact_email: Some(settings.contact_email.clone()).filter(|e| !e.is_empty()),
+        api_keys: super::source_keys::load(core).await,
+        // A topic being tested before it is saved has no id to log under.
+        log: core.log_fn(Some(topic.id).filter(|id| *id != 0)),
+    };
+    let fetches = topic.sources.iter().filter(|s| s.enabled).map(|src| {
+        let (ctx, answered) = (&ctx, &answered);
+        async move {
+            let r = match tokio::time::timeout(FETCH_TIMEOUT, sources::fetch(&src.kind, ctx, &src.params)).await {
+                Ok(r) => r,
+                Err(_) => Err(anyhow::anyhow!("timed out after {} s", FETCH_TIMEOUT.as_secs())),
+            };
+            answered();
+            (src.clone(), r)
+        }
+    });
+    futures::future::join_all(fetches).await
+}
+
 fn cancelled(core: &Core, report: &mut ScanReport) -> bool {
     if core.scheduler.is_cancelled() {
         report.cancelled = true;
@@ -95,38 +195,29 @@ fn cancelled(core: &Core, report: &mut ScanReport) -> bool {
 async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
     let mut report = ScanReport::default();
     let tid = topic.id;
-    let settings = core.settings();
 
     // ---- collect
-    let enabled: Vec<_> = topic.sources.iter().filter(|s| s.enabled).cloned().collect();
-    if enabled.is_empty() {
+    let enabled = topic.sources.iter().filter(|s| s.enabled).count();
+    if enabled == 0 {
         core.warn(Some(tid), "This topic has no enabled sources.");
         return Ok(report);
     }
-    core.status.scan_phase(tid, &topic.name, "collecting", enabled.len() as u32);
-    let since = chrono::Local::now().date_naive() - chrono::Duration::days(topic.lookback_days.max(1) as i64);
-    let ctx = FetchCtx {
-        http: core.http.clone(),
-        since,
-        max_results: topic.max_results_per_source.max(1),
-        keywords: topic.keywords.iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect(),
-        contact_email: Some(settings.contact_email.clone()).filter(|e| !e.is_empty()),
-        api_keys: super::source_keys::load(core).await,
-        log: core.log_fn(Some(tid)),
-    };
-    let fetches = enabled.iter().map(|src| {
-        let ctx = &ctx;
-        async move {
-            let r = match tokio::time::timeout(FETCH_TIMEOUT, sources::fetch(&src.kind, ctx, &src.params)).await {
-                Ok(r) => r,
-                Err(_) => Err(anyhow::anyhow!("timed out after {} s", FETCH_TIMEOUT.as_secs())),
-            };
-            core.status.scan_tick();
-            (src, r)
-        }
-    });
+    core.status.scan_phase(tid, &topic.name, "collecting", enabled as u32);
+    let covered = core.db.call(move |c| config::get_meta(c, &covered_key(tid))).await.ok().flatten();
+    let covered = covered
+        .and_then(|ts| ts.parse::<i64>().ok())
+        .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
+        .map(|t| t.with_timezone(&chrono::Local).date_naive());
+    let today = chrono::Local::now().date_naive();
+    let since = collect_since(today, topic.lookback_days, covered);
+    if since < collect_since(today, topic.lookback_days, None) {
+        core.info(
+            Some(tid),
+            format!("Catching up: collecting what was published since {since}, when this topic was last scanned."),
+        );
+    }
     let mut collected: Vec<NewItem> = vec![];
-    for (src, r) in futures::future::join_all(fetches).await {
+    for (src, r) in collect(core, topic, since, || core.status.scan_tick()).await {
         let label = if src.label.is_empty() { &src.kind } else { &src.label };
         match r {
             Ok(list) => {
@@ -143,10 +234,16 @@ async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
     if cancelled(core, &mut report) {
         return Ok(report);
     }
+    report.collected = report.failed_sources < enabled;
 
-    let kept = drop_excluded(collected, &topic.excluded_keywords);
-    if kept.len() < report.fetched {
-        core.info(Some(tid), format!("{} item(s) dropped by excluded keywords.", report.fetched - kept.len()));
+    let (kept, dropped) = split_excluded(collected, &topic.excluded_keywords);
+    if !dropped.is_empty() {
+        let titles: Vec<String> = dropped.iter().take(5).map(|d| format!("\"{}\"", d.title.trim())).collect();
+        let more = if dropped.len() > titles.len() { ", …" } else { "" };
+        core.info(
+            Some(tid),
+            format!("{} item(s) dropped by excluded keywords: {}{more}", dropped.len(), titles.join(", ")),
+        );
     }
     // Copies of the same work from other sources are linked to their primary here; only the
     // new primaries go on to triage, analysis and notification.
@@ -182,21 +279,29 @@ async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
     // New items and the ones scored late go on together: download, analysis, notification.
     let scored: Vec<ItemId> = new_ids.iter().chain(&retry_triage).copied().collect();
 
-    // ---- AI client (only if needed)
-    let client = if auto.auto_triage || auto.auto_analyze {
-        match providers::active_client(core).await {
-            Ok(c) => Some(c),
-            Err(e) => {
-                core.warn(Some(tid), format!("AI scoring skipped: {e:#}"));
-                None
-            }
-        }
-    } else {
-        None
+    // ---- AI clients (only if needed): one for triage, one for deep analysis
+    let allowed = match auto.auto_triage || auto.auto_analyze {
+        true => providers::scans_may_spend(core).await,
+        false => Ok(()),
     };
+    let client_for = |wanted: bool, job: providers::Job, what: &'static str| {
+        let allowed = allowed.as_ref().map_err(|e| anyhow::anyhow!("{e:#}"));
+        async move {
+            if !wanted {
+                return None;
+            }
+            let client = match allowed {
+                Ok(()) => providers::client(core, job).await,
+                Err(e) => Err(e),
+            };
+            client.map_err(|e| core.warn(Some(tid), format!("{what} skipped: {e:#}"))).ok()
+        }
+    };
+    let triage_client = client_for(auto.auto_triage, providers::Job::Triage, "AI scoring").await;
+    let deep_client = client_for(auto.auto_analyze, providers::Job::Deep, "Deep analysis").await;
 
     // ---- triage
-    if let (true, Some(client)) = (auto.auto_triage, &client) {
+    if let Some(client) = &triage_client {
         if cancelled(core, &mut report) {
             return Ok(report);
         }
@@ -252,7 +357,7 @@ async fn run(core: &Arc<Core>, topic: &Topic) -> Result<ScanReport> {
     }
 
     // ---- deep analysis
-    if let (true, Some(client)) = (auto.auto_analyze, &client) {
+    if let Some(client) = &deep_client {
         let candidates: Vec<ItemId> = fresh
             .iter()
             .filter(|it| it.analysis.is_none())
@@ -323,11 +428,45 @@ mod tests {
     #[test]
     fn excluded_keywords_are_dropped() {
         let mk = |t: &str, a: &str| NewItem { title: t.into(), abstract_text: a.into(), ..Default::default() };
-        let kept = drop_excluded(
+        let (kept, _) = split_excluded(
             vec![mk("A crypto token launch", ""), mk("New CPU", "uses Blockchain"), mk("Plain", "nothing")],
             &["Crypto".into(), " blockchain ".into(), "".into()],
         );
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].title, "Plain");
+    }
+
+    #[test]
+    fn excluded_keywords_match_whole_words() {
+        let hit = |hay: &str, word: &str| has_keyword(&hay.to_lowercase(), &word.to_lowercase());
+        assert!(hit("A crypto token", "crypto"));
+        assert!(hit("Crypto: a survey", "crypto"));
+        assert!(!hit("Applied cryptography", "crypto"), "not inside a longer word");
+        assert!(!hit("Microcrypto", "crypto"));
+        assert!(hit("Two blockchains compared", "blockchain"), "plural");
+        assert!(hit("Sandboxes in practice", "sandbox"), "plural with es");
+        assert!(!hit("Blockchainers", "blockchain"));
+        assert!(hit("Applied cryptography", "crypto*"), "a trailing * matches word beginnings");
+        assert!(!hit("Microcrypto", "crypto*"));
+        assert!(hit("The state of machine learning today", "machine learning"), "phrases");
+        assert!(!hit("machine learnings", "machine learn"));
+        assert!(hit("Uses C++ and Rust", "c++"), "symbols at the edge need no word boundary");
+        assert!(hit("新しい暗号資産の研究", "暗号資産"), "no word boundaries in such scripts");
+        assert!(!hit("anything", "*"));
+        let mk = |t: &str| NewItem { title: t.into(), ..Default::default() };
+        let (kept, dropped) = split_excluded(vec![mk("Cryptography"), mk("Crypto news")], &["crypto".into()]);
+        assert_eq!((kept.len(), dropped.len()), (1, 1));
+        assert_eq!(dropped[0].title, "Crypto news");
+    }
+
+    #[test]
+    fn scans_catch_up_after_a_gap() {
+        let d = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        let today = d("2026-03-20");
+        assert_eq!(collect_since(today, 2, None), d("2026-03-18"), "first scan: the look-back window");
+        assert_eq!(collect_since(today, 2, Some(d("2026-03-20"))), d("2026-03-18"), "scanned today");
+        assert_eq!(collect_since(today, 2, Some(d("2026-03-10"))), d("2026-03-09"), "closed for ten days");
+        assert_eq!(collect_since(today, 2, Some(d("2025-01-01"))), d("2026-01-19"), "at most 60 days");
+        assert_eq!(collect_since(today, 90, Some(d("2025-01-01"))), d("2025-12-20"), "never less than the window");
     }
 }

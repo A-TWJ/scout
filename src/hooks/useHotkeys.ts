@@ -6,7 +6,7 @@ import { focusSearch, isTypingTarget, useUi } from "./useUi";
 export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 export const MOD = isMac ? "⌘" : "Ctrl";
 
-/** App-wide shortcuts: Mod+R scan, Mod+, settings, Mod+K palette, "/" search. */
+/** App-wide shortcuts: Mod+R scan, Mod+, settings, Mod+K palette, "/" search, "?" the list of them. */
 export function useGlobalHotkeys() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -27,6 +27,11 @@ export function useGlobalHotkeys() {
       if (mod && e.key === ",") {
         e.preventDefault();
         useApp.getState().navigate({ name: "settings" });
+        return;
+      }
+      if (e.key === "?" && !mod && !e.altKey && !isTypingTarget(e.target)) {
+        e.preventDefault();
+        useUi.getState().setShortcutsOpen(true);
         return;
       }
       if (e.key === "/" && !mod && !e.altKey && !isTypingTarget(e.target)) {

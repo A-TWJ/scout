@@ -6,7 +6,7 @@ use base64::Engine;
 use reqwest::Method;
 use serde_json::{json, Value};
 
-use super::call::{api_key, chat_output, trim_base, ChatCall, ChatOutput, ToolCall, ToolOutput};
+use super::call::{api_key, chat_output, trim_base, Cached, ChatCall, ChatOutput, ToolCall, ToolOutput};
 use super::error::AiError;
 use super::http::JsonRequest;
 use super::parse;
@@ -114,7 +114,8 @@ async fn send(c: &AiClient, call: &ToolCall<'_>, forced: bool, with_pdf: bool) -
 pub fn parse_response(resp: &Value, tool: &str, requested_model: &str) -> Result<ToolOutput, AiError> {
     let usage = resp.get("usage");
     let tok = |k: &str| usage.and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);
-    let input_tokens = tok("input_tokens") + tok("cache_creation_input_tokens") + tok("cache_read_input_tokens");
+    let cached = Cached { read: tok("cache_read_input_tokens"), write: tok("cache_creation_input_tokens") };
+    let input_tokens = tok("input_tokens") + cached.read + cached.write;
     let output_tokens = tok("output_tokens");
     let model = resp.get("model").and_then(Value::as_str).unwrap_or(requested_model).to_string();
 
@@ -138,7 +139,7 @@ pub fn parse_response(resp: &Value, tool: &str, requested_model: &str) -> Result
     });
 
     match (input, resp.get("stop_reason").and_then(Value::as_str)) {
-        (Some(input), _) => Ok(ToolOutput { input, model, input_tokens, output_tokens }),
+        (Some(input), _) => Ok(ToolOutput { input, model, input_tokens, output_tokens, cached }),
         (None, Some("max_tokens")) => Err(AiError::Truncated),
         (None, Some("refusal")) => Err(AiError::Refused),
         (None, _) => Err(AiError::NoStructuredOutput),
@@ -205,7 +206,8 @@ pub async fn call_chat(c: &AiClient, call: &ChatCall<'_>) -> Result<ChatOutput, 
 pub fn parse_chat_response(resp: &Value, requested_model: &str) -> Result<ChatOutput, AiError> {
     let usage = resp.get("usage");
     let tok = |k: &str| usage.and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);
-    let input_tokens = tok("input_tokens") + tok("cache_creation_input_tokens") + tok("cache_read_input_tokens");
+    let cached = Cached { read: tok("cache_read_input_tokens"), write: tok("cache_creation_input_tokens") };
+    let input_tokens = tok("input_tokens") + cached.read + cached.write;
     let model = resp.get("model").and_then(Value::as_str).unwrap_or(requested_model).to_string();
     let text = resp
         .get("content")
@@ -223,7 +225,14 @@ pub fn parse_chat_response(resp: &Value, requested_model: &str) -> Result<ChatOu
                 )
         })
         .unwrap_or_default();
-    chat_output(text, resp.get("stop_reason").and_then(Value::as_str), model, input_tokens, tok("output_tokens"))
+    chat_output(
+        text,
+        resp.get("stop_reason").and_then(Value::as_str),
+        model,
+        input_tokens,
+        tok("output_tokens"),
+        cached,
+    )
 }
 
 pub async fn list_models(c: &AiClient) -> Result<Vec<String>, AiError> {
@@ -330,6 +339,7 @@ mod tests {
         let out = parse_response(&resp, "record_triage", "x").unwrap();
         assert_eq!(out.input["relevance"], 5);
         assert_eq!((out.input_tokens, out.output_tokens), (1000, 20));
+        assert_eq!(out.cached, Cached { read: 900, write: 0 });
         assert_eq!(out.model, "claude-haiku-5-5");
     }
 

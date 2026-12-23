@@ -5,7 +5,7 @@ use std::time::Duration;
 use reqwest::Method;
 use serde_json::{json, Value};
 
-use super::call::{api_key, chat_output, trim_base, ChatCall, ChatOutput, ToolCall, ToolOutput};
+use super::call::{api_key, chat_output, trim_base, Cached, ChatCall, ChatOutput, ToolCall, ToolOutput};
 use super::error::AiError;
 use super::http::JsonRequest;
 use super::parse;
@@ -178,6 +178,8 @@ pub fn parse_response(resp: &Value, requested_model: &str) -> Result<ToolOutput,
             model: model.to_string(),
             input_tokens: tok("prompt_tokens"),
             output_tokens: tok("completion_tokens"),
+            // What these servers charge for cached input differs from one to the next: priced in full.
+            cached: Cached::default(),
         }),
         (None, Some("length")) => Err(AiError::Truncated),
         (None, Some("content_filter")) => Err(AiError::Refused),
@@ -253,6 +255,7 @@ pub fn parse_chat_response(resp: &Value, requested_model: &str) -> Result<ChatOu
         model.to_string(),
         tok("prompt_tokens"),
         tok("completion_tokens"),
+        Cached::default(),
     )
 }
 

@@ -1,7 +1,10 @@
-import { Archive, ArchiveRestore, ChevronDown, ExternalLink, FileDown, FileText, Gauge, Network, Sparkles, Star, ThumbsDown, ThumbsUp } from "lucide-react";
+import * as DM from "@radix-ui/react-dropdown-menu";
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Circle, CircleDot, ExternalLink, FileDown, FileText, FolderInput, Gauge, MoreHorizontal, Network, Paperclip, Sparkles, Star, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
+import { usePlaces } from "../../../lib/store";
 import type { Item } from "../../../lib/types";
+import { menuContent, menuItem, menuItemDanger, menuSeparator, menuShortcut } from "../../layout/menu";
 import { Button, Tip, cx } from "../../ui";
-import { analyzeItems, attachPdf, exploreCitations, openDocument, openLink, setFeedback, setStarred, setStatus, triageItems } from "../actions";
+import { analyzeItems, attachPdf, deleteItems, exploreCitations, moveItems, openDocument, openLink, setFeedback, setStarred, setStatus, triageItems } from "../actions";
 import { ExportMenu } from "../ExportMenu";
 import { hostOf, itemDate, longDate } from "../format";
 import { FollowMenu, isFollowable } from "./FollowMenu";
@@ -93,7 +96,7 @@ export function ReaderHeader({ item, busy, costHint }: { item: Item; busy: boole
           </Button>
         </Tip>
         <div className="flex-1" />
-        <Tip label={item.feedback === "up" ? "Remove thumbs up" : "Useful: score items like this higher"}>
+        <Tip label={item.feedback === "up" ? "Remove “Useful” (Y)" : "Useful: score items like this higher (Y)"}>
           <button
             aria-label="Useful"
             aria-pressed={item.feedback === "up"}
@@ -106,7 +109,7 @@ export function ReaderHeader({ item, busy, costHint }: { item: Item; busy: boole
             <ThumbsUp size={15} fill={item.feedback === "up" ? "currentColor" : "none"} />
           </button>
         </Tip>
-        <Tip label={item.feedback === "down" ? "Remove thumbs down" : "Not relevant: score items like this lower"}>
+        <Tip label={item.feedback === "down" ? "Remove “Not relevant”" : "Not relevant: score items like this lower (N also archives)"}>
           <button
             aria-label="Not relevant"
             aria-pressed={item.feedback === "down"}
@@ -131,9 +134,9 @@ export function ReaderHeader({ item, busy, costHint }: { item: Item; busy: boole
             <Star size={15} fill={item.starred ? "currentColor" : "none"} />
           </button>
         </Tip>
-        <Tip label={archived ? "Move to inbox" : "Archive (E)"}>
+        <Tip label={archived ? "Unarchive (E)" : "Archive (E)"}>
           <button
-            aria-label={archived ? "Move to inbox" : "Archive"}
+            aria-label={archived ? "Unarchive" : "Archive"}
             onClick={() => void setStatus([item.id], archived ? "read" : "archived")}
             className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg"
           >
@@ -157,7 +160,60 @@ export function ReaderHeader({ item, busy, costHint }: { item: Item; busy: boole
             Export <ChevronDown size={12} />
           </button>
         </ExportMenu>
+        <MoreMenu item={item} />
       </div>
     </header>
+  );
+}
+
+/** What else can be done with the open item: the actions of its right-click menu that have no
+ *  button of their own. */
+function MoreMenu({ item }: { item: Item }) {
+  const elsewhere = usePlaces().filter((t) => t.id !== item.topicId);
+  const unread = item.status === "new";
+  return (
+    <DM.Root>
+      <Tip label="More: move, PDF, delete">
+        <DM.Trigger
+          aria-label="More actions"
+          className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg data-[state=open]:bg-hover data-[state=open]:text-fg"
+        >
+          <MoreHorizontal size={15} />
+        </DM.Trigger>
+      </Tip>
+      <DM.Portal>
+        <DM.Content align="end" sideOffset={4} className={menuContent}>
+          <DM.Item className={menuItem} onSelect={() => void setStatus([item.id], unread ? "read" : "new")}>
+            {unread ? <Circle size={14} /> : <CircleDot size={14} />} {unread ? "Mark read" : "Mark unread"}
+            <span className={menuShortcut}>U</span>
+          </DM.Item>
+          <DM.Item className={menuItem} onSelect={() => void attachPdf(item.id)}>
+            <Paperclip size={14} /> {item.docPath ? "Replace its PDF…" : "Attach a PDF…"}
+          </DM.Item>
+          {elsewhere.length > 0 && (
+            <DM.Sub>
+              <DM.SubTrigger className={cx(menuItem, "data-[state=open]:bg-hover")}>
+                <FolderInput size={14} /> Move to
+                <ChevronRight size={13} className="ml-auto" />
+              </DM.SubTrigger>
+              <DM.Portal>
+                <DM.SubContent sideOffset={4} className={cx(menuContent, "max-w-[280px]")}>
+                  {elsewhere.map((t) => (
+                    <DM.Item key={t.id} className={menuItem} onSelect={() => void moveItems([item.id], t.id)}>
+                      <span className="w-3.5 text-center text-[12px] leading-none">{t.icon || "•"}</span>
+                      <span className="truncate">{t.name}</span>
+                    </DM.Item>
+                  ))}
+                </DM.SubContent>
+              </DM.Portal>
+            </DM.Sub>
+          )}
+          <DM.Separator className={menuSeparator} />
+          <DM.Item className={cx(menuItem, menuItemDanger)} onSelect={() => void deleteItems([item.id])}>
+            <Trash2 size={14} /> Delete… <span className={menuShortcut}>Del</span>
+          </DM.Item>
+        </DM.Content>
+      </DM.Portal>
+    </DM.Root>
   );
 }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Wry};
 
 use crate::core::{scheduler, Core};
 
@@ -13,6 +13,16 @@ fn pause_label(paused: bool) -> &'static str {
         "Resume scheduled scans"
     } else {
         "Pause scheduled scans"
+    }
+}
+
+/// The tray's pause entry, kept so the window can change its text too.
+struct PauseItem(MenuItem<Wry>);
+
+/// Makes the tray menu say what pausing from the window did.
+pub fn sync_pause(app: &AppHandle, paused: bool) {
+    if let Some(item) = app.try_state::<PauseItem>() {
+        let _ = item.0.set_text(pause_label(paused));
     }
 }
 
@@ -32,6 +42,7 @@ pub fn build(app: &AppHandle, core: Arc<Core>) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Quit Scout", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&open, &scan, &pause, &sep, &quit])?;
+    app.manage(PauseItem(pause.clone()));
 
     let mut builder = TrayIconBuilder::with_id("main")
         .tooltip("Scout")

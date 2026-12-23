@@ -1,5 +1,6 @@
 import { AlertTriangle, RotateCw } from "lucide-react";
 import { MOD } from "../../../hooks/useHotkeys";
+import { useUi } from "../../../hooks/useUi";
 import { Button, Kbd } from "../../ui";
 
 function Bar({ w, h = "h-3", className = "" }: { w: string; h?: string; className?: string }) {
@@ -118,6 +119,14 @@ export function ReaderEmpty({ hasItems }: { hasItems: boolean }) {
           <Kbd>K</Kbd>
         </span>
         <span>Commands</span>
+        <span>
+          <Kbd>?</Kbd>
+        </span>
+        <span>
+          <button type="button" className="underline decoration-border-strong underline-offset-2 hover:text-fg" onClick={() => useUi.getState().setShortcutsOpen(true)}>
+            All shortcuts
+          </button>
+        </span>
       </div>
     </div>
   );

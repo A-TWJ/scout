@@ -48,13 +48,13 @@ const VIEW_COPY: Record<ItemView, { title: string; body: string }> = {
   "must-read": { title: "No must-reads", body: "Items the analysis rates as must-read show up here." },
   analyzed: { title: "Nothing analyzed yet", body: "Select an item and press A to run a deep analysis." },
   "not-analyzed": { title: "Everything is analyzed", body: "Items waiting for a deep analysis show up here." },
-  liked: { title: "Nothing liked yet", body: "Give an item a thumbs up to tell Scout it was useful." },
-  disliked: { title: "Nothing disliked", body: "Give an item a thumbs down to tell Scout it was not relevant." },
+  liked: { title: "Nothing marked useful yet", body: "Give an item a thumbs up (Y) to tell Scout it was useful." },
+  disliked: { title: "Nothing marked not relevant", body: "Give an item a thumbs down to tell Scout it was not relevant." },
   unfinished: { title: "Nothing left unfinished", body: "Items that weren't scored, or whose triage or analysis failed, show up here." },
   archived: { title: "Archive is empty", body: "Press E on an item to archive it." },
 };
 
-/** "Find a paper" and "Open a PDF…": the two ways a paper gets into Scout without a scan. */
+/** "Find a paper" and "Open PDFs…": the two ways a paper gets into Scout without a scan. */
 function PaperActions({ primary }: { primary?: boolean }) {
   return (
     <>
@@ -62,7 +62,7 @@ function PaperActions({ primary }: { primary?: boolean }) {
         Find a paper
       </Button>
       <Button size="sm" variant="outline" icon={<FileUp size={13} />} onClick={() => void pickPdf()}>
-        Open a PDF…
+        Open PDFs…
       </Button>
     </>
   );

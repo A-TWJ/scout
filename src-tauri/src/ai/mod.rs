@@ -405,6 +405,7 @@ mod tests {
             model: "m".into(),
             input_tokens: 1,
             output_tokens: 2,
+            cached: Default::default(),
             truncated,
         };
         let a = answer(&c, out(false), "abstract");

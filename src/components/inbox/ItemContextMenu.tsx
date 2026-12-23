@@ -89,13 +89,14 @@ export function ItemContextMenu({
             <span className={menuShortcut}>S</span>
           </CM.Item>
           <CM.Item className={menuItem} onSelect={() => void setFeedback(ids, allLiked ? null : "up")}>
-            <ThumbsUp size={14} /> {allLiked ? "Remove thumbs up" : "Useful"}
+            <ThumbsUp size={14} /> {allLiked ? "Remove “Useful”" : "Useful"}
+            <span className={menuShortcut}>Y</span>
           </CM.Item>
           <CM.Item className={menuItem} onSelect={() => void setFeedback(ids, allDisliked ? null : "down")}>
-            <ThumbsDown size={14} /> {allDisliked ? "Remove thumbs down" : "Not relevant"}
+            <ThumbsDown size={14} /> {allDisliked ? "Remove “Not relevant”" : "Not relevant"}
           </CM.Item>
           <CM.Item className={menuItem} onSelect={() => void setStatus(ids, allArchived ? "read" : "archived")}>
-            {allArchived ? <ArchiveRestore size={14} /> : <Archive size={14} />} {allArchived ? "Move to inbox" : "Archive"}
+            {allArchived ? <ArchiveRestore size={14} /> : <Archive size={14} />} {allArchived ? "Unarchive" : "Archive"}
             <span className={menuShortcut}>E</span>
           </CM.Item>
           {elsewhere.length > 0 && (
@@ -143,7 +144,7 @@ export function ItemContextMenu({
           </CM.Item>
           <CM.Separator className={menuSeparator} />
           <CM.Item className={cx(menuItem, menuItemDanger)} onSelect={() => void deleteItems(ids)}>
-            <Trash2 size={14} /> Delete{suffix}
+            <Trash2 size={14} /> Delete{suffix}… <span className={menuShortcut}>Del</span>
           </CM.Item>
         </CM.Content>
       </CM.Portal>

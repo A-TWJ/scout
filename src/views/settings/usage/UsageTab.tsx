@@ -1,11 +1,12 @@
 import { AlertTriangle } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Segmented } from "../../../components/forms/controls";
-import { Group, Note, PageHeader } from "../../../components/forms/layout";
-import { EmptyState, Spinner } from "../../../components/ui";
+import { CommitNumber, Segmented } from "../../../components/forms/controls";
+import { Group, Note, PageHeader, Row } from "../../../components/forms/layout";
+import { EmptyState, Spinner, Switch } from "../../../components/ui";
 import { api, errMsg } from "../../../lib/api";
 import { useApp } from "../../../lib/store";
 import type { UsageRow, UsageSummary } from "../../../lib/types";
+import { useSettingsPatch } from "../useSettingsPatch";
 import { CostChart } from "./CostChart";
 import { fmtTokens, fmtUsd } from "./format";
 
@@ -13,11 +14,14 @@ type Range = 7 | 30 | 90;
 
 export default function UsageTab() {
   const budget = useApp((s) => s.settings?.monthlyBudgetUsd ?? 0);
-  const navigate = useApp((s) => s.navigate);
+  const stops = useApp((s) => !!s.settings?.budgetStopsScans);
+  // The month's spend as the backend counts it for the budget, kept current as work runs.
+  const live = useApp((s) => s.scan?.monthCostUsd ?? null);
+  const patch = useSettingsPatch();
   const [days, setDays] = useState<Range>(30);
   const [data, setData] = useState<UsageSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [monthSpend, setMonthSpend] = useState<number | null>(null);
+  const monthSpend = live ?? data?.monthCostUsd ?? null;
 
   useEffect(() => {
     let live = true;
@@ -31,16 +35,7 @@ export default function UsageTab() {
     };
   }, [days]);
 
-  // Month-to-date spend for the budget check, independent of the chosen range.
-  useEffect(() => {
-    if (budget <= 0) return;
-    api
-      .usageSummary(new Date().getDate())
-      .then((d) => setMonthSpend(d.total.costUsd))
-      .catch(() => setMonthSpend(null));
-  }, [budget]);
-
-  const over = budget > 0 && monthSpend != null && monthSpend > budget;
+  const over = budget > 0 && monthSpend != null && monthSpend >= budget;
 
   return (
     <>
@@ -62,12 +57,27 @@ export default function UsageTab() {
 
       {over && (
         <Note tone="warn" icon={<AlertTriangle size={14} className="text-warn" />} className="mb-6">
-          <span className="font-medium">Over budget.</span> You've spent {fmtUsd(monthSpend!)} this month, above your {fmtUsd(budget)} warning.{" "}
-          <button type="button" className="underline underline-offset-2" onClick={() => navigate({ name: "settings", tab: "general" })}>
-            Change the budget
-          </button>
+          <span className="font-medium">Budget reached.</span> You've spent {fmtUsd(monthSpend!)} this month, of a budget of {fmtUsd(budget)}.{" "}
+          {stops ? "Scans have stopped scoring and analyzing on their own until next month; what you start yourself still runs." : "Scout keeps working: the budget only warns."}
         </Note>
       )}
+
+      <Group title="Monthly budget">
+        <Row
+          label="Budget"
+          help={`Scout tells you when this month's AI spend nears and reaches this amount, here, in the status bar and with a notification. 0 means no budget.${
+            monthSpend != null && budget > 0 ? ` Spent so far this month: ${fmtUsd(monthSpend)}.` : ""
+          }`}
+        >
+          <CommitNumber value={budget} min={0} suffix="USD" onCommit={(monthlyBudgetUsd) => patch({ monthlyBudgetUsd })} className="w-32" />
+        </Row>
+        <Row
+          label="Stop automatic AI work when it is reached"
+          help="Scans still collect new items, but stop scoring and analyzing them on their own until next month. Anything you start yourself still runs, and the items wait under Unfinished."
+        >
+          <Switch checked={stops} disabled={budget <= 0} onChange={(v) => void patch({ budgetStopsScans: v })} />
+        </Row>
+      </Group>
 
       {error ? (
         <Note tone="bad">Couldn't load usage: {error}</Note>
@@ -106,9 +116,13 @@ function UsageBody({ data, days, budget, monthSpend }: { data: UsageSummary; day
       </Group>
 
       <div className="grid grid-cols-1 gap-x-6 lg:grid-cols-2">
+        <UsageTable title="By kind of work" rows={data.byKind ?? []} />
         <UsageTable title="By topic" rows={data.byTopic} />
         <UsageTable title="By model" rows={data.byModel} mono />
       </div>
+      {data.byModel.some((r) => r.costUsd === 0 && r.calls > 0) && (
+        <p className="-mt-4 text-[12px] text-muted">A model shown at $0 has no price set: add its prices under AI providers to count what it costs.</p>
+      )}
     </>
   );
 }

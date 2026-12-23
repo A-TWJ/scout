@@ -1,5 +1,6 @@
 import * as CM from "@radix-ui/react-context-menu";
-import { CheckCheck, CircleDot, FileSearch, FileUp, Flame, Inbox, Plus, RefreshCw, Search, Settings, Star } from "lucide-react";
+import * as DM from "@radix-ui/react-dropdown-menu";
+import { CheckCheck, CircleDot, FileSearch, FileUp, Flame, Inbox, Plus, RefreshCw, Search, Settings, Star, Upload } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { MOD } from "../../hooks/useHotkeys";
 import { useUi } from "../../hooks/useUi";
@@ -149,15 +150,26 @@ export function Sidebar() {
 
       <div className="mt-4 flex items-center justify-between px-4 pb-1">
         <span className="text-[11.5px] font-medium text-faint">Topics</span>
-        <Tip label="New topic">
-          <button
-            aria-label="New topic"
-            onClick={() => navigate({ name: "topic-editor", topicId: null })}
-            className="flex h-5 w-5 items-center justify-center rounded text-faint transition-colors hover:bg-hover hover:text-fg"
-          >
-            <Plus size={14} />
-          </button>
-        </Tip>
+        <DM.Root>
+          <Tip label="New topic, or import one">
+            <DM.Trigger
+              aria-label="Add a topic"
+              className="flex h-5 w-5 items-center justify-center rounded text-faint transition-colors hover:bg-hover hover:text-fg data-[state=open]:bg-hover data-[state=open]:text-fg"
+            >
+              <Plus size={14} />
+            </DM.Trigger>
+          </Tip>
+          <DM.Portal>
+            <DM.Content align="start" sideOffset={4} className={menuContent}>
+              <DM.Item className={menuItem} onSelect={() => navigate({ name: "topic-editor", topicId: null })}>
+                <Plus size={14} /> New topic
+              </DM.Item>
+              <DM.Item className={menuItem} onSelect={() => useUi.getState().setImportTopicOpen(true)}>
+                <Upload size={14} /> Import topic…
+              </DM.Item>
+            </DM.Content>
+          </DM.Portal>
+        </DM.Root>
       </div>
 
       <div className="min-h-0 flex-1 space-y-px overflow-y-auto px-2 pb-2">

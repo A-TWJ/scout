@@ -525,7 +525,7 @@ pub async fn score(
     annotate(core, Some(topic_id), basis, &mut graph).await?;
     let run = RUN.fetch_add(1, Ordering::SeqCst) + 1;
     let todo = unscored(&graph);
-    let client = match providers::active_client(core).await {
+    let client = match providers::client(core, providers::Job::Triage).await {
         Ok(c) if !todo.is_empty() => c,
         _ => return Ok(GraphScoring { graph, run, pending: vec![] }),
     };
@@ -614,7 +614,7 @@ async fn run_scores(
                     .unwrap_or_else(|_| Err(anyhow!("no answer within {} s", jobs::TRIAGE_TIMEOUT.as_secs())));
                 let (score, error) = match res {
                     Ok(t) => {
-                        providers::record_usage(core, Some(topic.id), &client.config, "triage", &t.usage).await;
+                        providers::record_usage(core, Some(topic.id), &client.config, "graph", &t.usage).await;
                         let (tid, wid, kept) = (topic.id, work_id.clone(), t.clone());
                         let seed = main.map(|(id, _)| id.clone());
                         let saved = core.db.call(move |c| match seed {

@@ -85,7 +85,7 @@ export const ItemRowView = memo(function ItemRowView({ row, focused, selected, b
               <LibraryBig size={11} className="text-faint" aria-label="In Zotero" />
             </span>
           )}
-          {row.feedback === "up" && <ThumbsUp size={11} className="shrink-0 text-good" aria-label="Liked" />}
+          {row.feedback === "up" && <ThumbsUp size={11} className="shrink-0 text-good" aria-label="Useful" />}
           {row.feedback === "down" && <ThumbsDown size={11} className="shrink-0 text-bad" aria-label="Not relevant" />}
           <button
             aria-label={row.starred ? "Unstar" : "Star"}

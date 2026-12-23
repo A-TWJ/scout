@@ -6,6 +6,7 @@ import type { Update } from "@tauri-apps/plugin-updater";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  BackupInfo,
   Channel,
   ChannelInfo,
   ChatMessage,
@@ -46,6 +47,8 @@ import type {
   ZoteroAccount,
   ZoteroCollection,
   ZoteroSendResult,
+  TopicTest,
+  TriageSample,
 } from "./types";
 
 export const api = {
@@ -70,11 +73,18 @@ export const api = {
   suggestTopicChanges: (topic: Topic) => invoke<TopicSuggestion>("suggest_topic_changes", { topic }),
   topicStats: () => invoke<TopicStats[]>("topic_stats"),
   exportTopic: (id: TopicId) => invoke<string>("export_topic", { id }),
+  /** Reads pasted topic JSON as a draft for the editor (id 0). Not saved. */
   importTopic: (json: string) => invoke<Topic>("import_topic", { json }),
   /** Writes the topic JSON to a file; returns the final path. */
   exportTopicFile: (id: TopicId, path: string) => invoke<string>("export_topic_file", { id, path }),
-  /** Imports a topic from a JSON file as a new topic. */
+  /** Reads a topic JSON file as a draft for the editor (id 0). Not saved. */
   importTopicFile: (path: string) => invoke<Topic>("import_topic_file", { path }),
+  /** A copy of a topic as a draft for the editor (id 0). Not saved. */
+  duplicateTopic: (id: TopicId) => invoke<Topic>("duplicate_topic", { id }),
+  /** What the topic in the editor would find if scanned now. Nothing is stored and no AI is used. */
+  testTopic: (topic: Topic) => invoke<TopicTest>("test_topic", { topic }),
+  /** The quick triage a few items of a topic test would get (at most 5). Nothing is stored. */
+  testTopicTriage: (topic: Topic, items: NewItemPreview[]) => invoke<TriageSample[]>("test_topic_triage", { topic, items }),
 
   // ---- sources
   listSourceKinds: () => invoke<SourceInfo[]>("list_source_kinds"),
@@ -162,6 +172,8 @@ export const api = {
   scanNow: (topicId: TopicId | null) => invoke<void>("scan_now", { topicId }),
   stopScan: () => invoke<void>("stop_scan"),
   scanStatus: () => invoke<ScanStatus>("scan_status"),
+  /** Pauses or resumes scheduled scans, as the tray menu does. */
+  setScansPaused: (paused: boolean) => invoke<void>("set_scans_paused", { paused }),
   getLogs: (limit: number) => invoke<LogEntry[]>("get_logs", { limit }),
   clearLogs: () => invoke<void>("clear_logs"),
 
@@ -195,6 +207,12 @@ export const api = {
   checkUpdates: () => invoke<UpdateInfo>("check_updates"),
   /** The signed update for the release `checkUpdates` reports, as the updater's `Update` takes it. */
   prepareUpdate: () => invoke<ConstructorParameters<typeof Update>[0] | null>("prepare_update"),
+  /** Writes everything Scout keeps (without API keys) to one zip file. */
+  createBackup: (path: string, withDocuments: boolean) => invoke<BackupInfo>("create_backup", { path, withDocuments }),
+  /** What a backup file holds. */
+  inspectBackup: (path: string) => invoke<BackupInfo>("inspect_backup", { path }),
+  /** Readies a backup to replace the current data; it takes effect when Scout restarts. */
+  restoreBackup: (path: string) => invoke<BackupInfo>("restore_backup", { path }),
   dataDir: () => invoke<string>("data_dir"),
   appVersion: () => invoke<string>("app_version"),
 };

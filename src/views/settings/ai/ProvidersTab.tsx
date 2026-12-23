@@ -2,8 +2,8 @@ import { Check, Plus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ChoiceCard } from "../../../components/forms/controls";
-import { Group, Note, PageHeader } from "../../../components/forms/layout";
-import { Badge, Button, Dialog, EmptyState, Spinner, cx } from "../../../components/ui";
+import { Group, Note, PageHeader, Row } from "../../../components/forms/layout";
+import { Badge, Button, Dialog, EmptyState, NativeSelect, Spinner, cx } from "../../../components/ui";
 import { api, errMsg } from "../../../lib/api";
 import { useApp } from "../../../lib/store";
 import type { ProviderConfig } from "../../../lib/types";
@@ -12,6 +12,8 @@ import { isUsable, knownProvider, monogram, newProviderId, providerBlurb } from 
 
 export default function ProvidersTab() {
   const activeId = useApp((s) => s.settings?.activeProvider ?? null);
+  const triageId = useApp((s) => s.settings?.triageProvider ?? null);
+  const updateSettings = useApp((s) => s.updateSettings);
   const loadSettings = useApp((s) => s.loadSettings);
   const [providers, setProviders] = useState<ProviderConfig[] | null>(null);
   const [editing, setEditing] = useState<{ provider: ProviderConfig; isNew: boolean } | null>(null);
@@ -35,11 +37,25 @@ export default function ProvidersTab() {
     try {
       await api.setActiveProvider(p.id);
       await reload();
-      toast.success(`${p.name} is now used for all AI work`);
+      toast.success(triageId && triageId !== p.id ? `${p.name} is now used for deep analysis and questions` : `${p.name} is now used for all AI work`);
     } catch (e) {
       toast.error(errMsg(e));
     }
   };
+
+  const setTriage = async (id: string) => {
+    try {
+      await updateSettings({ triageProvider: id || null });
+      const p = providers?.find((x) => x.id === id);
+      toast.success(p ? `Quick triage now runs on ${p.name}` : "Quick triage runs on the active provider again");
+    } catch (e) {
+      toast.error(errMsg(e));
+    }
+  };
+  const active = providers?.find((p) => p.id === activeId);
+  // Another provider for triage is worth offering once there is more than one, and stays
+  // shown while one is chosen so it can be undone.
+  const others = (providers ?? []).filter((p) => p.id !== activeId);
 
   const startFromPreset = (preset: ProviderConfig) => {
     setAdding(false);
@@ -61,7 +77,7 @@ export default function ProvidersTab() {
 
       <TwoPassExplainer />
 
-      <Group title="Your providers" description="The active provider handles all scoring and analysis.">
+      <Group title="Your providers" description="The active provider handles deep analysis, questions and, unless you choose another below, the quick triage.">
         {providers === null ? (
           <div className="flex justify-center py-10 text-muted">
             <Spinner />
@@ -74,10 +90,36 @@ export default function ProvidersTab() {
           </div>
         ) : (
           providers.map((p) => (
-            <ProviderRow key={p.id} provider={p} active={p.id === activeId} onEdit={() => setEditing({ provider: p, isNew: false })} onActivate={() => activate(p)} />
+            <ProviderRow
+              key={p.id}
+              provider={p}
+              active={p.id === activeId}
+              triage={p.id === triageId}
+              onEdit={() => setEditing({ provider: p, isNew: false })}
+              onActivate={() => activate(p)}
+            />
           ))
         )}
       </Group>
+
+      {(others.length > 0 || triageId) && (
+        <Group title="Quick triage">
+          <Row
+            label="Run the quick triage on"
+            help="Triage is many small calls: one per new item, and per paper of a citation graph. A local or cheaper provider can do it while the active one keeps the deep analysis and your questions. It uses that provider's triage model."
+          >
+            <NativeSelect
+              value={triageId ?? ""}
+              onChange={(id) => void setTriage(id)}
+              className="w-64"
+              options={[
+                { value: "", label: active ? `The active provider (${active.name})` : "The active provider" },
+                ...others.map((p) => ({ value: p.id, label: isUsable(p) ? p.name : `${p.name} (needs a key)`, disabled: !isUsable(p) && p.id !== triageId })),
+              ]}
+            />
+          </Row>
+        </Group>
+      )}
 
       <AddProviderDialog open={adding} onOpenChange={setAdding} onPick={startFromPreset} />
 
@@ -111,7 +153,20 @@ function TwoPassExplainer() {
   );
 }
 
-function ProviderRow({ provider: p, active, onEdit, onActivate }: { provider: ProviderConfig; active: boolean; onEdit: () => void; onActivate: () => void }) {
+function ProviderRow({
+  provider: p,
+  active,
+  triage,
+  onEdit,
+  onActivate,
+}: {
+  provider: ProviderConfig;
+  active: boolean;
+  /** Chosen for the quick triage instead of the active provider. */
+  triage: boolean;
+  onEdit: () => void;
+  onActivate: () => void;
+}) {
   const usable = isUsable(p);
   return (
     <div className={cx("group flex items-center gap-3 px-4 py-3", active && "bg-subtle/60")}>
@@ -131,6 +186,7 @@ function ProviderRow({ provider: p, active, onEdit, onActivate }: { provider: Pr
               <Check size={10} /> Active
             </Badge>
           )}
+          {triage && !active && <Badge>Triage</Badge>}
           {!usable && <Badge tone="warn">Needs a key</Badge>}
         </div>
         <div className="mt-0.5 truncate font-mono text-[11.5px] text-muted">

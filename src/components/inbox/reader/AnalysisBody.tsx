@@ -3,8 +3,11 @@ import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Analysis, RiskFactor } from "../../../lib/types";
+import { safeMarkdown } from "../../forms/Markdown";
 import { cx, scoreTone } from "../../ui";
 import { openLink } from "../actions";
+
+const markdownParts = safeMarkdown((href) => void openLink(href));
 
 export function Section({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
   return (
@@ -44,22 +47,7 @@ export function Markdown({ children }: { children: string }) {
         "prose-blockquote:border-border-strong prose-blockquote:text-muted prose-th:text-fg prose-hr:border-border",
       )}
     >
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          a: ({ href, children }) => (
-            <a
-              href={href}
-              onClick={(e) => {
-                e.preventDefault();
-                if (href) void openLink(href);
-              }}
-            >
-              {children}
-            </a>
-          ),
-        }}
-      >
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownParts}>
         {children}
       </ReactMarkdown>
     </div>

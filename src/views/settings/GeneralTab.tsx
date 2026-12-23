@@ -1,8 +1,10 @@
-import { open } from "@tauri-apps/plugin-dialog";
-import { openPath } from "@tauri-apps/plugin-opener";
-import { FolderOpen, Monitor, Moon, Sun } from "lucide-react";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { FolderOpen, HardDriveDownload, HardDriveUpload, Monitor, Moon, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { confirmDestructive } from "../../components/forms/confirm";
 import { CommitNumber, Segmented } from "../../components/forms/controls";
 import { SourceKeysGroup } from "./SourceKeysGroup";
 import { Group, PageHeader, Row } from "../../components/forms/layout";
@@ -66,6 +68,14 @@ export default function GeneralTab() {
       <Group title="Sources">
         <ContactEmailRow value={settings.contactEmail} onSave={(contactEmail) => patch({ contactEmail })} />
         <DocumentFolderRow value={settings.downloadDir} onSave={(downloadDir) => patch({ downloadDir })} />
+        <Row
+          label="Look for open-access PDFs"
+          help={`When a paper has no PDF Scout can download (no link, a paywall), ask Unpaywall for a free copy before falling back to the abstract. Sends the paper's DOI and your contact email to unpaywall.org.${
+            settings.contactEmail ? "" : " Needs the contact email above."
+          }`}
+        >
+          <Switch checked={settings.openAccessLookup} onChange={(v) => void patch({ openAccessLookup: v })} />
+        </Row>
       </Group>
 
       <SourceKeysGroup />
@@ -73,19 +83,12 @@ export default function GeneralTab() {
       <LibraryGroup />
 
       <Group title="AI">
-        <Row label="Parallel AI requests" help="How many items are scored at once. Lower it if your provider rate-limits you.">
+        <Row label="Parallel AI requests" help="How many items are scored at once. Lower it if your provider rate-limits you. The monthly budget is in Usage.">
           <CommitNumber value={settings.aiConcurrency} min={1} max={16} onCommit={(aiConcurrency) => patch({ aiConcurrency })} className="w-24" />
         </Row>
-        <Row label="Monthly budget warning" help="Warn when AI spend this month passes this amount. 0 turns the warning off.">
-          <CommitNumber
-            value={settings.monthlyBudgetUsd}
-            min={0}
-            suffix="USD"
-            onCommit={(monthlyBudgetUsd) => patch({ monthlyBudgetUsd })}
-            className="w-32"
-          />
-        </Row>
       </Group>
+
+      <BackupGroup />
 
       <Group title="Updates">
         <Row label="Check for updates" help="Look for a new release on start. Nothing else is sent.">
@@ -101,6 +104,73 @@ export default function GeneralTab() {
         </Row>
       </Group>
     </>
+  );
+}
+
+const mb = (bytes: number) => `${(bytes / 1_048_576).toFixed(bytes < 10_485_760 ? 1 : 0)} MB`;
+
+/** One file with everything Scout keeps, and the way back from it. */
+function BackupGroup() {
+  const [withDocuments, setWithDocuments] = useState(true);
+  const [busy, setBusy] = useState<"backup" | "restore" | null>(null);
+
+  const backUp = async () => {
+    try {
+      const day = new Date().toISOString().slice(0, 10);
+      const path = await save({ title: "Back up Scout", defaultPath: `scout-backup-${day}.zip`, filters: [{ name: "Scout backup", extensions: ["zip"] }] });
+      if (!path) return;
+      setBusy("backup");
+      const info = await api.createBackup(path, withDocuments);
+      toast.success("Backup written", {
+        description: `${info.items} items${info.withDocuments ? `, ${info.documents} documents` : ""}, ${mb(info.bytes)}. API keys are not in it.`,
+        action: { label: "Show", onClick: () => void revealItemInDir(info.path).catch(() => {}) },
+      });
+    } catch (e) {
+      toast.error(`Couldn't write the backup: ${errMsg(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const restore = async () => {
+    try {
+      const path = await open({ multiple: false, title: "Restore a Scout backup", filters: [{ name: "Scout backup", extensions: ["zip"] }] });
+      if (typeof path !== "string") return;
+      setBusy("restore");
+      const info = await api.inspectBackup(path);
+      const made = new Date(info.createdAt * 1000).toLocaleString();
+      const holds = `${info.topics} topics, ${info.items} items${info.withDocuments ? `, ${info.documents} documents` : " (no documents)"}`;
+      const ok = await confirmDestructive(
+        `Replace everything in Scout with the backup of ${made} (${holds})? Scout restarts. What it holds now is moved to a folder beside its data, so you can go back. API keys are not part of a backup: on another computer, enter them again.`,
+        "Restore this backup?",
+        "Restore and restart",
+      );
+      if (!ok) return;
+      await api.restoreBackup(path);
+      await relaunch();
+    } catch (e) {
+      toast.error(`Couldn't restore the backup: ${errMsg(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Group title="Backup" description="Topics, items, scores, analyses, questions and settings in one zip file, to keep safe or to move to another computer. API keys stay in this computer's keychain.">
+      <Row label="Include downloaded documents" help="The PDFs Scout downloaded or you attached. Without them the file is small, and items keep their links.">
+        <Switch checked={withDocuments} onChange={setWithDocuments} />
+      </Row>
+      <Row label="Back up" help="Scout keeps running while the file is written.">
+        <Button icon={<HardDriveDownload size={14} />} loading={busy === "backup"} disabled={busy !== null} onClick={() => void backUp()}>
+          Back up…
+        </Button>
+      </Row>
+      <Row label="Restore" help="Replaces what Scout holds with a backup and restarts. The current data is kept in a folder beside it.">
+        <Button icon={<HardDriveUpload size={14} />} loading={busy === "restore"} disabled={busy !== null} onClick={() => void restore()}>
+          Restore…
+        </Button>
+      </Row>
+    </Group>
   );
 }
 
@@ -153,7 +223,7 @@ function ContactEmailRow({ value, onSave }: { value: string; onSave: (v: string)
     <Row
       stacked
       label="Contact email"
-      help="Scholarly APIs such as Crossref and PubMed ask apps to identify themselves. With an email Crossref gives you faster, more reliable access. It is only sent to scholarly sources."
+      help="Scholarly APIs such as Crossref and PubMed ask apps to identify themselves. With an email Crossref gives you faster, more reliable access. It is only sent to scholarly sources, and to Unpaywall when the lookup below is on."
     >
       <Input
         type="email"

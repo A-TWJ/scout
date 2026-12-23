@@ -179,7 +179,11 @@ impl ChangeThrottle {
 /// Queues AI work for these items and returns how many were not already being worked on.
 /// Fails fast when no provider is usable.
 pub async fn enqueue(core: &Arc<Core>, kind: JobKind, ids: Vec<ItemId>) -> Result<usize> {
-    let client = providers::active_client(core).await?;
+    let job = match kind {
+        JobKind::Triage => providers::Job::Triage,
+        JobKind::Analyze => providers::Job::Deep,
+    };
+    let client = providers::client(core, job).await?;
     let ids = core.status.busy_add(&ids);
     let queued = ids.len();
     if ids.is_empty() {

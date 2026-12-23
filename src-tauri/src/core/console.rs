@@ -8,7 +8,7 @@ use anyhow::{anyhow, Result};
 use super::app::Core;
 use super::db::topics;
 use super::paths::Paths;
-use super::pipeline;
+use super::{dispatch, pipeline};
 use crate::events::EventSink;
 use crate::models::{ItemId, LogEntry, ScanStatus, TopicId};
 
@@ -86,7 +86,18 @@ pub async fn scan(topic: Option<TopicId>) -> Result<i32> {
             failed += 1;
         }
     }
+    // Without the app running nothing else sends the digests that are due and what quiet
+    // hours or the hourly limit held back.
+    dispatch::flush_due(&core).await;
     Ok(if failed > 0 { 1 } else { 0 })
+}
+
+/// `scout backup <file> [--no-documents]`.
+pub async fn backup(file: std::path::PathBuf, with_documents: bool) -> Result<()> {
+    let core = open_core()?;
+    let info = super::backup::create(&core, file, with_documents).await?;
+    println!("{} ({:.1} MB)", info.path, info.bytes as f64 / 1_048_576.0);
+    Ok(())
 }
 
 /// `scout topics`.

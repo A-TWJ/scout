@@ -19,6 +19,10 @@ interface UiState {
   findPaper: (({ query: string } | { files: string[] }) & { target?: TopicId }) | null;
   /** The open topic editor has unsaved changes. */
   editorDirty: boolean;
+  /** "Import topic" dialog. */
+  importTopicOpen: boolean;
+  /** The list of keyboard shortcuts. */
+  shortcutsOpen: boolean;
 
   setPaletteOpen: (open: boolean) => void;
   setLogOpen: (open: boolean) => void;
@@ -30,6 +34,8 @@ interface UiState {
   /** Opens "Find a paper" on PDFs from the user's computer. */
   setFindPaperFiles: (paths: string[]) => void;
   setEditorDirty: (dirty: boolean) => void;
+  setImportTopicOpen: (open: boolean) => void;
+  setShortcutsOpen: (open: boolean) => void;
 }
 
 export const useUi = create<UiState>((set, get) => ({
@@ -40,6 +46,8 @@ export const useUi = create<UiState>((set, get) => ({
   anchor: null,
   findPaper: null,
   editorDirty: false,
+  importTopicOpen: false,
+  shortcutsOpen: false,
 
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   setLogOpen: (logOpen) => set({ logOpen }),
@@ -56,6 +64,8 @@ export const useUi = create<UiState>((set, get) => ({
   // Picking a PDF inside the open dialog keeps where the paper should go.
   setFindPaperFiles: (files) => set({ findPaper: { files, target: get().findPaper?.target } }),
   setEditorDirty: (editorDirty) => set({ editorDirty }),
+  setImportTopicOpen: (importTopicOpen) => set({ importTopicOpen }),
+  setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
 }));
 
 /** Focus the item search box (used by "/" and the command palette). */

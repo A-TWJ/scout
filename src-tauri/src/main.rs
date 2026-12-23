@@ -24,6 +24,14 @@ enum Command {
     },
     /// List topics.
     Topics,
+    /// Write everything Scout keeps (without API keys) to one zip file.
+    Backup {
+        /// Where to write it, e.g. scout-backup.zip.
+        file: std::path::PathBuf,
+        /// Leave the downloaded documents out.
+        #[arg(long)]
+        no_documents: bool,
+    },
 }
 
 /// With the "windows" subsystem there is no console; attach to the parent's so CLI output shows.
@@ -51,7 +59,7 @@ fn main() {
         Err(e) => {
             use clap::error::ErrorKind;
             let is_cli_request = matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion)
-                || args.get(1).is_some_and(|a| a == "scan" || a == "topics");
+                || args.get(1).is_some_and(|a| a == "scan" || a == "topics" || a == "backup");
             if is_cli_request {
                 e.exit();
             }
@@ -67,6 +75,7 @@ fn main() {
         }
         Some(Command::Scan { topic }) => scout_lib::cli_scan(topic),
         Some(Command::Topics) => scout_lib::cli_topics(),
+        Some(Command::Backup { file, no_documents }) => scout_lib::cli_backup(file, !no_documents),
     };
     std::process::exit(code);
 }

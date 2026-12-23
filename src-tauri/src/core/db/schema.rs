@@ -205,6 +205,11 @@ const MIGRATIONS: &[&str] = &[
     "#,
 ];
 
+/// The `PRAGMA user_version` of a database this build has brought up to date.
+pub fn latest() -> i64 {
+    MIGRATIONS.len() as i64
+}
+
 pub fn migrate(conn: &mut Connection) -> Result<()> {
     let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     for (i, sql) in MIGRATIONS.iter().enumerate() {

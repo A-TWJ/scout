@@ -83,10 +83,10 @@ async fn scan_without_sources_finishes_and_sets_last_scan() {
     assert!(after.last_scan.is_some());
     assert!(sink.logs.lock().unwrap().iter().any(|l| l.message.contains("no enabled sources")));
     assert!(!sink.statuses.lock().unwrap().last().unwrap().running);
-    // Imported topics are saved as new ones.
+    // An imported topic is a draft: nothing is saved until the reader creates it.
     let json = topic_ops::export(&core, t.id).await.unwrap();
     let copy = topic_ops::import(&core, &json).await.unwrap();
-    assert_ne!(copy.id, t.id);
+    assert_eq!(copy.id, 0);
     let _ = core.db.call(|c| items::list(c, &ItemFilter::default())).await.unwrap();
 }
 
@@ -619,4 +619,200 @@ async fn my_papers_takes_a_profile_and_analysis_on_save() {
     let saved = topic_ops::update_library(&core, analyze).await.unwrap();
     assert_eq!((saved.id, saved.profile.as_str(), saved.automation.auto_analyze), (lib.id, "I build compilers.", true));
     assert!(saved.is_library() && saved.name == LIBRARY_NAME && !saved.enabled);
+}
+
+fn new_item(id: &str, title: &str) -> NewItem {
+    NewItem { external_id: id.into(), source_kind: "arxiv".into(), title: title.into(), ..Default::default() }
+}
+
+#[tokio::test]
+async fn deleted_items_do_not_come_back_with_a_scan() {
+    let (core, _) = core();
+    let t = topic_ops::save(&core, Topic { name: "T".into(), ..Default::default() }).await.unwrap().id;
+    let found = vec![
+        new_item("arxiv:2501.00001", "A paper the reader does not want"),
+        new_item("arxiv:2501.00002", "Another one to keep"),
+    ];
+    let scan = |found: Vec<NewItem>| core.db.call(move |c| items::insert_new(c, t, &found, 10));
+    let first = scan(found.clone()).await.unwrap().new;
+    assert_eq!(first.len(), 2);
+    let gone = first[0];
+    core.db.call(move |c| items::delete(c, &[gone])).await.unwrap();
+    // The next scan finds both again: one is still there, the other was deleted. Nothing is added.
+    assert!(scan(found.clone()).await.unwrap().new.is_empty());
+    assert_eq!(core.db.call(|c| items::list(c, &ItemFilter::default())).await.unwrap().len(), 1);
+    // Adding it by hand is the reader changing their mind.
+    let again = found[0].clone();
+    core.db.call(move |c| items::forget_moved(c, t, &again)).await.unwrap();
+    assert_eq!(scan(found).await.unwrap().new.len(), 1);
+}
+
+#[tokio::test]
+async fn imported_and_copied_topics_are_drafts() {
+    let (core, _) = core();
+    let mut topic = Topic { name: "Original".into(), keywords: vec!["x".into()], ..Default::default() };
+    topic.sources.push(SourceConfig { kind: "rss".into(), enabled: true, ..Default::default() });
+    let saved = topic_ops::save(&core, topic).await.unwrap();
+    let json = topic_ops::export(&core, saved.id).await.unwrap();
+
+    let draft = topic_ops::import(&core, &json).await.unwrap();
+    assert_eq!((draft.id, draft.name.as_str(), draft.last_scan), (0, "Original", None));
+    let copy = topic_ops::duplicate(&core, saved.id).await.unwrap();
+    assert_eq!((copy.id, copy.name.as_str()), (0, "Original (copy)"));
+    assert_eq!(copy.keywords, vec!["x"]);
+    assert!(copy.sources.iter().all(|s| s.id.is_empty()), "a copy's sources get ids of their own when saved");
+    // Nothing was saved by either.
+    assert_eq!(core.db.call(|c| super::db::topics::list(c)).await.unwrap().len(), 1);
+    let lib = topic_ops::library(&core).await.unwrap();
+    assert!(topic_ops::duplicate(&core, lib.id).await.is_err());
+    // A topic without a source has nothing to test.
+    let err = topic_ops::test(&core, Topic { name: "Empty".into(), ..Default::default() }).await.unwrap_err();
+    assert!(err.to_string().contains("at least one source"), "{err}");
+}
+
+#[tokio::test]
+async fn triage_can_run_on_another_provider() {
+    let (core, _) = core();
+    let local = ProviderConfig { name: "Local".into(), key_optional: true, ..Default::default() };
+    let cloud = ProviderConfig { name: "Cloud".into(), key_optional: true, ..Default::default() };
+    providers::save(&core, local, None).await.unwrap();
+    providers::save(&core, cloud, None).await.unwrap();
+    providers::set_active(&core, "cloud").await.unwrap();
+    let core = &core;
+    let on = |job| async move { providers::client(core, job).await.unwrap().config.id };
+    assert_eq!(on(providers::Job::Triage).await, "cloud");
+    assert_eq!(on(providers::Job::Deep).await, "cloud");
+
+    let mut s = core.settings();
+    s.triage_provider = Some("local".into());
+    core.save_settings(s).unwrap();
+    assert_eq!(on(providers::Job::Triage).await, "local");
+    assert_eq!(on(providers::Job::Deep).await, "cloud");
+
+    // Choosing the active provider for triage is the same as choosing none.
+    let mut s = core.settings();
+    s.triage_provider = Some("cloud".into());
+    assert_eq!(core.save_settings(s).unwrap().triage_provider, None);
+    // A deleted provider is no longer chosen.
+    let mut s = core.settings();
+    s.triage_provider = Some("local".into());
+    core.save_settings(s).unwrap();
+    providers::delete(core, "local").await.unwrap();
+    assert_eq!(core.settings().triage_provider, None);
+    assert_eq!(on(providers::Job::Triage).await, "cloud");
+}
+
+#[tokio::test]
+async fn usage_counts_by_kind_and_against_the_budget() {
+    let (core, sink) = core();
+    let p = ProviderConfig {
+        name: "P".into(),
+        triage_model: "small".into(),
+        deep_model: "big".into(),
+        triage_price_in: 1.0,
+        deep_price_in: 10.0,
+        ..Default::default()
+    };
+    let used = |model: &str, tokens| Usage { model: model.into(), input_tokens: tokens, ..Default::default() };
+    let mut s = core.settings();
+    (s.monthly_budget_usd, s.budget_stops_scans) = (1.0, true);
+    core.save_settings(s).unwrap();
+    assert!(providers::scans_may_spend(&core).await.is_ok());
+
+    providers::record_usage(&core, None, &p, "triage", &used("small", 100_000)).await;
+    providers::record_usage(&core, None, &p, "graph", &used("", 100_000)).await;
+    assert!(sink.desktop.lock().unwrap().is_empty());
+    providers::record_usage(&core, None, &p, "analyze", &used("big", 100_000)).await;
+
+    let summary = super::item_ops::usage_summary(&core, 30).await.unwrap();
+    let cost = |label: &str| summary.by_kind.iter().find(|r| r.label == label).map(|r| r.cost_usd).unwrap_or(-1.0);
+    assert!((cost("Quick triage") - 0.1).abs() < 1e-9);
+    assert!((cost("Citation graph scoring") - 0.1).abs() < 1e-9, "graph scoring runs on the triage model");
+    assert!((cost("Deep analysis") - 1.0).abs() < 1e-9);
+    assert!((summary.month_cost_usd - 1.2).abs() < 1e-9);
+    assert!((core.status.snapshot().month_cost_usd - 1.2).abs() < 1e-9, "the status bar hears of it");
+
+    // Reaching the budget is said once, out loud, and scans stop spending on their own.
+    let said = sink.desktop.lock().unwrap().clone();
+    assert_eq!(said.len(), 1);
+    assert!(said[0].1.contains("reached your budget of $1.00"), "{said:?}");
+    let err = providers::scans_may_spend(&core).await.unwrap_err().to_string();
+    assert!(err.contains("budget of $1.00 is used up"), "{err}");
+    let mut s = core.settings();
+    s.budget_stops_scans = false;
+    core.save_settings(s).unwrap();
+    assert!(providers::scans_may_spend(&core).await.is_ok(), "by default the budget only warns");
+}
+
+#[tokio::test]
+async fn pausing_scans_shows_in_the_status() {
+    let (core, sink) = core();
+    assert!(!core.status.snapshot().paused);
+    super::scheduler::set_paused(&core, true).await.unwrap();
+    assert!(core.status.snapshot().paused);
+    assert!(sink.statuses.lock().unwrap().last().unwrap().paused);
+    super::scheduler::set_paused(&core, false).await.unwrap();
+    assert!(!core.status.snapshot().paused);
+}
+
+#[tokio::test]
+async fn a_backup_restores_on_another_data_folder() {
+    use super::backup;
+    use super::paths::Paths;
+    let root = std::env::temp_dir().join(format!("scout-backup-test-{}", uuid::Uuid::new_v4()));
+    let (home_a, home_b) = (root.join("a"), root.join("b"));
+    std::fs::create_dir_all(&home_a).unwrap();
+    std::fs::create_dir_all(&home_b).unwrap();
+    let open = |home: &std::path::Path| Core::open(Paths::at(home), Arc::new(RecSink::default())).unwrap();
+
+    // A: one topic, one item with a document, a secret kept in the database.
+    let a = open(&home_a);
+    let t = topic_ops::save(&a, Topic { name: "Kept".into(), ..Default::default() }).await.unwrap();
+    let tid = t.id;
+    let found = vec![new_item("doi:10.1/kept", "A paper worth keeping around")];
+    let id = a.db.call(move |c| items::insert_new(c, tid, &found, 10)).await.unwrap().new[0];
+    let doc = a.topic_docs_dir(&t).join("kept.pdf");
+    std::fs::create_dir_all(doc.parent().unwrap()).unwrap();
+    std::fs::write(&doc, b"%PDF-1.4 kept").unwrap();
+    let stored = doc.to_string_lossy().to_string();
+    a.db.call(move |c| {
+        items::set_doc_path(c, id, Some(&stored))?;
+        c.execute("INSERT INTO secrets (key, value) VALUES ('provider/x/api_key', 'sk-secret')", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let info = backup::create(&a, root.join("backup"), true).await.unwrap();
+    assert!(info.path.ends_with("backup.zip"), "{}", info.path);
+    assert_eq!((info.topics, info.items, info.documents, info.with_documents), (1, 1, 1, true));
+    assert!(!home_a.join("backup-snapshot.db").exists());
+    let zip = std::path::PathBuf::from(&info.path);
+    let raw = std::fs::read(&zip).unwrap();
+    assert!(!raw.windows(9).any(|w| w == b"sk-secret"), "secrets stay out of a backup");
+    assert_eq!(backup::inspect(&zip).unwrap().items, 1);
+    assert!(backup::inspect(&doc).is_err(), "not every file is a backup");
+    drop(a);
+
+    // B: another data folder, with something of its own that the restore replaces.
+    let b = open(&home_b);
+    topic_ops::save(&b, Topic { name: "Replaced".into(), ..Default::default() }).await.unwrap();
+    backup::prepare_restore(&b, zip).await.unwrap();
+    let before = b.db.call(|c| super::db::topics::list(c)).await.unwrap();
+    assert_eq!(before[0].name, "Replaced", "nothing changes before the restart");
+    drop(b);
+
+    let b = open(&home_b);
+    let topics = b.db.call(|c| super::db::topics::list(c)).await.unwrap();
+    assert_eq!(topics.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Kept"]);
+    let item = b.db.call(move |c| items::require(c, id)).await.unwrap();
+    let path = std::path::PathBuf::from(item.doc_path.unwrap());
+    assert!(path.starts_with(home_b.join("documents")), "{}", path.display());
+    assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.4 kept");
+    assert_eq!(b.settings().download_dir, "");
+    let kept: Vec<String> =
+        std::fs::read_dir(&home_b).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    assert!(kept.iter().any(|n| n.starts_with("before-restore-")), "{kept:?}");
+    assert!(!home_b.join("restore-pending").exists());
+    drop(b);
+    let _ = std::fs::remove_dir_all(&root);
 }

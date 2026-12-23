@@ -188,6 +188,7 @@ pub fn stop(core: &Core) {
 
 pub async fn set_paused(core: &Arc<Core>, paused: bool) -> Result<()> {
     core.scheduler.paused.store(paused, Ordering::SeqCst);
+    core.status.set_paused(paused);
     core.db.call(move |c| config::set_meta(c, META_PAUSED, if paused { "1" } else { "0" })).await?;
     core.info(None, if paused { "Scheduled scans paused." } else { "Scheduled scans resumed." });
     refresh_next(core).await;

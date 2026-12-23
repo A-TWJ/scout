@@ -1,14 +1,14 @@
 import * as DM from "@radix-ui/react-dropdown-menu";
 import * as Popover from "@radix-ui/react-popover";
-import { ArrowDownWideNarrow, Check, CheckCheck, FileSearch, LibraryBig, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowDownWideNarrow, Check, CheckCheck, ChevronDown, Copy, Download, FileSearch, FileUp, LibraryBig, Pencil, RefreshCw, Search, Settings, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { SEARCH_INPUT_ID, useUi } from "../../hooks/useUi";
 import { isPaperRef } from "../../lib/paperRef";
 import { placeOf, useApp } from "../../lib/store";
-import type { ItemSort, ItemView } from "../../lib/types";
-import { menuContent, menuItem, menuLabel, popoverContent } from "../layout/menu";
+import type { ItemSort, ItemView, Topic } from "../../lib/types";
+import { menuContent, menuItem, menuLabel, menuSeparator, popoverContent } from "../layout/menu";
 import { Spinner, Tip, cx } from "../ui";
-import { markAllRead, scanNow, sendStarredToZotero } from "./actions";
+import { duplicateTopic, exportTopic, markAllRead, pickPdf, scanNow, sendStarredToZotero } from "./actions";
 import { failedIn, unscoredIn } from "./UnfinishedNotice";
 
 export const VIEW_TABS: { view: ItemView; label: string }[] = [
@@ -17,9 +17,9 @@ export const VIEW_TABS: { view: ItemView; label: string }[] = [
   { view: "starred", label: "Starred" },
   { view: "must-read", label: "Must-read" },
   { view: "analyzed", label: "Analyzed" },
-  { view: "not-analyzed", label: "Pending" },
-  { view: "liked", label: "Liked" },
-  { view: "disliked", label: "Disliked" },
+  { view: "not-analyzed", label: "Not analyzed" },
+  { view: "liked", label: "Useful" },
+  { view: "disliked", label: "Not relevant" },
   { view: "archived", label: "Archived" },
 ];
 
@@ -60,8 +60,11 @@ export function FilterBar({ count }: { count: number }) {
   return (
     <div className="shrink-0 border-b border-border">
       <div className="flex h-11 items-center gap-1 pl-4 pr-2" data-tauri-drag-region>
-        {topic?.icon && <span className="mr-1 text-[15px] leading-none">{topic.icon}</span>}
-        <h1 className="min-w-0 truncate text-[14px] font-semibold tracking-[-0.01em] text-fg">{title}</h1>
+        {topic ? (
+          <PlaceMenu place={topic} />
+        ) : (
+          <h1 className="min-w-0 truncate text-[14px] font-semibold tracking-[-0.01em] text-fg">{title}</h1>
+        )}
         <span className="ml-1.5 font-mono text-[11.5px] tabular-nums text-faint">{count}</span>
         <div className="flex-1" />
         {topic?.kind === "library" || !hasTopics ? (
@@ -118,6 +121,65 @@ export function FilterBar({ count }: { count: number }) {
         })}
       </div>
     </div>
+  );
+}
+
+/** The name of the topic (or My papers) being shown, as a button: what can be done with the
+ *  place itself is one click away, the topic's settings first. */
+function PlaceMenu({ place }: { place: Topic }) {
+  const navigate = useApp((s) => s.navigate);
+  const library = place.kind === "library";
+  return (
+    <DM.Root>
+      <DM.Trigger
+        title={library ? "My papers: find a paper, settings" : "Edit this topic, scan, duplicate, export"}
+        className="-ml-1.5 flex h-7 min-w-0 items-center gap-1 rounded-md pl-1.5 pr-1 text-left transition-colors hover:bg-hover data-[state=open]:bg-hover"
+      >
+        {place.icon && <span className="mr-0.5 text-[15px] leading-none">{place.icon}</span>}
+        <h1 className="min-w-0 truncate text-[14px] font-semibold tracking-[-0.01em] text-fg">{place.name}</h1>
+        <ChevronDown size={13} className="shrink-0 text-faint" />
+      </DM.Trigger>
+      <DM.Portal>
+        <DM.Content align="start" sideOffset={4} className={menuContent}>
+          {library ? (
+            <>
+              <DM.Item className={menuItem} onSelect={() => useUi.getState().setFindPaper("", place.id)}>
+                <FileSearch size={14} /> Find a paper…
+              </DM.Item>
+              <DM.Item className={menuItem} onSelect={() => void pickPdf()}>
+                <FileUp size={14} /> Open PDFs…
+              </DM.Item>
+              <DM.Item className={menuItem} onSelect={() => void markAllRead(place.id)}>
+                <CheckCheck size={14} /> Mark all read
+              </DM.Item>
+              <DM.Separator className={menuSeparator} />
+              <DM.Item className={menuItem} onSelect={() => navigate({ name: "settings", tab: "general" })}>
+                <Settings size={14} /> My papers settings
+              </DM.Item>
+            </>
+          ) : (
+            <>
+              <DM.Item className={menuItem} onSelect={() => navigate({ name: "topic-editor", topicId: place.id })}>
+                <Pencil size={14} /> Edit topic
+              </DM.Item>
+              <DM.Item className={menuItem} onSelect={() => void scanNow(place.id)}>
+                <RefreshCw size={14} /> Scan now
+              </DM.Item>
+              <DM.Item className={menuItem} onSelect={() => void markAllRead(place.id)}>
+                <CheckCheck size={14} /> Mark all read
+              </DM.Item>
+              <DM.Separator className={menuSeparator} />
+              <DM.Item className={menuItem} onSelect={() => void duplicateTopic(place.id)}>
+                <Copy size={14} /> Duplicate topic
+              </DM.Item>
+              <DM.Item className={menuItem} onSelect={() => void exportTopic(place.id)}>
+                <Download size={14} /> Export topic
+              </DM.Item>
+            </>
+          )}
+        </DM.Content>
+      </DM.Portal>
+    </DM.Root>
   );
 }
 

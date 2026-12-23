@@ -50,6 +50,8 @@ interface AppState {
   itemsVersion: number;
   /** "New topic from this paper": what the topic editor drafts from when it opens. */
   topicFromPaper: PaperStart | null;
+  /** An imported or duplicated topic the editor opens on, unsaved. */
+  topicDraft: Topic | null;
 
   navigate: (r: Route) => void;
   selectTopic: (id: TopicId | null) => void;
@@ -61,6 +63,9 @@ interface AppState {
   /** Opens the topic editor on a new topic drafted around a paper. */
   startTopicFromPaper: (ref: PaperRef, localPath?: string | null) => void;
   clearTopicFromPaper: () => void;
+  /** Opens the topic editor on an unsaved topic: an import, or the copy of a topic. */
+  startTopicDraft: (topic: Topic) => void;
+  clearTopicDraft: () => void;
 
   loadTopics: () => Promise<void>;
   /** Sets the reader profile of My papers and whether saved papers are analyzed right away. */
@@ -83,6 +88,7 @@ export const useApp = create<AppState>((set, get) => ({
   filter: { view: "all", sort: "published" },
   itemsVersion: 0,
   topicFromPaper: null,
+  topicDraft: null,
 
   navigate: (route) => set({ route }),
   selectTopic: (id) => set({ selectedTopicId: id, selectedItemId: null, route: { name: "inbox" } }),
@@ -94,6 +100,8 @@ export const useApp = create<AppState>((set, get) => ({
   startTopicFromPaper: (ref, localPath = null) =>
     set({ topicFromPaper: { ref, localPath }, route: { name: "topic-editor", topicId: null } }),
   clearTopicFromPaper: () => set({ topicFromPaper: null }),
+  startTopicDraft: (topic) => set({ topicDraft: { ...topic, id: 0 }, topicFromPaper: null, route: { name: "topic-editor", topicId: null } }),
+  clearTopicDraft: () => set({ topicDraft: null }),
 
   saveLibrary: async (settings) => set({ library: await api.saveLibrary(settings) }),
   loadTopics: async () => {

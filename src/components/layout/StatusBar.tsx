@@ -1,10 +1,10 @@
-import { AlertTriangle, Clock, Cpu, Square, SquareTerminal } from "lucide-react";
+import { AlertTriangle, Clock, Cpu, Pause, Square, SquareTerminal, Wallet } from "lucide-react";
 import { useMemo } from "react";
 import { useNow } from "../../hooks/useNow";
 import { useUi } from "../../hooks/useUi";
 import { useApp } from "../../lib/store";
-import { stopScan } from "../inbox/actions";
-import { phaseLabel, toMs, untilLabel } from "../inbox/format";
+import { setScansPaused, stopScan } from "../inbox/actions";
+import { phaseLabel, toMs, untilLabel, usd } from "../inbox/format";
 import { Spinner, Tip, cx } from "../ui";
 
 export function StatusBar() {
@@ -13,7 +13,12 @@ export function StatusBar() {
   const logOpen = useUi((s) => s.logOpen);
   const setLogOpen = useUi((s) => s.setLogOpen);
   const logs = useUi((s) => s.logs);
+  const budget = useApp((s) => s.settings?.monthlyBudgetUsd ?? 0);
+  const navigate = useApp((s) => s.navigate);
   const now = useNow(15_000);
+  // The month's AI spend shows up here once it nears the budget.
+  const month = scan?.monthCostUsd ?? 0;
+  const nearBudget = budget > 0 && month >= budget * 0.8;
 
   // Errors logged in the last 10 minutes are surfaced on the Activity toggle.
   const recentErrors = useMemo(() => logs.filter((l) => l.level === "error" && now - toMs(l.ts) < 10 * 60_000).length, [logs, now]);
@@ -47,8 +52,23 @@ export function StatusBar() {
         </div>
       ) : (
         <div className="flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-faint/60" />
-          <span>Idle</span>
+          {scan?.paused ? (
+            <>
+              <Pause size={11} className="text-warn" fill="currentColor" />
+              <span className="text-fg">Scheduled scans are paused</span>
+              <button
+                onClick={() => void setScansPaused(false)}
+                className="ml-1 inline-flex h-5 items-center rounded border border-border px-1.5 text-[11px] text-muted transition-colors hover:border-border-strong hover:text-fg"
+              >
+                Resume
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="h-1.5 w-1.5 rounded-full bg-faint/60" />
+              <span>Idle</span>
+            </>
+          )}
           {scan?.nextScanAt != null && (
             <span className="flex items-center gap-1 text-faint">
               <Clock size={11} className="ml-2" /> Next scan {untilLabel(toMs(scan.nextScanAt), now)}
@@ -58,6 +78,20 @@ export function StatusBar() {
       )}
 
       <div className="flex-1" />
+
+      {nearBudget && (
+        <Tip label="AI spend this month against your budget. Click for the details." side="top">
+          <button
+            onClick={() => navigate({ name: "settings", tab: "usage" })}
+            className={cx("flex h-5 items-center gap-1.5 rounded px-1.5 transition-colors hover:bg-hover", month >= budget ? "text-bad" : "text-warn")}
+          >
+            <Wallet size={12} />
+            <span className="font-mono tabular-nums">
+              {usd(month)} of {usd(budget)}
+            </span>
+          </button>
+        </Tip>
+      )}
 
       {busy > 0 && (
         <Tip label="Items queued for AI triage or analysis" side="top">

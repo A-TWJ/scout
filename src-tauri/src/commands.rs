@@ -12,8 +12,8 @@ use crate::core::db::{briefings, config, items, logs, topics};
 use crate::core::item_ops::DocTarget;
 use crate::core::jobs::{self, JobKind};
 use crate::core::{
-    ask, channel_ops, follow, graph, item_ops, papers, providers, scheduler, source_keys, topic_ops, updates, zotero,
-    Core,
+    ask, backup, channel_ops, follow, graph, item_ops, papers, providers, scheduler, source_keys, topic_ops, updates,
+    zotero, Core,
 };
 use crate::models::*;
 use crate::{ai, notify, sources};
@@ -102,7 +102,7 @@ pub async fn export_topic_file(core: St<'_>, id: TopicId, path: String) -> Res<S
     Ok(path.display().to_string())
 }
 
-/// Reads a topic JSON file and imports it as a new topic.
+/// Reads a topic JSON file as a draft for the editor. Nothing is saved.
 #[tauri::command]
 pub async fn import_topic_file(core: St<'_>, path: String) -> Res<Topic> {
     let meta = tokio::fs::metadata(&path).await.map_err(|e| format!("Could not open {path}: {e}"))?;
@@ -113,9 +113,28 @@ pub async fn import_topic_file(core: St<'_>, path: String) -> Res<Topic> {
     topic_ops::import(&core, &json).await.map_err(err)
 }
 
+/// Reads pasted topic JSON as a draft for the editor. Nothing is saved.
 #[tauri::command]
 pub async fn import_topic(core: St<'_>, json: String) -> Res<Topic> {
     topic_ops::import(&core, &json).await.map_err(err)
+}
+
+/// A copy of a topic as a draft for the editor. Nothing is saved.
+#[tauri::command]
+pub async fn duplicate_topic(core: St<'_>, id: TopicId) -> Res<Topic> {
+    topic_ops::duplicate(&core, id).await.map_err(err)
+}
+
+/// What the topic in the editor would find if scanned now. Nothing is stored.
+#[tauri::command]
+pub async fn test_topic(core: St<'_>, topic: Topic) -> Res<TopicTest> {
+    topic_ops::test(&core, topic).await.map_err(err)
+}
+
+/// The quick triage a few items of a topic test would get. Nothing is stored.
+#[tauri::command]
+pub async fn test_topic_triage(core: St<'_>, topic: Topic, items: Vec<NewItem>) -> Res<Vec<TriageSample>> {
+    topic_ops::test_triage(&core, topic, items).await.map_err(err)
 }
 
 // ------------------------------------------------------------------ sources
@@ -437,6 +456,14 @@ pub async fn scan_status(core: St<'_>) -> Res<ScanStatus> {
     Ok(core.status.snapshot())
 }
 
+/// Pauses or resumes scheduled scans, as the tray menu does.
+#[tauri::command]
+pub async fn set_scans_paused(app: AppHandle, core: St<'_>, paused: bool) -> Res<()> {
+    scheduler::set_paused(&core, paused).await.map_err(err)?;
+    crate::tray::sync_pause(&app, paused);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn get_logs(core: St<'_>, limit: u32) -> Res<Vec<LogEntry>> {
     core.db.call(move |c| logs::recent(c, limit)).await.map_err(err)
@@ -592,6 +619,27 @@ pub async fn prepare_update(webview: tauri::Webview, core: St<'_>) -> Res<Option
     });
     meta["rid"] = webview.resources_table().add(update).into();
     Ok(Some(meta))
+}
+
+/// Writes everything Scout keeps (without API keys) to one zip file.
+#[tauri::command]
+pub async fn create_backup(core: St<'_>, path: String, with_documents: bool) -> Res<BackupInfo> {
+    backup::create(&core, path.into(), with_documents).await.map_err(err)
+}
+
+/// What a backup file holds.
+#[tauri::command]
+pub async fn inspect_backup(path: String) -> Res<BackupInfo> {
+    let path = std::path::PathBuf::from(path);
+    tokio::task::spawn_blocking(move || backup::inspect(&path)).await.map_err(|e| e.to_string())?.map_err(err)
+}
+
+/// Readies a backup to replace the current data. It takes effect when Scout restarts.
+#[tauri::command]
+pub async fn restore_backup(core: St<'_>, path: String) -> Res<BackupInfo> {
+    // Nothing should be half-written when the restart comes.
+    scheduler::stop(&core);
+    backup::prepare_restore(&core, path.into()).await.map_err(err)
 }
 
 #[tauri::command]

@@ -2,6 +2,7 @@
 
 mod app;
 pub mod ask;
+pub mod backup;
 pub mod channel_ops;
 pub mod console;
 pub mod db;

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { analyzeItems, openDocument, openLink, setStarred, setStatus } from "../components/inbox/actions";
+import { analyzeItems, deleteItems, dismissItems, openDocument, openLink, setFeedback, setStarred, setStatus } from "../components/inbox/actions";
 import { useApp } from "../lib/store";
 import type { ItemId, ItemRow } from "../lib/types";
 import { READER_SCROLL_ID, isTypingTarget, overlayOpen, useUi } from "./useUi";
@@ -14,8 +14,9 @@ interface Options {
 
 /**
  * Inbox keyboard: j/k or arrows move, Enter opens the link, o opens the document,
- * s star, e archive, u read/unread, a analyze, Space pages the reader, Esc clears
- * the selection, Mod+A selects all.
+ * s star, e archive, u read/unread, a analyze, y useful, n not relevant (and archive),
+ * Delete deletes after asking, Space pages the reader, Esc clears the selection,
+ * Mod+A selects all. The full list is in ShortcutsDialog.
  */
 export function useListKeyboard(opts: Options) {
   const ref = useRef(opts);
@@ -46,6 +47,9 @@ export function useListKeyboard(opts: Options) {
       };
       const ids = targets.map((r) => r.id);
       const current = idx >= 0 ? rows[idx] : null;
+      // The row to go on with once the targets leave the list, like a mail client.
+      const next = () =>
+        rows.slice(idx + 1).find((r) => !ids.includes(r.id)) ?? rows.slice(0, Math.max(0, idx)).reverse().find((r) => !ids.includes(r.id));
 
       switch (e.key) {
         case "j":
@@ -79,12 +83,24 @@ export function useListKeyboard(opts: Options) {
         case "e": {
           if (!ids.length) break;
           const archived = targets.every((r) => r.status === "archived");
-          // Advance to the next row that isn't being archived, like a mail client.
-          const after = rows.slice(idx + 1).find((r) => !ids.includes(r.id)) ?? rows.slice(0, Math.max(0, idx)).reverse().find((r) => !ids.includes(r.id));
+          const after = next();
           void setStatus(ids, archived ? "read" : "archived");
           if (!archived) focus(after?.id ?? null);
           break;
         }
+        case "y":
+          if (ids.length) void setFeedback(ids, targets.every((r) => r.feedback === "up") ? null : "up");
+          break;
+        case "n": {
+          if (!ids.length) break;
+          const after = next();
+          void dismissItems(ids);
+          focus(after?.id ?? null);
+          break;
+        }
+        case "Delete":
+          if (ids.length) void deleteItems(ids);
+          break;
         case " ": {
           const reader = document.getElementById(READER_SCROLL_ID);
           if (reader) {

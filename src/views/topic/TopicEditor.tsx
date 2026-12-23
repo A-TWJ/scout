@@ -1,4 +1,4 @@
-import { Download, Trash2, Upload } from "lucide-react";
+import { Download, FlaskConical, Trash2, Upload } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { confirmDestructive } from "../../components/forms/confirm";
@@ -16,8 +16,9 @@ import { KeywordsSection, ProfileSection } from "./sections/ProfileSection";
 import { ScheduleSection } from "./sections/ScheduleSection";
 import { ScoringSection } from "./sections/ScoringSection";
 import { SourcesSection } from "./sections/SourcesSection";
-import { ExportTopicDialog, ImportTopicDialog } from "./TopicJsonDialogs";
+import { ExportTopicDialog } from "./TopicJsonDialogs";
 import { TopicHero, type TopicSeed } from "./TopicHero";
+import { TopicTestDialog } from "./TopicTestDialog";
 import { SECTIONS } from "./topicMeta";
 
 export default function TopicEditor({ topicId }: { topicId: number | null }) {
@@ -25,6 +26,7 @@ export default function TopicEditor({ topicId }: { topicId: number | null }) {
   const loadTopics = useApp((s) => s.loadTopics);
   const selectTopic = useApp((s) => s.selectTopic);
   const fromPaper = useApp((s) => s.topicFromPaper);
+  const handed = useApp((s) => s.topicDraft);
 
   const [draft, setDraft] = useState<Topic | null>(null);
   const [baseline, setBaseline] = useState<string>("");
@@ -32,7 +34,7 @@ export default function TopicEditor({ topicId }: { topicId: number | null }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [importing, setImporting] = useState(false);
+  const [testing, setTesting] = useState(false);
   /** The paper a new topic was drafted from; added as its first item on create. */
   const [seed, setSeed] = useState<TopicSeed | null>(null);
 
@@ -65,6 +67,15 @@ export default function TopicEditor({ topicId }: { topicId: number | null }) {
       })
       .catch((e) => setLoadError(errMsg(e)));
   }, [topicId, load]);
+
+  // An imported or duplicated topic: the editor opens on it, unsaved. (After the effect above,
+  // which clears the draft whenever another topic is opened.)
+  useEffect(() => {
+    if (!handed || topicId != null) return;
+    setSeed(null);
+    load(handed, false);
+    useApp.getState().clearTopicDraft();
+  }, [handed, topicId, load]);
 
   // "New topic from this paper" while a new topic is open: start over from the paper.
   useEffect(() => {
@@ -127,17 +138,6 @@ export default function TopicEditor({ topicId }: { topicId: number | null }) {
     }
   };
 
-  const onImported = async (t: Topic) => {
-    if (t.id !== 0) {
-      await loadTopics().catch(() => undefined);
-      toast.success(`${t.name} imported`);
-      navigate({ name: "topic-editor", topicId: t.id });
-    } else {
-      setDraft(t);
-      toast.success("Imported. Review and save.");
-    }
-  };
-
   const title = draft ? (isNew ? draft.name.trim() || "New topic" : draft.name || "Topic") : topicId == null ? "New topic" : "";
 
   return (
@@ -151,12 +151,12 @@ export default function TopicEditor({ topicId }: { topicId: number | null }) {
           {dirty && draft && <span className="h-1.5 w-1.5 rounded-full bg-fg/50" title="Unsaved changes" />}
         </div>
         <div className="flex-1" />
-        <Button size="sm" variant="ghost" icon={<Upload size={13} />} onClick={() => setImporting(true)}>
-          Import JSON
+        <Button size="sm" variant="ghost" icon={<Upload size={13} />} onClick={() => useUi.getState().setImportTopicOpen(true)}>
+          Import topic
         </Button>
         {!isNew && draft && (
           <Button size="sm" variant="ghost" icon={<Download size={13} />} onClick={() => setExporting(true)}>
-            Export JSON
+            Export topic
           </Button>
         )}
       </header>
@@ -205,6 +205,15 @@ export default function TopicEditor({ topicId }: { topicId: number | null }) {
           )}
           <div className="flex-1" />
           {dirty && <span className="mr-2 text-[12px] text-faint">Unsaved changes</span>}
+          <Button
+            variant="ghost"
+            icon={<FlaskConical size={14} />}
+            title="See what a scan would find with these settings, without saving anything"
+            disabled={!draft.sources.some((s) => s.enabled)}
+            onClick={() => setTesting(true)}
+          >
+            Test topic
+          </Button>
           <Button variant="ghost" onClick={() => void leave()}>
             Cancel
           </Button>
@@ -215,7 +224,7 @@ export default function TopicEditor({ topicId }: { topicId: number | null }) {
       )}
 
       {draft && !isNew && <ExportTopicDialog topicId={draft.id as TopicId} open={exporting} onOpenChange={setExporting} />}
-      <ImportTopicDialog open={importing} onOpenChange={setImporting} onImported={onImported} />
+      {draft && <TopicTestDialog topic={draft} open={testing} onOpenChange={setTesting} />}
     </div>
   );
 }
