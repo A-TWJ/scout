@@ -424,6 +424,7 @@ mod tests {
             max_tokens: 50,
             effort: Effort::Medium,
             timeout: Duration::from_secs(1),
+            web_search: 0,
         };
         let b = chat_body(&call, TokenParam::MaxCompletionTokens);
         let m = b["messages"].as_array().unwrap();

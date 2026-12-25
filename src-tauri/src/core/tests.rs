@@ -97,9 +97,16 @@ async fn failed_question_stores_nothing() {
     let item = NewItem { external_id: "arxiv:1".into(), title: "A study of caches".into(), ..Default::default() };
     let id = core.db.call(move |c| Ok(items::insert_new(c, t.id, &[item], 1)?.new[0])).await.unwrap();
     // The seeded provider has no key, so the question fails before any network call.
-    let err = super::ask::ask(&core, id, "Is the code public?").await.unwrap_err();
+    let err = super::ask::ask(&core, id, "Is the code public?", AskOptions::default()).await.unwrap_err();
     assert!(err.to_string().contains("API key"), "{err}");
-    assert!(super::ask::ask(&core, id, "  ").await.is_err());
+    assert!(super::ask::ask(&core, id, "  ", AskOptions::default()).await.is_err());
+    // Nothing is looked up online unless its setting is on, whatever the request says.
+    let online = |lookups: Vec<String>, web_search| AskOptions { lookups, web_search, ..Default::default() };
+    let err = super::ask::ask(&core, id, "Has it been replicated?", online(vec!["replication".into()], false)).await;
+    assert!(err.unwrap_err().to_string().contains("Looking up related papers is turned off"));
+    let err = super::ask::ask(&core, id, "Has it been replicated?", online(vec![], true)).await;
+    assert!(err.unwrap_err().to_string().contains("Web search for the assistant is turned off"));
+    assert!(super::ask::plan_lookup(&core, id, "Has it been replicated?", None).await.is_err());
     assert!(super::ask::history(&core, id).await.unwrap().is_empty());
 }
 

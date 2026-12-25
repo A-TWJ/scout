@@ -191,6 +191,8 @@ pub async fn active_client(core: &Arc<Core>) -> Result<AiClient> {
 /// cache, and writing to it (the 5-minute cache Scout asks for).
 const CACHE_READ_PRICE: f64 = 0.1;
 const CACHE_WRITE_PRICE: f64 = 1.25;
+/// What Anthropic charges for one web search, in USD ($10 per 1,000), on top of the tokens.
+const WEB_SEARCH_PRICE: f64 = 0.01;
 
 /// Spend since the start of the month, read again and passed on to the status bar.
 pub async fn month_cost(core: &Arc<Core>) -> f64 {
@@ -227,7 +229,8 @@ pub fn cost(p: &ProviderConfig, usage: &Usage, deep: bool) -> f64 {
     let (read, write) = (usage.cache_read_tokens, usage.cache_write_tokens);
     let plain = usage.input_tokens.saturating_sub(read + write);
     let input = plain as f64 + read as f64 * CACHE_READ_PRICE + write as f64 * CACHE_WRITE_PRICE;
-    let c = (input * pin + usage.output_tokens as f64 * pout) / 1_000_000.0;
+    let c =
+        (input * pin + usage.output_tokens as f64 * pout) / 1_000_000.0 + usage.web_searches as f64 * WEB_SEARCH_PRICE;
     if c.is_finite() && c > 0.0 {
         c
     } else {
@@ -244,7 +247,7 @@ pub async fn record_usage(
     kind: &'static str,
     u: &Usage,
 ) {
-    if u.input_tokens == 0 && u.output_tokens == 0 {
+    if u.input_tokens == 0 && u.output_tokens == 0 && u.web_searches == 0 {
         return;
     }
     let quick = matches!(kind, "triage" | "graph");

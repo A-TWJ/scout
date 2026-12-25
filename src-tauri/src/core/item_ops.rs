@@ -9,10 +9,10 @@ use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
 
 use super::app::{now, Core};
-use super::db::{items, topics, usage};
+use super::db::{annotations, items, topics, usage};
 use super::jobs::{self, JobKind};
 use super::{docs, export};
-use crate::models::{ItemId, MoveResult, NewItem, TopicId, UsageSummary};
+use crate::models::{ItemId, MoveResult, NewItem, ReaderDoc, TopicId, UsageSummary};
 use crate::sources::{self, FetchCtx};
 
 const PREVIEW_DAYS: i64 = 30;
@@ -84,10 +84,11 @@ pub async fn export_items(core: &Arc<Core>, ids: Vec<ItemId>, format: &str, path
     if path.trim().is_empty() {
         return Err(anyhow!("Choose where to save the export."));
     }
-    let list = core.db.call(move |c| items::get_many(c, &ids)).await?;
+    let (list, notes) =
+        core.db.call(move |c| Ok((items::get_many(c, &ids)?, annotations::for_items(c, &ids)?))).await?;
     let names = topic_names(core).await?;
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let text = export::render(format, &list, &names, &today)?;
+    let text = export::render(format, &list, &names, &notes, &today)?;
     let mut path = PathBuf::from(path.trim());
     if path.extension().is_none() {
         path.set_extension(export::extension(format));
@@ -121,6 +122,41 @@ pub async fn document(core: &Arc<Core>, id: ItemId) -> Result<DocTarget> {
         .find(|u| u.starts_with("http://") || u.starts_with("https://"))
         .ok_or_else(|| anyhow!("This item has no document or link to open."))?;
     Ok(DocTarget::Url(url.to_string()))
+}
+
+/// Largest document the in-app reader takes; a bigger one opens in the system's viewer.
+const MAX_READER_BYTES: u64 = 150 * 1024 * 1024;
+
+/// The item's document as a file, downloaded first when needed, with whether it is a PDF.
+async fn local_document(core: &Arc<Core>, id: ItemId) -> Result<Option<(PathBuf, bool, u64)>> {
+    let DocTarget::File(path) = document(core, id).await? else { return Ok(None) };
+    let mut head = [0u8; 1024];
+    let (n, len) = {
+        use tokio::io::AsyncReadExt;
+        let mut f = tokio::fs::File::open(&path).await.with_context(|| format!("cannot open {}", path.display()))?;
+        (f.read(&mut head).await?, f.metadata().await?.len())
+    };
+    Ok(Some((path, crate::ai::is_pdf(&head[..n]), len)))
+}
+
+/// What opening the item's document comes to: Scout's own reader for a PDF, the system's
+/// viewer for anything else, the web page when there is no document.
+pub async fn reader_document(core: &Arc<Core>, id: ItemId) -> Result<ReaderDoc> {
+    Ok(match local_document(core, id).await? {
+        Some((_, true, bytes)) if bytes <= MAX_READER_BYTES => ReaderDoc { kind: "pdf".into(), bytes },
+        Some((_, _, bytes)) => ReaderDoc { kind: "file".into(), bytes },
+        None => ReaderDoc { kind: "link".into(), bytes: 0 },
+    })
+}
+
+/// The bytes of the item's PDF, for the reader. Only ever a file Scout keeps as an item's document.
+pub async fn document_bytes(core: &Arc<Core>, id: ItemId) -> Result<Vec<u8>> {
+    match local_document(core, id).await? {
+        Some((path, true, bytes)) if bytes <= MAX_READER_BYTES => {
+            tokio::fs::read(&path).await.with_context(|| format!("cannot read {}", path.display()))
+        }
+        _ => Err(anyhow!("This item has no PDF to show here.")),
+    }
 }
 
 pub async fn preview(core: &Arc<Core>, kind: &str, params: Value, keywords: Vec<String>) -> Result<Vec<NewItem>> {

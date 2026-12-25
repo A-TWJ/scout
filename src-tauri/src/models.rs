@@ -553,6 +553,8 @@ pub struct Usage {
     pub cache_read_tokens: u64,
     /// Input tokens written to the prompt cache, billed a little above the price.
     pub cache_write_tokens: u64,
+    /// Web searches the provider ran for the call, billed apiece.
+    pub web_searches: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -604,6 +606,79 @@ pub struct Analysis {
     pub usage: Usage,
 }
 
+/// What opening an item's document in Scout comes to.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReaderDoc {
+    /// "pdf": Scout's reader shows it. "file": a document of another kind, for the system's
+    /// viewer. "link": there is no document, only the item's page.
+    pub kind: String,
+    /// Size of the file.
+    pub bytes: u64,
+}
+
+/// A highlight or note the reader made on an item's document.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Annotation {
+    /// 0 for one that has not been saved yet.
+    pub id: i64,
+    pub item_id: ItemId,
+    /// "highlight" (a passage on a page) | "note" (free text, on a page or on the item).
+    pub kind: String,
+    /// "yellow" | "green" | "blue" | "pink" | "purple"
+    pub color: String,
+    /// 1-based. None for a note on the item as a whole.
+    pub page: Option<u32>,
+    /// The highlighted text.
+    pub quote: String,
+    /// The text just before and after the passage.
+    pub prefix: String,
+    pub suffix: String,
+    /// `[x, y, width, height]` as fractions of the page, one per line of the passage.
+    pub rects: Vec<[f64; 4]>,
+    /// Markdown.
+    pub comment: String,
+    /// The answer it was saved from, when it was.
+    pub chat_id: Option<i64>,
+    /// Unix seconds.
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// The passage of the document a question is about: what the reader had selected.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AskContext {
+    /// 1-based page of the passage, when known.
+    pub page: Option<u32>,
+    pub quote: String,
+}
+
+/// Something an answer was given from the network, with the search that found it.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LookupSource {
+    /// "OpenAlex" | "Web search"
+    pub service: String,
+    /// The search terms that were sent.
+    pub query: String,
+    pub title: String,
+    pub url: String,
+}
+
+/// What goes with a question beyond its text. Everything here is the reader's choice for this
+/// one question: nothing is looked up online unless it says so.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AskOptions {
+    pub context: Option<AskContext>,
+    /// Search terms to look up in OpenAlex before answering (needs the setting to be on).
+    pub lookups: Vec<String>,
+    /// Let the AI provider search the web for this answer (needs the setting to be on).
+    pub web_search: bool,
+}
+
 /// One message of the conversation about an item ("Ask about this").
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -616,6 +691,10 @@ pub struct ChatMessage {
     pub content: String,
     /// On answers, what the model read: "full-document" | "extracted-text" | "abstract".
     pub based_on: Option<String>,
+    /// On questions, the passage it was about.
+    pub context: Option<AskContext>,
+    /// On answers, what was looked up online for it. Empty for an answer from the item alone.
+    pub sources: Vec<LookupSource>,
     /// Unix seconds.
     pub created_at: i64,
 }
@@ -641,6 +720,8 @@ pub struct ItemAnswer {
     /// "full-document" | "extracted-text" | "abstract"
     pub based_on: String,
     pub usage: Usage,
+    /// What the provider's web search read for the answer.
+    pub web_sources: Vec<LookupSource>,
 }
 
 // ------------------------------------------------------------------ AI providers
@@ -1060,6 +1141,10 @@ pub struct Settings {
     pub budget_stops_scans: bool,
     /// Ask Unpaywall for an open-access PDF when an item with a DOI has none. Needs the contact email.
     pub open_access_lookup: bool,
+    /// The reader may let the assistant look up related papers in OpenAlex, question by question.
+    pub assistant_scholar_lookup: bool,
+    /// The reader may let the AI provider search the web for an answer, question by question.
+    pub assistant_web_search: bool,
     pub onboarding_done: bool,
     pub zotero: ZoteroSettings,
 }
@@ -1084,6 +1169,8 @@ impl Default for Settings {
             monthly_budget_usd: 0.0,
             budget_stops_scans: false,
             open_access_lookup: true,
+            assistant_scholar_lookup: false,
+            assistant_web_search: false,
             onboarding_done: false,
             zotero: ZoteroSettings::default(),
         }

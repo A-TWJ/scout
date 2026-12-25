@@ -6,7 +6,7 @@ use base64::Engine;
 use reqwest::Method;
 use serde_json::{json, Value};
 
-use super::call::{api_key, chat_output, trim_base, Cached, ChatCall, ChatOutput, ToolCall, ToolOutput};
+use super::call::{api_key, chat_output, trim_base, Cached, ChatCall, ChatOutput, ToolCall, ToolOutput, WebHit};
 use super::error::AiError;
 use super::http::JsonRequest;
 use super::parse;
@@ -184,23 +184,109 @@ fn chat_body(call: &ChatCall<'_>, with_pdf: bool) -> Value {
     if supports_effort(call.model) {
         body["output_config"] = json!({ "effort": call.effort.as_str() });
     }
+    if call.web_search > 0 {
+        // Anthropic runs the searches itself and returns what it read with the answer. The
+        // basic version: results go straight to the model, with no code run in between.
+        body["tools"] = json!([{ "type": "web_search_20250305", "name": "web_search", "max_uses": call.web_search }]);
+    }
     body
 }
 
+/// Requests one answer may take when the provider pauses a turn that searches the web.
+const MAX_SEARCH_ROUNDS: usize = 4;
+
 pub async fn call_chat(c: &AiClient, call: &ChatCall<'_>) -> Result<ChatOutput, AiError> {
-    let body = chat_body(call, call.pdf.is_some());
-    let resp = JsonRequest {
-        http: &c.http,
-        method: Method::POST,
-        url: format!("{}/v1/messages", base(c)),
-        headers: headers(c)?,
-        body: Some(&body),
-        timeout: call.timeout,
-        model: Some(call.model),
+    let mut body = chat_body(call, call.pdf.is_some());
+    let mut blocks: Vec<Value> = vec![];
+    let mut usage = serde_json::Map::new();
+    let mut searches = 0;
+    let mut last = Value::Null;
+    for _ in 0..MAX_SEARCH_ROUNDS {
+        let resp = JsonRequest {
+            http: &c.http,
+            method: Method::POST,
+            url: format!("{}/v1/messages", base(c)),
+            headers: headers(c)?,
+            body: Some(&body),
+            timeout: call.timeout,
+            model: Some(call.model),
+        }
+        .send()
+        .await?;
+        let content = resp.get("content").and_then(Value::as_array).cloned().unwrap_or_default();
+        blocks.extend(content.iter().cloned());
+        // Each request of the turn is billed: add the counts up.
+        if let Some(u) = resp.get("usage").and_then(Value::as_object) {
+            for (k, v) in u {
+                if let Some(n) = v.as_u64() {
+                    let sum = usage.get(k).and_then(Value::as_u64).unwrap_or(0) + n;
+                    usage.insert(k.clone(), json!(sum));
+                }
+            }
+            searches += u
+                .get("server_tool_use")
+                .and_then(|s| s.get("web_search_requests"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+        }
+        let paused = resp.get("stop_reason").and_then(Value::as_str) == Some("pause_turn");
+        last = resp;
+        if !paused {
+            break;
+        }
+        // A paused turn goes on when its content is sent back as it came.
+        if let Some(messages) = body["messages"].as_array_mut() {
+            messages.push(json!({ "role": "assistant", "content": content }));
+        }
     }
-    .send()
-    .await?;
-    parse_chat_response(&resp, call.model)
+    last["content"] = json!(blocks);
+    last["usage"] = Value::Object(usage);
+    let mut out = parse_chat_response(&last, call.model)?;
+    out.web_searches = searches as u32;
+    Ok(out)
+}
+
+/// The pages a web search gave the answer: those the answer cites, else (when it cites none)
+/// the first few it was given. Each with the search terms that found it.
+fn web_hits(blocks: &[Value]) -> Vec<WebHit> {
+    let kind = |b: &Value| b.get("type").and_then(Value::as_str).unwrap_or("").to_string();
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let mut queries: Vec<(String, String)> = vec![];
+    let mut found: Vec<WebHit> = vec![];
+    let mut cited: Vec<String> = vec![];
+    for b in blocks {
+        match kind(b).as_str() {
+            "server_tool_use" if text(b, "name") == "web_search" => {
+                queries
+                    .push((text(b, "id"), b.pointer("/input/query").and_then(Value::as_str).unwrap_or("").to_string()));
+            }
+            // On an error the content is one object, not a list: there is nothing to list.
+            "web_search_tool_result" => {
+                let id = text(b, "tool_use_id");
+                let query = queries.iter().find(|(q, _)| *q == id).map(|(_, q)| q.clone()).unwrap_or_default();
+                for r in b.get("content").and_then(Value::as_array).into_iter().flatten() {
+                    let hit = WebHit { query: query.clone(), title: text(r, "title"), url: text(r, "url") };
+                    if !hit.url.is_empty() && !found.iter().any(|f| f.url == hit.url) {
+                        found.push(hit);
+                    }
+                }
+            }
+            "text" => {
+                for c in b.get("citations").and_then(Value::as_array).into_iter().flatten() {
+                    let url = text(c, "url");
+                    if !url.is_empty() && !cited.contains(&url) {
+                        cited.push(url);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if cited.is_empty() {
+        found.truncate(6);
+        return found;
+    }
+    cited.iter().filter_map(|url| found.iter().find(|f| &f.url == url).cloned()).collect()
 }
 
 pub fn parse_chat_response(resp: &Value, requested_model: &str) -> Result<ChatOutput, AiError> {
@@ -209,30 +295,33 @@ pub fn parse_chat_response(resp: &Value, requested_model: &str) -> Result<ChatOu
     let cached = Cached { read: tok("cache_read_input_tokens"), write: tok("cache_creation_input_tokens") };
     let input_tokens = tok("input_tokens") + cached.read + cached.write;
     let model = resp.get("model").and_then(Value::as_str).unwrap_or(requested_model).to_string();
-    let text = resp
-        .get("content")
-        .and_then(Value::as_array)
-        .map(|blocks| {
-            blocks
-                .iter()
-                .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
-                .filter_map(|b| b.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join(
-                    "
-
-",
-                )
-        })
-        .unwrap_or_default();
-    chat_output(
+    let blocks = resp.get("content").and_then(Value::as_array).cloned().unwrap_or_default();
+    // Text blocks that follow one another are one passage cut up to carry citations; a new
+    // paragraph starts where something else (a search, its results) came in between.
+    let mut text = String::new();
+    let mut apart = false;
+    for b in &blocks {
+        match (b.get("type").and_then(Value::as_str), b.get("text").and_then(Value::as_str)) {
+            (Some("text"), Some(t)) => {
+                if apart && !text.is_empty() {
+                    text.push_str("\n\n");
+                }
+                text.push_str(t);
+                apart = false;
+            }
+            _ => apart = true,
+        }
+    }
+    let mut out = chat_output(
         text,
         resp.get("stop_reason").and_then(Value::as_str),
         model,
         input_tokens,
         tok("output_tokens"),
         cached,
-    )
+    )?;
+    out.web = web_hits(&blocks);
+    Ok(out)
 }
 
 pub async fn list_models(c: &AiClient) -> Result<Vec<String>, AiError> {
@@ -354,6 +443,7 @@ mod tests {
             max_tokens: 100,
             effort: Effort::Medium,
             timeout: Duration::from_secs(1),
+            web_search: 0,
         }
     }
 

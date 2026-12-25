@@ -8,6 +8,7 @@ pub const TRIAGE_TOOL: &str = "record_triage";
 pub const ANALYSIS_TOOL: &str = "record_analysis";
 pub const TOPIC_TOOL: &str = "record_topic";
 pub const SUGGEST_TOOL: &str = "record_suggestion";
+pub const LOOKUP_TOOL: &str = "record_searches";
 
 /// Normalized scoring kind: "research" | "news" | "general".
 pub fn scoring_kind(raw: &str) -> &'static str {
@@ -220,6 +221,24 @@ pub fn suggest_tool() -> ToolSpec {
                 "rationale": { "type": "string", "description": "Two to four sentences on what the reactions showed and what changed." },
             },
             "required": ["profile", "keywords", "excluded_keywords", "rationale"],
+        }),
+    }
+}
+
+pub fn lookup_tool() -> ToolSpec {
+    ToolSpec {
+        name: LOOKUP_TOOL,
+        description: "Record the searches of a scholarly database that would help answer the question.",
+        schema: json!({
+            "type": "object",
+            "properties": {
+                "queries": strings(
+                    "Up to two short searches (3-8 words each: a method, finding or work by name), most useful first. \
+                     Empty when the question is about the item itself and nothing needs looking up.",
+                    2
+                ),
+            },
+            "required": ["queries"],
         }),
     }
 }

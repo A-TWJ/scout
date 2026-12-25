@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
 
-use crate::models::{Item, Topic, TopicId};
+use crate::models::{Annotation, Item, ItemId, Topic, TopicId};
 
 pub const FORMATS: &[&str] = &["markdown", "bibtex", "csv", "json"];
 
@@ -18,9 +18,16 @@ pub fn extension(format: &str) -> &'static str {
     }
 }
 
-pub fn render(format: &str, items: &[Item], topic_names: &HashMap<TopicId, String>, today: &str) -> Result<String> {
+/// `notes`: the reader's highlights and notes by item; they go into the Markdown report.
+pub fn render(
+    format: &str,
+    items: &[Item],
+    topic_names: &HashMap<TopicId, String>,
+    notes: &HashMap<ItemId, Vec<Annotation>>,
+    today: &str,
+) -> Result<String> {
     match format {
-        "markdown" => Ok(markdown(items, topic_names, today)),
+        "markdown" => Ok(markdown(items, topic_names, notes, today)),
         "bibtex" => Ok(bibtex(items)),
         "csv" => Ok(csv(items, topic_names)),
         "json" => Ok(serde_json::to_string_pretty(items)?),
@@ -129,7 +136,33 @@ fn markdown_item(out: &mut String, it: &Item) {
     }
 }
 
-pub fn markdown(items: &[Item], topic_names: &HashMap<TopicId, String>, today: &str) -> String {
+/// The reader's own marks on an item: notes on the item first, then highlights page by page,
+/// each quote with the comment under it.
+fn markdown_notes(out: &mut String, notes: &[Annotation]) {
+    if notes.is_empty() {
+        return;
+    }
+    out.push_str("**Highlights and notes**\n\n");
+    for a in notes {
+        let page = a.page.map(|p| format!(" (p. {p})")).unwrap_or_default();
+        let quote = a.quote.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !quote.is_empty() {
+            out.push_str(&format!("> {quote}{page}\n\n"));
+        }
+        let comment = a.comment.trim();
+        if !comment.is_empty() {
+            let lead = if quote.is_empty() && !page.is_empty() { format!("Note{page}: ") } else { String::new() };
+            out.push_str(&format!("{lead}{comment}\n\n"));
+        }
+    }
+}
+
+pub fn markdown(
+    items: &[Item],
+    topic_names: &HashMap<TopicId, String>,
+    notes: &HashMap<ItemId, Vec<Annotation>>,
+    today: &str,
+) -> String {
     let mut out = format!("# Scout report\n\n_{today} · {} item(s)_\n\n", items.len());
     let mut order: Vec<TopicId> = vec![];
     for it in items {
@@ -143,6 +176,7 @@ pub fn markdown(items: &[Item], topic_names: &HashMap<TopicId, String>, today: &
         }
         for it in items.iter().filter(|i| i.topic_id == tid) {
             markdown_item(&mut out, it);
+            markdown_notes(&mut out, notes.get(&it.id).map(Vec::as_slice).unwrap_or_default());
         }
     }
     out
@@ -398,7 +432,39 @@ mod tests {
 
     #[test]
     fn markdown_report() {
-        let md = markdown(&sample(), &names(), "2026-12-11");
+        let notes = HashMap::from([(
+            sample()[0].id,
+            vec![
+                Annotation { kind: "note".into(), comment: "Compare with last year's.".into(), ..Default::default() },
+                Annotation {
+                    kind: "highlight".into(),
+                    page: Some(4),
+                    quote: "a  clear
+result"
+                        .into(),
+                    comment: "Check the baseline.".into(),
+                    ..Default::default()
+                },
+                Annotation { kind: "note".into(), page: Some(7), comment: "Unclear.".into(), ..Default::default() },
+            ],
+        )]);
+        let md = markdown(&sample(), &names(), &notes, "2026-12-11");
+        assert!(
+            md.contains(
+                "**Highlights and notes**
+
+Compare with last year's.
+
+> a clear result (p. 4)
+
+Check the baseline.
+
+Note (p. 7): Unclear.
+
+"
+            ),
+            "{md}"
+        );
         assert!(md.contains("## CPUs"));
         assert!(md.contains("### [Fast {Vector} Units & More](https://arxiv.org/abs/2401.01234)"));
         assert!(md.contains("Value **80** · Risk **20** · `must-read`"));
@@ -430,8 +496,8 @@ mod tests {
         let first = lines.next().unwrap();
         assert!(first.starts_with("1,CPUs,Fast {Vector} Units & More,\"Ada Lovelace, Alan Turing\""));
         assert!(first.ends_with("\"Vectors, \"\"fast\"\".\""));
-        assert!(render("json", &sample(), &names(), "").unwrap().contains("\"externalId\""));
-        assert!(render("xml", &sample(), &names(), "").is_err());
+        assert!(render("json", &sample(), &names(), &HashMap::new(), "").unwrap().contains("\"externalId\""));
+        assert!(render("xml", &sample(), &names(), &HashMap::new(), "").is_err());
     }
 
     #[test]

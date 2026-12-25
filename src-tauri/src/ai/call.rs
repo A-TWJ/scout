@@ -67,7 +67,16 @@ fn usage(c: &AiClient, model: &str, input_tokens: u64, output_tokens: u64, cache
         output_tokens,
         cache_read_tokens: cached.read,
         cache_write_tokens: cached.write,
+        web_searches: 0,
     }
+}
+
+/// A web page the provider's search read for an answer, with the search that found it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebHit {
+    pub query: String,
+    pub title: String,
+    pub url: String,
 }
 
 impl ToolOutput {
@@ -105,6 +114,9 @@ pub struct ChatCall<'a> {
     pub max_tokens: u32,
     pub effort: Effort,
     pub timeout: Duration,
+    /// How many web searches the provider may run for this answer. 0: none, the default; only
+    /// a reader who turned web search on for the question gets more.
+    pub web_search: u32,
 }
 
 impl ChatCall<'_> {
@@ -125,11 +137,18 @@ pub struct ChatOutput {
     pub cached: Cached,
     /// The answer hit the token limit and is cut off.
     pub truncated: bool,
+    /// The pages the provider's web search gave the answer, the cited ones first.
+    pub web: Vec<WebHit>,
+    /// Searches the provider ran (and bills).
+    pub web_searches: u32,
 }
 
 impl ChatOutput {
     pub fn usage(&self, c: &AiClient) -> Usage {
-        usage(c, &self.model, self.input_tokens, self.output_tokens, self.cached)
+        Usage {
+            web_searches: self.web_searches,
+            ..usage(c, &self.model, self.input_tokens, self.output_tokens, self.cached)
+        }
     }
 }
 
@@ -158,7 +177,7 @@ pub fn chat_output(
             _ => AiError::BadResponse("the answer was empty".into()),
         });
     }
-    Ok(ChatOutput { text, model, input_tokens, output_tokens, cached, truncated })
+    Ok(ChatOutput { text, model, input_tokens, output_tokens, cached, truncated, web: vec![], web_searches: 0 })
 }
 
 /// The key to send, or an error when the provider requires one.

@@ -138,7 +138,7 @@ mod tests {
     fn migration_creates_the_cache() {
         let db = Db::open_in_memory().unwrap();
         let version: i64 = db.with(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)).unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
         let cols: Vec<String> = db
             .with(|c| {
                 let mut st = c.prepare("SELECT name FROM pragma_table_info('paper_cache')")?;

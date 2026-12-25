@@ -8,7 +8,7 @@ use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::core::db::{briefings, config, items, logs, topics};
+use crate::core::db::{annotations, briefings, config, items, logs, topics};
 use crate::core::item_ops::DocTarget;
 use crate::core::jobs::{self, JobKind};
 use crate::core::{
@@ -370,16 +370,64 @@ pub async fn open_document(app: AppHandle, core: St<'_>, id: ItemId) -> Res<Stri
     }
 }
 
+/// What opening the item's document comes to (downloading it first when needed): Scout's
+/// reader for a PDF, the system's viewer for another file, the item's page when there is none.
+#[tauri::command]
+pub async fn reader_document(core: St<'_>, id: ItemId) -> Res<ReaderDoc> {
+    item_ops::reader_document(&core, id).await.map_err(err)
+}
+
+/// The bytes of the item's PDF, for Scout's reader.
+#[tauri::command]
+pub async fn read_document(core: St<'_>, id: ItemId) -> Result<tauri::ipc::Response, String> {
+    item_ops::document_bytes(&core, id).await.map(tauri::ipc::Response::new).map_err(err)
+}
+
+/// The reader's highlights and notes on an item, in reading order.
+#[tauri::command]
+pub async fn list_annotations(core: St<'_>, item_id: ItemId) -> Res<Vec<Annotation>> {
+    core.db.call(move |c| annotations::list(c, item_id)).await.map_err(err)
+}
+
+/// Adds a highlight or note (id 0), or changes the colour and comment of one.
+#[tauri::command]
+pub async fn save_annotation(core: St<'_>, annotation: Annotation) -> Res<Annotation> {
+    core.db.call(move |c| annotations::save(c, annotation, crate::core::now())).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn delete_annotation(core: St<'_>, id: i64) -> Res<()> {
+    core.db.call(move |c| annotations::delete(c, id)).await.map(|_| ()).map_err(err)
+}
+
 /// The conversation about an item, oldest first.
 #[tauri::command]
 pub async fn item_chat(core: St<'_>, item_id: ItemId) -> Res<Vec<ChatMessage>> {
     ask::history(&core, item_id).await.map_err(err)
 }
 
-/// Asks a question about an item; returns the conversation including the answer.
+/// Asks a question about an item; returns the conversation including the answer. `options`:
+/// the passage it is about and, only when the reader chose them for this question, searches of
+/// OpenAlex and web search.
 #[tauri::command]
-pub async fn ask_item(core: St<'_>, item_id: ItemId, question: String) -> Res<Vec<ChatMessage>> {
-    ask::ask(&core, item_id, &question).await.map_err(err)
+pub async fn ask_item(
+    core: St<'_>,
+    item_id: ItemId,
+    question: String,
+    options: Option<AskOptions>,
+) -> Res<Vec<ChatMessage>> {
+    ask::ask(&core, item_id, &question, options.unwrap_or_default()).await.map_err(err)
+}
+
+/// Proposes searches of OpenAlex for a question, for the reader to check before any is sent.
+#[tauri::command]
+pub async fn plan_lookup(
+    core: St<'_>,
+    item_id: ItemId,
+    question: String,
+    context: Option<AskContext>,
+) -> Res<Vec<String>> {
+    ask::plan_lookup(&core, item_id, &question, context).await.map_err(err)
 }
 
 #[tauri::command]

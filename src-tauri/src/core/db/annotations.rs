@@ -1,0 +1,234 @@
+//! Highlights and notes the reader makes on an item's document.
+
+use std::collections::HashMap;
+
+use anyhow::{anyhow, Result};
+use rusqlite::{params, Connection, OptionalExtension, Row};
+
+use crate::models::{Annotation, ItemId};
+
+const COLS: &str =
+    "id, item_id, kind, color, page, quote, prefix, suffix, rects_json, comment, chat_id, created_at, updated_at";
+
+/// Longest quote and comment kept, in characters. A selection across many pages is cut.
+pub const MAX_QUOTE_CHARS: usize = 8_000;
+pub const MAX_COMMENT_CHARS: usize = 20_000;
+/// Rectangles kept for one highlight (one per line of text, roughly).
+const MAX_RECTS: usize = 400;
+
+fn from_row(r: &Row) -> rusqlite::Result<Annotation> {
+    let rects: String = r.get(8)?;
+    Ok(Annotation {
+        id: r.get(0)?,
+        item_id: r.get(1)?,
+        kind: r.get(2)?,
+        color: r.get(3)?,
+        page: r.get(4)?,
+        quote: r.get(5)?,
+        prefix: r.get(6)?,
+        suffix: r.get(7)?,
+        rects: serde_json::from_str(&rects).unwrap_or_default(),
+        comment: r.get(9)?,
+        chat_id: r.get(10)?,
+        created_at: r.get(11)?,
+        updated_at: r.get(12)?,
+    })
+}
+
+fn clip(s: &str, max: usize) -> String {
+    s.trim().chars().take(max).collect()
+}
+
+/// What may be stored: a known kind and colour, a positive page, rectangles inside the page.
+fn clean(mut a: Annotation) -> Result<Annotation> {
+    a.kind = match a.kind.as_str() {
+        "highlight" | "note" => a.kind,
+        _ => return Err(anyhow!("Unknown kind of annotation.")),
+    };
+    if !matches!(a.color.as_str(), "yellow" | "green" | "blue" | "pink" | "purple") {
+        a.color = "yellow".into();
+    }
+    a.page = a.page.filter(|p| *p > 0);
+    a.quote = clip(&a.quote, MAX_QUOTE_CHARS);
+    a.prefix = clip(&a.prefix, 200);
+    a.suffix = clip(&a.suffix, 200);
+    a.comment = clip(&a.comment, MAX_COMMENT_CHARS);
+    a.rects.retain(|r| r.iter().all(|v| v.is_finite() && (-0.01..=1.01).contains(v)) && r[2] > 0.0 && r[3] > 0.0);
+    a.rects.truncate(MAX_RECTS);
+    if a.kind == "highlight" && (a.page.is_none() || a.rects.is_empty()) {
+        return Err(anyhow!("A highlight needs its place on a page."));
+    }
+    if a.kind == "note" && a.comment.is_empty() && a.quote.is_empty() {
+        return Err(anyhow!("Write the note first."));
+    }
+    Ok(a)
+}
+
+/// An item's highlights and notes, in reading order: by page, then from the top of the page.
+/// Notes on the item as a whole (no page) come first.
+pub fn list(c: &Connection, item_id: ItemId) -> Result<Vec<Annotation>> {
+    let mut st = c.prepare(&format!("SELECT {COLS} FROM annotations WHERE item_id = ?1"))?;
+    let mut rows = st.query_map([item_id], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let top = |a: &Annotation| a.rects.iter().map(|r| r[1]).fold(f64::INFINITY, f64::min);
+    rows.sort_by(|a, b| {
+        (a.page.unwrap_or(0), top(a))
+            .partial_cmp(&(b.page.unwrap_or(0), top(b)))
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.id.cmp(&b.id))
+    });
+    Ok(rows)
+}
+
+/// The same for several items at once (an export), by item.
+pub fn for_items(c: &Connection, ids: &[ItemId]) -> Result<HashMap<ItemId, Vec<Annotation>>> {
+    let mut out = HashMap::new();
+    for id in ids {
+        let list = list(c, *id)?;
+        if !list.is_empty() {
+            out.insert(*id, list);
+        }
+    }
+    Ok(out)
+}
+
+pub fn get(c: &Connection, id: i64) -> Result<Option<Annotation>> {
+    Ok(c.query_row(&format!("SELECT {COLS} FROM annotations WHERE id = ?1"), [id], from_row).optional()?)
+}
+
+/// Adds an annotation (id 0), or changes the colour and comment of one that exists: where a
+/// highlight is and what it quotes never change.
+pub fn save(c: &Connection, a: Annotation, now: i64) -> Result<Annotation> {
+    if a.id != 0 {
+        let old = get(c, a.id)?.ok_or_else(|| anyhow!("That highlight or note is gone."))?;
+        let a = clean(Annotation { color: a.color, comment: a.comment, ..old })?;
+        c.execute(
+            "UPDATE annotations SET color = ?2, comment = ?3, updated_at = ?4 WHERE id = ?1",
+            params![a.id, a.color, a.comment, now],
+        )?;
+        return Ok(Annotation { updated_at: now, ..a });
+    }
+    let a = clean(a)?;
+    c.execute(
+        "INSERT INTO annotations (item_id, kind, color, page, quote, prefix, suffix, rects_json, comment, chat_id,
+                                  created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+        params![
+            a.item_id,
+            a.kind,
+            a.color,
+            a.page,
+            a.quote,
+            a.prefix,
+            a.suffix,
+            serde_json::to_string(&a.rects)?,
+            a.comment,
+            a.chat_id,
+            now
+        ],
+    )?;
+    Ok(Annotation { id: c.last_insert_rowid(), created_at: now, updated_at: now, ..a })
+}
+
+/// Deletes one; returns the item it was on.
+pub fn delete(c: &Connection, id: i64) -> Result<Option<ItemId>> {
+    let item: Option<ItemId> =
+        c.query_row("SELECT item_id FROM annotations WHERE id = ?1", [id], |r| r.get(0)).optional()?;
+    c.execute("DELETE FROM annotations WHERE id = ?1", [id])?;
+    Ok(item)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::db::{items, topics, Db};
+    use crate::models::{NewItem, Topic};
+
+    fn setup() -> (Db, ItemId) {
+        let db = Db::open_in_memory().unwrap();
+        let id = db
+            .with(|c| {
+                let t = topics::insert(c, &Topic { name: "T".into(), ..Default::default() }, 1)?;
+                let item = NewItem {
+                    external_id: "doi:10.1/x".into(),
+                    title: "A paper to read closely".into(),
+                    ..Default::default()
+                };
+                Ok(items::insert_new(c, t.id, &[item], 1)?.new[0])
+            })
+            .unwrap();
+        (db, id)
+    }
+
+    fn highlight(item_id: ItemId, page: u32, y: f64, quote: &str) -> Annotation {
+        Annotation {
+            item_id,
+            kind: "highlight".into(),
+            color: "green".into(),
+            page: Some(page),
+            quote: quote.into(),
+            rects: vec![[0.1, y, 0.5, 0.02]],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn highlights_and_notes_round_trip_in_reading_order() {
+        let (db, item) = setup();
+        let save = |a: Annotation| db.with(|c| save(c, a, 100)).unwrap();
+        let late = save(highlight(item, 3, 0.2, "on page three"));
+        let low = save(highlight(item, 1, 0.8, "low on page one"));
+        let high = save(highlight(item, 1, 0.1, "high on page one"));
+        let note = save(Annotation {
+            item_id: item,
+            kind: "note".into(),
+            comment: "  Read again.  ".into(),
+            ..Default::default()
+        });
+        assert_eq!(note.comment, "Read again.");
+        let order: Vec<i64> = db.with(|c| list(c, item)).unwrap().iter().map(|a| a.id).collect();
+        assert_eq!(order, [note.id, high.id, low.id, late.id]);
+
+        // Only the colour and the comment of an existing one change.
+        let changed = save(Annotation {
+            id: high.id,
+            color: "pink".into(),
+            comment: "why?".into(),
+            quote: "other".into(),
+            page: Some(9),
+            ..Default::default()
+        });
+        assert_eq!(
+            (changed.color.as_str(), changed.comment.as_str(), changed.quote.as_str(), changed.page),
+            ("pink", "why?", "high on page one", Some(1))
+        );
+        assert_eq!(db.with(|c| for_items(c, &[item, 999])).unwrap()[&item].len(), 4);
+
+        assert_eq!(db.with(|c| delete(c, low.id)).unwrap(), Some(item));
+        // Deleting the item takes its annotations with it.
+        db.with(|c| items::delete(c, &[item])).unwrap();
+        assert!(db.with(|c| list(c, item)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn refuses_what_makes_no_sense() {
+        let (db, item) = setup();
+        let try_save = |a: Annotation| db.with(|c| save(c, a, 1));
+        assert!(
+            try_save(Annotation { item_id: item, kind: "highlight".into(), page: Some(1), ..Default::default() })
+                .is_err(),
+            "no place on the page"
+        );
+        assert!(
+            try_save(Annotation { item_id: item, kind: "note".into(), ..Default::default() }).is_err(),
+            "an empty note"
+        );
+        assert!(try_save(Annotation { item_id: item, kind: "drawing".into(), ..Default::default() }).is_err());
+        let odd = Annotation {
+            color: "#ff0000".into(),
+            rects: vec![[0.1, 0.1, 0.2, 0.02], [5.0, 0.1, 0.2, 0.02], [0.1, 0.1, 0.0, 0.02]],
+            ..highlight(item, 2, 0.1, "q")
+        };
+        let saved = try_save(odd).unwrap();
+        assert_eq!((saved.color.as_str(), saved.rects.len()), ("yellow", 1));
+    }
+}

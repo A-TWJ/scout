@@ -4,7 +4,8 @@
 //!   default_providers() -> Vec<ProviderConfig>
 //!   triage(&AiClient, &Topic, &[FeedbackExample], &Item) -> Result<Triage>
 //!   analyze(&AiClient, &Topic, &Item, Option<&Path>) -> Result<Analysis>
-//!   ask(&AiClient, &Topic, &Item, Option<&Path>, &[ChatMessage], question) -> Result<ItemAnswer>
+//!   ask(&AiClient, &Topic, &Item, Option<&Path>, &[ChatMessage], question, &AskExtra) -> Result<ItemAnswer>
+//!   lookup_queries(&AiClient, &Item, question, Option<&AskContext>) -> Result<(Vec<String>, Usage)>
 //!   generate_topic(&AiClient, description, &[SourceInfo]) -> Result<(Topic, Usage)>
 //!   suggest_topic(&AiClient, &Topic, &[FeedbackExample]) -> Result<(TopicSuggestion, Usage)>
 //!   briefing(&AiClient, &Topic, &[Item]) -> Result<(String, Usage)>
@@ -40,8 +41,8 @@ pub use prompts::digest_text;
 pub use topic_gen::default_source;
 
 use crate::models::{
-    Analysis, ChatMessage, FeedbackExample, Item, ItemAnswer, Paper, ProviderConfig, ProviderKind, SourceInfo, Topic,
-    TopicSuggestion, Triage, Usage,
+    Analysis, AskContext, ChatMessage, FeedbackExample, Item, ItemAnswer, LookupSource, Paper, ProviderConfig,
+    ProviderKind, SourceInfo, Topic, TopicSuggestion, Triage, Usage,
 };
 use call::{call_chat, call_tool, is_local, provider_name, ChatCall, ChatOutput, Effort, ToolCall};
 use pdf::Document;
@@ -166,6 +167,17 @@ fn native_pdf<'a>(c: &AiClient, document: &'a Option<Document>) -> Option<&'a [u
     }
 }
 
+/// The document's text for questions: a PDF page by page, so answers can cite pages, cut to
+/// what the model's context comfortably holds.
+async fn document_pages(c: &AiClient, document: Option<Document>) -> Option<String> {
+    let limit = if is_local(c) { pdf::TEXT_LIMIT_LOCAL } else { pdf::TEXT_LIMIT_CLOUD };
+    match document {
+        Some(Document::Pdf(bytes)) => pdf::extract_pages(bytes).await.map(|pages| pdf::paged(&pages, limit)),
+        Some(Document::Text(t)) => Some(pdf::truncate(&t, limit)),
+        None => None,
+    }
+}
+
 /// The document's text, cut to what the model's context comfortably holds.
 async fn document_text(c: &AiClient, document: Option<Document>) -> Option<String> {
     let text = match document {
@@ -181,6 +193,62 @@ async fn document_text(c: &AiClient, document: Option<Document>) -> Option<Strin
 const ASK_HISTORY_CLOUD: (usize, usize) = (12, 6000);
 const ASK_HISTORY_LOCAL: (usize, usize) = (4, 1500);
 
+/// What goes with one question beyond its text.
+#[derive(Default)]
+pub struct AskExtra<'a> {
+    /// The passage of the document the reader selected.
+    pub context: Option<&'a AskContext>,
+    /// Papers looked up for the question, by the search that found them.
+    pub lookups: &'a [(String, Vec<Paper>)],
+    /// Web searches the provider may run for the answer (0: none).
+    pub web_search: u32,
+}
+
+/// Web searches one answer may run.
+pub const MAX_WEB_SEARCHES: u32 = 3;
+
+/// Whether the provider can search the web for an answer: Anthropic's own API only.
+pub fn can_web_search(c: &AiClient) -> bool {
+    c.config.kind == ProviderKind::Anthropic
+}
+
+/// The searches of a scholarly database that would help answer a question about an item, as
+/// the triage model writes them. Empty when nothing needs looking up.
+pub async fn lookup_queries(
+    c: &AiClient,
+    item: &Item,
+    question: &str,
+    context: Option<&AskContext>,
+) -> Result<(Vec<String>, Usage)> {
+    let tool = schema::lookup_tool();
+    let system = prompts::lookup_system();
+    let call = ToolCall {
+        model: c.triage_model()?,
+        system: &system,
+        user: prompts::lookup_user(item, question, context),
+        pdf: None,
+        tool: &tool,
+        max_tokens: 500,
+        effort: Effort::Low,
+        timeout: c.timeout(60),
+    };
+    let out = call_tool(c, &call).await?;
+    let queries = out
+        .input
+        .get("queries")
+        .and_then(|q| q.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|q| q.as_str())
+                .map(|q| q.trim().to_string())
+                .filter(|q| !q.is_empty())
+                .take(2)
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok((queries, out.usage(c)))
+}
+
 /// Answers a question about one item from its document, read like `analyze` reads it.
 /// `history`: the item's earlier messages, oldest first; only the most recent are resent.
 pub async fn ask(
@@ -190,6 +258,7 @@ pub async fn ask(
     doc: Option<&Path>,
     history: &[ChatMessage],
     question: &str,
+    extra: &AskExtra<'_>,
 ) -> Result<ItemAnswer> {
     let system = prompts::ask_system(topic);
     let model = c.deep_model()?;
@@ -203,10 +272,11 @@ pub async fn ask(
         context,
         pdf: None,
         history: history.clone(),
-        question: question.trim().to_string(),
+        question: prompts::ask_question(question, extra.context, extra.lookups),
         max_tokens: if local { 2000 } else { 4000 },
         effort: Effort::Medium,
         timeout: c.timeout(300),
+        web_search: if can_web_search(c) { extra.web_search.min(MAX_WEB_SEARCHES) } else { 0 },
     };
 
     let document = load_document(doc).await;
@@ -219,7 +289,7 @@ pub async fn ask(
             Err(e) => return Err(e.into()),
         }
     }
-    let (context, based_on) = match document_text(c, document).await {
+    let (context, based_on) = match document_pages(c, document).await {
         Some(t) => (prompts::ask_context(item, &DocBody::Text(&t), analysis), "extracted-text"),
         None => (prompts::ask_context(item, &DocBody::AbstractOnly, analysis), "abstract"),
     };
@@ -229,12 +299,22 @@ pub async fn ask(
 
 fn answer(c: &AiClient, out: ChatOutput, based_on: &str) -> ItemAnswer {
     let usage = out.usage(c);
+    let web_sources = out
+        .web
+        .iter()
+        .map(|w| LookupSource {
+            service: "Web search".into(),
+            query: w.query.clone(),
+            title: w.title.clone(),
+            url: w.url.clone(),
+        })
+        .collect();
     let text = if out.truncated {
         format!("{}\n\n*[The answer was cut off at the length limit.]*", out.text)
     } else {
         out.text
     };
-    ItemAnswer { text, based_on: based_on.to_string(), usage }
+    ItemAnswer { text, based_on: based_on.to_string(), usage, web_sources }
 }
 
 fn finish(c: &AiClient, out: &call::ToolOutput, kind: &str, based_on: &str) -> Result<Analysis> {
@@ -332,6 +412,7 @@ pub async fn briefing(c: &AiClient, topic: &Topic, items: &[Item]) -> Result<(St
         max_tokens: 2000,
         effort: Effort::Low,
         timeout: c.timeout(90),
+        web_search: 0,
     };
     let out = call_chat(c, &call).await?;
     let usage = out.usage(c);
@@ -391,7 +472,8 @@ mod tests {
         let c = client(default_providers().remove(0));
         let err = triage(&c, &Topic::default(), &[], &Item::default()).await.unwrap_err();
         assert!(err.to_string().starts_with("Missing API key for Anthropic"));
-        let err = ask(&c, &Topic::default(), &Item::default(), None, &[], "Why?").await.unwrap_err();
+        let err =
+            ask(&c, &Topic::default(), &Item::default(), None, &[], "Why?", &AskExtra::default()).await.unwrap_err();
         assert!(err.to_string().starts_with("Missing API key for Anthropic"));
         let err = briefing(&c, &Topic::default(), &[Item::default()]).await.unwrap_err();
         assert!(err.to_string().starts_with("Missing API key for Anthropic"));
@@ -407,6 +489,8 @@ mod tests {
             output_tokens: 2,
             cached: Default::default(),
             truncated,
+            web: vec![],
+            web_searches: 0,
         };
         let a = answer(&c, out(false), "abstract");
         assert_eq!((a.text.as_str(), a.based_on.as_str(), a.usage.output_tokens), ("Partly.", "abstract", 2));

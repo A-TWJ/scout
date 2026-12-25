@@ -57,6 +57,44 @@ pub async fn extract_text(bytes: Vec<u8>) -> Option<String> {
     }
 }
 
+/// The text of each page of a PDF, in order, read like [`extract_text`]. None when the file
+/// has no text to speak of (a scan) or cannot be read.
+pub async fn extract_pages(bytes: Vec<u8>) -> Option<Vec<String>> {
+    let result = tokio::task::spawn_blocking(move || {
+        catch_unwind(AssertUnwindSafe(|| pdf_extract::extract_text_from_mem_by_pages(&bytes)))
+    })
+    .await;
+    match result {
+        Ok(Ok(Ok(pages))) => {
+            let pages: Vec<String> = pages.iter().map(|p| tidy(p)).collect();
+            (pages.iter().map(|p| p.chars().count()).sum::<usize>() > 200).then_some(pages)
+        }
+        _ => None,
+    }
+}
+
+/// The pages as a model reads them: each inside `<page n="…">`, so an answer can say where it
+/// comes from. Whole pages up to about `max` characters, then a line saying where it stops.
+pub fn paged(pages: &[String], max: usize) -> String {
+    let mut out = String::new();
+    let mut used = 0;
+    for (i, page) in pages.iter().enumerate() {
+        let len = page.chars().count();
+        if i > 0 && used + len > max {
+            out.push_str(&format!("\n[… document truncated after page {i} of {} …]", pages.len()));
+            return out;
+        }
+        if i > 0 {
+            out.push('\n');
+        }
+        // One page longer than everything allowed (rare) is cut like any long text.
+        let body = if len > max { truncate(page, max) } else { page.clone() };
+        out.push_str(&format!("<page n=\"{}\">\n{body}\n</page>", i + 1));
+        used += len;
+    }
+    out
+}
+
 /// Cut text to `max` chars at a paragraph or line boundary when possible.
 pub fn truncate(text: &str, max: usize) -> String {
     let Some((cut, _)) = text.char_indices().nth(max) else { return text.to_string() };
@@ -125,6 +163,17 @@ mod tests {
         assert!(!t.contains('b'));
         assert!(t.ends_with("truncated …]"));
         assert_eq!(truncate("short", 100), "short");
+    }
+
+    #[test]
+    fn pages_are_marked_and_whole() {
+        let pages = vec!["One.".to_string(), "x".repeat(50), "Three.".to_string()];
+        let all = paged(&pages, 1000);
+        assert!(all.starts_with("<page n=\"1\">\nOne.\n</page>\n<page n=\"2\">"));
+        assert!(all.ends_with("<page n=\"3\">\nThree.\n</page>"));
+        let cut = paged(&pages, 30);
+        assert!(cut.contains("<page n=\"1\">") && !cut.contains("<page n=\"2\">"));
+        assert!(cut.ends_with("[… document truncated after page 1 of 3 …]"));
     }
 
     #[tokio::test]

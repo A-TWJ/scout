@@ -203,6 +203,29 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (topic_id, external_id)
     );
     "#,
+    // 10: highlights and notes on an item's document; what a question was about (the passage
+    //     the reader selected) and what an answer was given from the network
+    r#"
+    CREATE TABLE annotations (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_id     INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        kind        TEXT NOT NULL,               -- 'highlight' | 'note'
+        color       TEXT NOT NULL DEFAULT 'yellow',
+        page        INTEGER,                     -- 1-based; NULL for a note on the item as a whole
+        quote       TEXT NOT NULL DEFAULT '',    -- the highlighted text
+        prefix      TEXT NOT NULL DEFAULT '',    -- the text just before and after it, to find
+        suffix      TEXT NOT NULL DEFAULT '',    --   the passage again in another copy of the file
+        rects_json  TEXT NOT NULL DEFAULT '[]',  -- [[x, y, w, h], ...] as fractions of the page
+        comment     TEXT NOT NULL DEFAULT '',
+        chat_id     INTEGER REFERENCES item_chat(id) ON DELETE SET NULL,
+        created_at  INTEGER NOT NULL,
+        updated_at  INTEGER NOT NULL
+    );
+    CREATE INDEX annotations_item ON annotations(item_id, page);
+
+    ALTER TABLE item_chat ADD COLUMN context_json TEXT;
+    ALTER TABLE item_chat ADD COLUMN sources_json TEXT;
+    "#,
 ];
 
 /// The `PRAGMA user_version` of a database this build has brought up to date.
