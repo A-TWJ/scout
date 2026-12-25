@@ -882,3 +882,86 @@ async fn a_finished_restore_is_never_applied_twice() {
     assert!(pending.join("scout.db").exists());
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[tokio::test]
+async fn an_answer_with_web_search_keeps_its_sources_and_the_selection() {
+    let (core, sink) = core();
+    // What Anthropic returns for a turn that searched: its own text, the search, the results,
+    // then the answer cut into pieces that carry citations.
+    let (url, seen) = serve_json(
+        r#"{"model": "big", "stop_reason": "end_turn",
+            "content": [
+              {"type": "text", "text": "I'll check whether it was replicated."},
+              {"type": "server_tool_use", "id": "srv1", "name": "web_search", "input": {"query": "effect replication study"}},
+              {"type": "web_search_tool_result", "tool_use_id": "srv1", "content": [
+                {"type": "web_search_result", "url": "https://example.org/replication", "title": "A replication", "encrypted_content": "x"},
+                {"type": "web_search_result", "url": "https://example.org/other", "title": "Not used", "encrypted_content": "y"}]},
+              {"type": "text", "text": "Yes: "},
+              {"type": "text", "text": "an independent group repeated it", "citations": [
+                {"type": "web_search_result_location", "url": "https://example.org/replication", "title": "A replication", "cited_text": "we repeat", "encrypted_index": "z"}]},
+              {"type": "text", "text": " [p. 3]."}],
+            "usage": {"input_tokens": 1000, "output_tokens": 100, "server_tool_use": {"web_search_requests": 1}}}"#,
+    )
+    .await;
+    let p = ProviderConfig {
+        name: "Claude".into(),
+        kind: ProviderKind::Anthropic,
+        base_url: url.trim_end_matches("/v1").to_string(),
+        triage_model: "small".into(),
+        deep_model: "big".into(),
+        key_optional: true,
+        ..Default::default()
+    };
+    let p = providers::save(&core, p, None).await.unwrap();
+    providers::set_active(&core, &p.id).await.unwrap();
+    let t = topic_ops::save(&core, Topic { name: "T".into(), ..Default::default() }).await.unwrap().id;
+    let found = vec![new_item("doi:10.1/asked", "A paper someone asks about")];
+    let id = core.db.call(move |c| items::insert_new(c, t, &found, 1)).await.unwrap().new[0];
+    let about = AskContext { page: Some(3), quote: "the effect holds in all three conditions".into() };
+    let options = || AskOptions { context: Some(about.clone()), web_search: true, ..Default::default() };
+
+    // Not without the setting.
+    assert!(super::ask::ask(&core, id, "Was it replicated?", options()).await.is_err());
+    assert!(seen.lock().unwrap().is_empty(), "nothing was sent");
+    let mut s = core.settings();
+    s.assistant_web_search = true;
+    core.save_settings(s).unwrap();
+
+    let chat = super::ask::ask(&core, id, "Was it replicated?", options()).await.unwrap();
+    assert_eq!(chat.len(), 2);
+    assert_eq!(chat[0].context, Some(about.clone()));
+    assert_eq!(
+        chat[1].content,
+        "I'll check whether it was replicated.\n\nYes: an independent group repeated it [p. 3]."
+    );
+    let cited = LookupSource {
+        service: "Web search".into(),
+        query: "effect replication study".into(),
+        title: "A replication".into(),
+        url: "https://example.org/replication".into(),
+    };
+    assert_eq!(chat[1].sources, vec![cited], "the page the answer cites, with the search that found it");
+
+    let req = seen.lock().unwrap()[0].clone();
+    assert!(req.contains(r#""type":"web_search_20250305""#) && req.contains(r#""max_uses":3"#), "{req}");
+    assert!(req.contains(r#"<selection page=\"3\">\nthe effect holds in all three conditions\n</selection>"#), "{req}");
+    let logs = sink.logs.lock().unwrap().clone();
+    assert!(logs
+        .iter()
+        .any(|l| l.message.contains("web search \"effect replication study\" read https://example.org/replication")));
+    // The search is billed on top of the tokens.
+    let cost: f64 = core.db.call(|c| Ok(c.query_row("SELECT SUM(cost) FROM usage", [], |r| r.get(0))?)).await.unwrap();
+    assert!((cost - 0.01).abs() < 1e-9, "{cost}");
+
+    // A provider that cannot search says so instead of answering without.
+    let other = ProviderConfig {
+        name: "Local".into(),
+        kind: ProviderKind::OpenaiCompatible,
+        key_optional: true,
+        ..Default::default()
+    };
+    let other = providers::save(&core, other, None).await.unwrap();
+    providers::set_active(&core, &other.id).await.unwrap();
+    let err = super::ask::ask(&core, id, "Was it replicated?", options()).await.unwrap_err();
+    assert!(err.to_string().contains("cannot search the web"), "{err}");
+}

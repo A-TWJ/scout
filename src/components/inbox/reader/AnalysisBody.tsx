@@ -1,5 +1,5 @@
 import { AlertTriangle, ChevronRight } from "lucide-react";
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Analysis, RiskFactor } from "../../../lib/types";
@@ -35,7 +35,19 @@ export function BulletList({ items, marker = "dot" }: { items: string[]; marker?
   );
 }
 
-export function Markdown({ children }: { children: string }) {
+/** `onPage`: where a link to a page of the item's document ("#page-12") goes. */
+export function Markdown({ children, onPage }: { children: string; onPage?: (page: number) => void }) {
+  const parts = useMemo(
+    () =>
+      onPage
+        ? safeMarkdown((href) => {
+            const page = /^#page-(\d+)$/.exec(href);
+            if (page) onPage(Number(page[1]));
+            else void openLink(href);
+          })
+        : markdownParts,
+    [onPage],
+  );
   return (
     <div
       className={cx(
@@ -47,7 +59,7 @@ export function Markdown({ children }: { children: string }) {
         "prose-blockquote:border-border-strong prose-blockquote:text-muted prose-th:text-fg prose-hr:border-border",
       )}
     >
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownParts}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={parts}>
         {children}
       </ReactMarkdown>
     </div>

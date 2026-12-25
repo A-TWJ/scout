@@ -131,6 +131,60 @@ export interface TopicBriefing {
 }
 
 /** One message of the conversation about an item ("Ask about this"). */
+export type HighlightColor = "yellow" | "green" | "blue" | "pink" | "purple";
+
+/** A highlight or note the reader made on an item's document (models.rs Annotation). */
+export interface Annotation {
+  /** 0 for one that has not been saved yet. */
+  id: number;
+  itemId: ItemId;
+  /** "highlight": a passage on a page. "note": free text, on a page or on the item. */
+  kind: "highlight" | "note";
+  color: HighlightColor;
+  /** 1-based; null for a note on the item as a whole. */
+  page: number | null;
+  quote: string;
+  prefix: string;
+  suffix: string;
+  /** [x, y, width, height] as fractions of the page, one per line of the passage. */
+  rects: [number, number, number, number][];
+  /** Markdown. */
+  comment: string;
+  chatId: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** The passage of the document a question is about: what the reader had selected. */
+export interface AskContext {
+  page: number | null;
+  quote: string;
+}
+
+/** Something an answer was given from the network, with the search that found it. */
+export interface LookupSource {
+  /** "OpenAlex" | "Web search" */
+  service: string;
+  query: string;
+  title: string;
+  url: string;
+}
+
+/** What goes with one question. Nothing is looked up online unless it says so. */
+export interface AskOptions {
+  context?: AskContext | null;
+  /** Search terms to look up in OpenAlex first (needs the setting to be on). */
+  lookups?: string[];
+  /** Let the AI provider search the web for this answer (needs the setting to be on). */
+  webSearch?: boolean;
+}
+
+/** What opening an item's document comes to: Scout's reader, the system's viewer, or the web page. */
+export interface ReaderDoc {
+  kind: "pdf" | "file" | "link";
+  bytes: number;
+}
+
 export interface ChatMessage {
   id: number;
   itemId: ItemId;
@@ -139,6 +193,10 @@ export interface ChatMessage {
   content: string;
   /** On answers, what the model read. */
   basedOn: "full-document" | "extracted-text" | "abstract" | string | null;
+  /** On questions, the passage it was about. */
+  context?: AskContext | null;
+  /** On answers, what was looked up online for it. */
+  sources?: LookupSource[];
   createdAt: number;
 }
 
@@ -377,6 +435,10 @@ export interface Settings {
   budgetStopsScans: boolean;
   /** Ask Unpaywall for an open-access PDF when an item with a DOI has none. Needs the contact email. */
   openAccessLookup: boolean;
+  /** The reader may let the assistant look up related papers in OpenAlex, question by question. */
+  assistantScholarLookup: boolean;
+  /** The reader may let the AI provider search the web for an answer, question by question. */
+  assistantWebSearch: boolean;
   onboardingDone: boolean;
   zotero: ZoteroSettings;
 }

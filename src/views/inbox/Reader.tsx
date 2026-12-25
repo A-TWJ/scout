@@ -1,6 +1,6 @@
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { analyzeItems, refreshItems, setStatus, triageItems } from "../../components/inbox/actions";
+import { analyzeItems, openDocument, refreshItems, setStatus, triageItems } from "../../components/inbox/actions";
 import { AnalysisBody } from "../../components/inbox/reader/AnalysisBody";
 import { AskPanel } from "../../components/inbox/reader/AskPanel";
 import { ReaderHeader } from "../../components/inbox/reader/ReaderHeader";
@@ -110,7 +110,7 @@ export default function Reader() {
         ) : (
           <TriageBody item={item} costHint={costHint} />
         )}
-        <AskPanel item={item} costHint={costHint} />
+        <AskPanel item={item} costHint={costHint} onPage={item.docPath || item.pdfUrl ? (page) => void openDocument(item.id, page) : undefined} />
         {item.status === "archived" && (
           <p className="mt-8 text-center text-[12px] text-faint">
             Archived.{" "}

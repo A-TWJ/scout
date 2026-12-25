@@ -49,6 +49,10 @@ import type {
   ZoteroSendResult,
   TopicTest,
   TriageSample,
+  Annotation,
+  AskContext,
+  AskOptions,
+  ReaderDoc,
 } from "./types";
 
 export const api = {
@@ -147,8 +151,22 @@ export const api = {
   openDocument: (id: ItemId) => invoke<string>("open_document", { id }),
   /** The questions and answers about an item, oldest first. */
   itemChat: (itemId: ItemId) => invoke<ChatMessage[]>("item_chat", { itemId }),
-  /** Asks the deep model a question about the item's document; resolves with the whole conversation. */
-  askItem: (itemId: ItemId, question: string) => invoke<ChatMessage[]>("ask_item", { itemId, question }),
+  /** Asks the deep model a question about the item's document; resolves with the whole conversation.
+   *  `options`: the selected passage, and what may be looked up online for this one question. */
+  askItem: (itemId: ItemId, question: string, options: AskOptions | null = null) =>
+    invoke<ChatMessage[]>("ask_item", { itemId, question, options }),
+  /** Proposes searches of OpenAlex for a question; nothing is searched until the reader sends them with it. */
+  planLookup: (itemId: ItemId, question: string, context: AskContext | null) =>
+    invoke<string[]>("plan_lookup", { itemId, question, context }),
+  /** What opening the item's document comes to, downloading it first when needed. */
+  readerDocument: (id: ItemId) => invoke<ReaderDoc>("reader_document", { id }),
+  /** The bytes of the item's PDF, for Scout's reader. */
+  readDocument: (id: ItemId) => invoke<ArrayBuffer>("read_document", { id }),
+  /** The reader's highlights and notes on an item, in reading order. */
+  listAnnotations: (itemId: ItemId) => invoke<Annotation[]>("list_annotations", { itemId }),
+  /** Adds a highlight or note (id 0), or changes the colour and comment of one. */
+  saveAnnotation: (annotation: Annotation) => invoke<Annotation>("save_annotation", { annotation }),
+  deleteAnnotation: (id: number) => invoke<void>("delete_annotation", { id }),
   clearItemChat: (itemId: ItemId) => invoke<void>("clear_item_chat", { itemId }),
   /** The latest digest briefing of a topic, unless dismissed. */
   topicBriefing: (topicId: TopicId) => invoke<TopicBriefing | null>("topic_briefing", { topicId }),

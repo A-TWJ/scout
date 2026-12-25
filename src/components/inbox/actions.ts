@@ -196,7 +196,23 @@ export async function deleteItems(ids: ItemId[]) {
   toast(`Deleted ${plural(ids.length, "item")}`);
 }
 
-export async function openDocument(id: ItemId) {
+/** Opens an item's document: a PDF in Scout's own reader (at `page`, if given), anything else
+ *  the way the system opens it; without a document, the item's page. */
+export async function openDocument(id: ItemId, page?: number) {
+  const t = toast.loading("Opening document…");
+  try {
+    const doc = await api.readerDocument(id);
+    if (doc.kind === "pdf") useApp.getState().navigate({ name: "reader", itemId: id, page });
+    else await api.openDocument(id);
+    toast.dismiss(t);
+    refreshItems();
+  } catch (e) {
+    toast.error(errMsg(e), { id: t });
+  }
+}
+
+/** Opens an item's document with the system's own viewer, whatever it is. */
+export async function openDocumentOutside(id: ItemId) {
   const t = toast.loading("Opening document…");
   try {
     await api.openDocument(id);

@@ -25,6 +25,8 @@ import { ImportTopicDialog } from "./views/topic/TopicJsonDialogs";
 
 // The citation graph brings React Flow, loaded the first time a graph is opened.
 const GraphView = lazy(() => import("./views/graph/GraphView"));
+// The document reader brings PDF.js, loaded the first time a document is opened.
+const DocumentView = lazy(() => import("./views/reader/DocumentView"));
 
 export default function App() {
   const route = useApp((s) => s.route);
@@ -45,6 +47,17 @@ export default function App() {
           {route.name === "settings" && <SettingsView initialTab={route.tab} />}
           {route.name === "topic-editor" && <TopicEditor topicId={route.topicId} />}
           {route.name === "inbox" && <InboxView />}
+          {route.name === "reader" && (
+            <Suspense
+              fallback={
+                <div className="flex h-full items-center justify-center text-muted">
+                  <Spinner />
+                </div>
+              }
+            >
+              <DocumentView key={route.itemId} itemId={route.itemId} page={route.page} />
+            </Suspense>
+          )}
           {route.name === "graph" && (
             <Suspense
               fallback={

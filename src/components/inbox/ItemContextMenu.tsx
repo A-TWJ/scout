@@ -6,7 +6,7 @@ import { useSourceKinds } from "../../views/topic/sources/useSourceKinds";
 import type { ItemRow } from "../../lib/types";
 import { menuContent, menuItem, menuItemDanger, menuSeparator, menuShortcut } from "../layout/menu";
 import { cx } from "../ui";
-import { EXPORT_FORMATS, analyzeItems, attachPdf, deleteItems, exploreCitations, exportItems, openDocument, moveItems, openLink, sendToZotero, setFeedback, setStarred, setStatus, triageItems } from "./actions";
+import { EXPORT_FORMATS, analyzeItems, attachPdf, deleteItems, exploreCitations, exportItems, openDocument, openDocumentOutside, moveItems, openLink, sendToZotero, setFeedback, setStarred, setStatus, triageItems } from "./actions";
 
 /**
  * Right-click menu for the item list. `targets` are the rows the menu acts on
@@ -58,6 +58,11 @@ export function ItemContextMenu({
               <CM.Item className={menuItem} onSelect={() => void openDocument(single.id)}>
                 <FileText size={14} /> Open document <span className={menuShortcut}>O</span>
               </CM.Item>
+              {single.hasDoc && (
+                <CM.Item className={menuItem} onSelect={() => void openDocumentOutside(single.id)}>
+                  <span className="w-3.5" /> Open in the system viewer
+                </CM.Item>
+              )}
               <CM.Item className={menuItem} disabled={!single.url} onSelect={() => void openLink(single.url)}>
                 <ExternalLink size={14} /> Open link <span className={menuShortcut}>↵</span>
               </CM.Item>

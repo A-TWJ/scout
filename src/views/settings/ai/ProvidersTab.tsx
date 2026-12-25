@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ChoiceCard } from "../../../components/forms/controls";
 import { Group, Note, PageHeader, Row } from "../../../components/forms/layout";
-import { Badge, Button, Dialog, EmptyState, NativeSelect, Spinner, cx } from "../../../components/ui";
+import { Badge, Button, Dialog, EmptyState, NativeSelect, Spinner, Switch, cx } from "../../../components/ui";
 import { api, errMsg } from "../../../lib/api";
 import { useApp } from "../../../lib/store";
 import type { ProviderConfig } from "../../../lib/types";
@@ -13,6 +13,8 @@ import { isUsable, knownProvider, monogram, newProviderId, providerBlurb } from 
 export default function ProvidersTab() {
   const activeId = useApp((s) => s.settings?.activeProvider ?? null);
   const triageId = useApp((s) => s.settings?.triageProvider ?? null);
+  const scholarLookup = useApp((s) => !!s.settings?.assistantScholarLookup);
+  const webSearch = useApp((s) => !!s.settings?.assistantWebSearch);
   const updateSettings = useApp((s) => s.updateSettings);
   const loadSettings = useApp((s) => s.loadSettings);
   const [providers, setProviders] = useState<ProviderConfig[] | null>(null);
@@ -120,6 +122,24 @@ export default function ProvidersTab() {
           </Row>
         </Group>
       )}
+
+      <Group
+        title="Looking things up online"
+        description="When you ask about an item, the answer comes from the item alone. These two switches let you allow more, one question at a time. Both are off unless you turn them on here, and each then adds a switch to Ask that starts off for every item."
+      >
+        <Row
+          label="Related papers from OpenAlex"
+          help="With its switch on in Ask, Scout proposes search terms for your question, shows them to you, and sends the ones you approve to openalex.org. The titles and abstracts it finds go to your AI provider with the question. Works with every provider, local ones included."
+        >
+          <Switch checked={scholarLookup} onChange={(v) => void updateSettings({ assistantScholarLookup: v }).catch((e) => toast.error(errMsg(e)))} />
+        </Row>
+        <Row
+          label="Web search by your AI provider"
+          help="With its switch on in Ask, your AI provider may run up to 3 web searches for an answer. It writes the search terms itself, and they can contain words from the document you are reading. About $0.01 a search on top of the tokens. Only Anthropic's own API can do this from Scout."
+        >
+          <Switch checked={webSearch} onChange={(v) => void updateSettings({ assistantWebSearch: v }).catch((e) => toast.error(errMsg(e)))} />
+        </Row>
+      </Group>
 
       <AddProviderDialog open={adding} onOpenChange={setAdding} onPick={startFromPreset} />
 

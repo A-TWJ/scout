@@ -14,6 +14,8 @@ export type Route =
   // graph it was opened from ("Explore from here"): what to score for, and the way back.
   // `pick` is the topic chosen in the header when the graph has none of its own.
   | { name: "graph"; topicId: TopicId | null; seed: PaperRef; basis?: GraphBasis; back?: GraphBack[]; pick?: TopicId | null }
+  // The document reader on an item's PDF, at a page when one is asked for.
+  | { name: "reader"; itemId: ItemId; page?: number }
   | { name: "onboarding" };
 
 /** A citation graph to go back to, with the title it was shown under. */
