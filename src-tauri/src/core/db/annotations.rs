@@ -231,4 +231,25 @@ mod tests {
         let saved = try_save(odd).unwrap();
         assert_eq!((saved.color.as_str(), saved.rects.len()), ("yellow", 1));
     }
+
+    #[test]
+    fn the_inbox_search_reads_highlights_and_notes() {
+        let (db, item) = setup();
+        db.with(|c| save(c, highlight(item, 1, 0.1, "A Measured Baseline of 12%"), 1)).unwrap();
+        let note = Annotation {
+            item_id: item,
+            kind: "note".into(),
+            comment: "Ask about the Appendix".into(),
+            ..Default::default()
+        };
+        db.with(|c| save(c, note, 1)).unwrap();
+        let found = |q: &str| {
+            let filter = crate::models::ItemFilter { search: Some(q.into()), ..Default::default() };
+            db.with(|c| items::list(c, &filter)).unwrap().len()
+        };
+        assert_eq!(found("baseline"), 1, "a word of a highlight");
+        assert_eq!(found("appendix closely"), 1, "one word from a note, one from the title");
+        assert_eq!(found("12%"), 1);
+        assert_eq!(found("nowhere"), 0);
+    }
 }

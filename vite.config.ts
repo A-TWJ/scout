@@ -14,7 +14,8 @@ function pdfjsAssets(): Plugin {
     buildStart() {
       for (const dir of ["cmaps", "standard_fonts", "wasm", "iccs"]) {
         const to = `public/pdfjs/${dir}`;
-        if (!existsSync(to)) cpSync(`node_modules/pdfjs-dist/${dir}`, to, { recursive: true });
+        // Not the sandbox for scripts inside PDFs: the reader never runs them.
+        if (!existsSync(to)) cpSync(`node_modules/pdfjs-dist/${dir}`, to, { recursive: true, filter: (src) => !/quickjs/i.test(src) });
       }
     },
   };

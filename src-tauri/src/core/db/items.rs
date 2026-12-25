@@ -473,9 +473,15 @@ fn filter_sql(f: &ItemFilter) -> (String, Vec<SqlValue>) {
     }
     if let Some(q) = f.search.as_deref().filter(|q| !q.trim().is_empty()) {
         let mut words: Vec<String> = vec![];
+        // Each word is looked for in the item's own text and in what the reader highlighted
+        // or noted on its document.
         for word in q.split_whitespace() {
             args.push(SqlValue::Text(escape_like(&word.to_lowercase())));
-            words.push(format!("search_text LIKE ?{} ESCAPE '\\'", args.len()));
+            let n = args.len();
+            words.push(format!(
+                "(search_text LIKE ?{n} ESCAPE '\\' OR EXISTS (SELECT 1 FROM annotations a WHERE a.item_id = items.id \
+                 AND (lower(a.quote) LIKE ?{n} ESCAPE '\\' OR lower(a.comment) LIKE ?{n} ESCAPE '\\')))"
+            ));
         }
         let mut clause = words.join(" AND ");
         // A DOI, an arXiv id or a link to either finds the paper it names, whichever source

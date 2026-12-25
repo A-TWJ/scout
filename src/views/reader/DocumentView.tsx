@@ -100,9 +100,9 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
       const at = selectionEnd();
       setMenu(passages.length > 0 && at ? { ...at, passages } : null);
     };
+    // Only what happens on the pages counts: a click in the side panel leaves things as they are.
     const onUp = (e: Event) => {
-      if (e.target instanceof Element && e.target.closest("[data-selection-menu]")) return;
-      window.setTimeout(update, 0);
+      if (!(e.target instanceof Element) || e.target.closest("[data-pdf-pane]")) window.setTimeout(update, 0);
     };
     const hide = () => window.getSelection()?.isCollapsed && setMenu(null);
     document.addEventListener("mouseup", onUp);
@@ -162,6 +162,8 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
     setContext({ page: onPage, quote });
     setSideOpen(true);
     setTab("ask");
+    // The passage now shows above the question box.
+    window.getSelection()?.removeAllRanges();
     setMenu(null);
   };
   const saveDraft = async (text: string) => {

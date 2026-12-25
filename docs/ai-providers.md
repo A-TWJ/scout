@@ -102,6 +102,8 @@ Rough sizes, to estimate your own costs:
 | Triage | about 1,000-2,500 tokens (prompt, profile, title, abstract) | a few hundred tokens | once per new item |
 | Deep analysis | about 10,000-60,000 tokens for a typical paper (more with native PDF) | about 1,500-3,000 tokens | only for items you analyze |
 | Question about an item | about the same input as a deep analysis, plus recent earlier questions; cached on Anthropic for follow-ups | a few hundred to 4,000 tokens | each question you ask in the reader |
+| Lookup of related papers (opt-in) | one small triage-model call to propose search terms, then up to 15 titles and abstracts added to the question | as a question | only for questions you ask with the lookup switched on |
+| Web search (opt-in, Anthropic only) | the pages the provider reads count as input tokens | as a question | up to 3 searches a question, about $0.01 each, only with web search switched on |
 | Draft topic | a few thousand tokens | a few thousand tokens | when you create a topic |
 | Citation graph scoring | one triage call per paper | one triage call per paper | up to 80 papers per graph, once per paper and topic; the graph shows an estimate while it runs |
 

@@ -4,7 +4,7 @@ import { usePlaces } from "../../../lib/store";
 import type { Item } from "../../../lib/types";
 import { menuContent, menuItem, menuItemDanger, menuSeparator, menuShortcut } from "../../layout/menu";
 import { Button, Tip, cx } from "../../ui";
-import { analyzeItems, attachPdf, deleteItems, exploreCitations, moveItems, openDocument, openLink, setFeedback, setStarred, setStatus, triageItems } from "../actions";
+import { analyzeItems, attachPdf, deleteItems, exploreCitations, moveItems, openDocument, openDocumentOutside, openLink, setFeedback, setStarred, setStatus, triageItems } from "../actions";
 import { ExportMenu } from "../ExportMenu";
 import { hostOf, itemDate, longDate } from "../format";
 import { FollowMenu, isFollowable } from "./FollowMenu";
@@ -187,6 +187,11 @@ function MoreMenu({ item }: { item: Item }) {
             {unread ? <Circle size={14} /> : <CircleDot size={14} />} {unread ? "Mark read" : "Mark unread"}
             <span className={menuShortcut}>U</span>
           </DM.Item>
+          {item.docPath && (
+            <DM.Item className={menuItem} onSelect={() => void openDocumentOutside(item.id)}>
+              <ExternalLink size={14} /> Open in the system viewer
+            </DM.Item>
+          )}
           <DM.Item className={menuItem} onSelect={() => void attachPdf(item.id)}>
             <Paperclip size={14} /> {item.docPath ? "Replace its PDF…" : "Attach a PDF…"}
           </DM.Item>

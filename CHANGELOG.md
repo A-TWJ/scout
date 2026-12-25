@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Document reader.** **Open document** now opens an item's PDF inside Scout, with page navigation, zoom and selectable text. It remembers the page you stopped on. **Open in the system viewer** (in the reader, the item's **…** menu and the right-click menu) opens the file the old way; documents that are not PDFs still open that way.
+- **Highlights and notes.** Select text in the reader to highlight it in one of five colours, write a comment on it, or copy it. Notes can also be written on a page or on the paper as a whole. They are listed beside the document, in reading order, each a click away from its place. They are kept with the item (and move, back up and restore with it), are part of its Markdown export, and are found by the inbox search.
+- **The assistant beside the document.** The conversation about an item (Ask about this) shows next to its PDF. Select a passage and click **Ask** to ask about it: the passage goes with the question. Answers cite pages as [p. 12], which jump to the page; under an item's analysis the same references open the reader there. **Save as a note** keeps an answer with your notes.
+- **Looking things up online, only if you turn it on.** Two separate settings in **Settings → AI providers**, both off by default:
+  - **Related papers from OpenAlex**: adds a switch to Ask. With it on, Scout proposes search terms for your question, shows them to you to change or remove, and sends the ones you approve to OpenAlex. Works with every AI provider.
+  - **Web search by your AI provider**: adds a second switch. With it on, the provider may run up to three web searches for an answer (Anthropic's API only; about $0.01 a search).
+
+  Each switch in Ask starts off for every item. An answer that used the network says so and lists the searches and the pages it read; every search is written to the activity log.
+
+### Changed
+
+- Questions about a PDF are answered from its text page by page, so answers can say which page they come from.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added

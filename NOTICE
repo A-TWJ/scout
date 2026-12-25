@@ -2,3 +2,8 @@ Scout
 Copyright 2026 A-TwJ <a.o.altowaijri@gmail.com>
 
 This product is licensed under the Apache License, Version 2.0.
+
+The document reader includes PDF.js (https://mozilla.github.io/pdf.js/), Copyright Mozilla
+Foundation and contributors, licensed under the Apache License, Version 2.0, together with
+the standard fonts, character maps, colour profile and image decoders it is distributed
+with. Their licence files ship in the application's "pdfjs" resource folder.

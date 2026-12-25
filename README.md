@@ -31,6 +31,7 @@ Scout is a desktop app that keeps up with a field so you don't have to. Describe
 - **Send to Zotero.** Send papers and articles to your Zotero library, with authors, DOI or arXiv id, Scout's tags and scores, and its summary as a note. Scout remembers what it sent.
 - **One story, one item.** The same paper from arXiv, OpenAlex and Crossref, or the Hacker News and Reddit posts linking to it, are grouped under one item with an "Also on" line, and triaged only once.
 - **Cost under control.** A usage meter per topic, model, day and kind of work, a monthly budget that can stop automatic AI work, and a local or cheaper provider for the quick triage if you want one.
+- **Read in place.** Open a paper's PDF inside Scout, highlight and annotate it, and ask about a passage with the answer citing its pages. Looking anything up online is off unless you turn it on.
 - **Yours to keep.** Back up everything to one file and restore it on another computer.
 - **Private by design.** Keys in the OS keychain, data in a local SQLite database, no account, no server, no telemetry.
 - **Always on, never in the way.** Runs in the tray, starts with your computer if you like, scans on a schedule, and has a headless CLI for cron jobs.
