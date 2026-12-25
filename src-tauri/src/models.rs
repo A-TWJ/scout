@@ -124,18 +124,6 @@ pub fn split_keywords(entries: &[String]) -> Vec<String> {
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn splits_joined_keywords() {
-        let raw =
-            vec!["RISC-V core, vector extension;  branch   predictor".to_string(), "risc-v core".into(), " ".into()];
-        assert_eq!(split_keywords(&raw), vec!["RISC-V core", "vector extension", "branch predictor"]);
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SourceConfig {
@@ -1330,4 +1318,16 @@ pub struct UpdateInfo {
     pub installable: bool,
     /// The release is a beta version.
     pub prerelease: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_joined_keywords() {
+        let raw =
+            vec!["RISC-V core, vector extension;  branch   predictor".to_string(), "risc-v core".into(), " ".into()];
+        assert_eq!(split_keywords(&raw), vec!["RISC-V core", "vector extension", "branch predictor"]);
+    }
 }
