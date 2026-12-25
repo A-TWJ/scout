@@ -41,6 +41,7 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
   const [sideWidth] = usePersistedNumber("scout.reader.side", 400, 300, 640);
   const [sideOpen, setSideOpen] = useState(true);
   const [tab, setTab] = useState<"notes" | "ask">("notes");
+  const [answering, setAnswering] = useState(false);
   const [focus, setFocus] = useState<number | null>(null);
   const [flash, setFlash] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; passages: Passage[] } | null>(null);
@@ -166,6 +167,7 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
     window.getSelection()?.removeAllRanges();
     setMenu(null);
   };
+  const clearContext = useCallback(() => setContext(null), []);
   const saveDraft = async (text: string) => {
     const onPage = draft?.page ?? null;
     setDraft(null);
@@ -268,36 +270,38 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
           )}
         </div>
 
-        {sideOpen && (
-          <aside style={{ width: sideWidth }} className="flex h-full shrink-0 flex-col border-l border-border bg-surface">
-            <div className="flex shrink-0 gap-0.5 border-b border-border px-2 pt-1.5" role="tablist">
-              <TabButton active={tab === "notes"} onClick={() => setTab("notes")} icon={<Highlighter size={13} />}>
-                Notes{annotations.length > 0 && <span className="font-normal text-faint"> · {annotations.length}</span>}
-              </TabButton>
-              <TabButton active={tab === "ask"} onClick={() => setTab("ask")} icon={<MessageSquare size={13} />}>
-                Ask
-              </TabButton>
-            </div>
-            <div className="min-h-0 flex-1">
-              {tab === "notes" ? (
-                <NotesPanel
-                  annotations={annotations}
-                  focus={focus}
-                  page={page}
-                  onGo={goTo}
-                  onChange={(a, patch) => void change(a, patch)}
-                  onDelete={(a) => void remove(a)}
-                  draft={draft}
-                  onAddNote={(p) => setDraft({ page: p })}
-                  onDraftDone={(text) => void saveDraft(text)}
-                  onAsk={(a) => askAbout(a.quote, a.page)}
-                />
-              ) : item ? (
-                <AskPanel item={item} costHint={costHint} variant="panel" context={context} onClearContext={() => setContext(null)} onPage={goToPage} onSaveNote={(m, q) => void saveAnswer(m, q)} />
-              ) : null}
-            </div>
-          </aside>
-        )}
+        {/* Hidden, not removed, when closed: a question being answered goes on. */}
+        <aside style={{ width: sideWidth }} className={cx("h-full shrink-0 flex-col border-l border-border bg-surface", sideOpen ? "flex" : "hidden")}>
+          <div className="flex shrink-0 gap-0.5 border-b border-border px-2 pt-1.5" role="tablist">
+            <TabButton active={tab === "notes"} onClick={() => setTab("notes")} icon={<Highlighter size={13} />}>
+              Notes{annotations.length > 0 && <span className="font-normal text-faint"> · {annotations.length}</span>}
+            </TabButton>
+            <TabButton active={tab === "ask"} onClick={() => setTab("ask")} icon={answering && tab !== "ask" ? <Spinner className="h-3 w-3" /> : <MessageSquare size={13} />}>
+              Ask
+            </TabButton>
+          </div>
+          <div className="min-h-0 flex-1">
+            {tab === "notes" && (
+              <NotesPanel
+                annotations={annotations}
+                focus={focus}
+                page={page}
+                onGo={goTo}
+                onChange={(a, patch) => void change(a, patch)}
+                onDelete={(a) => void remove(a)}
+                draft={draft}
+                onAddNote={(p) => setDraft({ page: p })}
+                onDraftDone={(text) => void saveDraft(text)}
+                onAsk={(a) => askAbout(a.quote, a.page)}
+              />
+            )}
+            {item && (
+              <div className={cx("h-full", tab !== "ask" && "hidden")}>
+                <AskPanel item={item} costHint={costHint} variant="panel" context={context} onClearContext={clearContext} onPage={goToPage} onSaveNote={(m, q) => void saveAnswer(m, q)} onBusy={setAnswering} />
+              </div>
+            )}
+          </div>
+        </aside>
       </div>
 
       {menu && (

@@ -110,7 +110,7 @@ export default function Reader() {
         ) : (
           <TriageBody item={item} costHint={costHint} />
         )}
-        <AskPanel item={item} costHint={costHint} onPage={item.docPath || item.pdfUrl ? (page) => void openDocument(item.id, page) : undefined} />
+        <AskPanel key={item.id} item={item} costHint={costHint} onPage={item.docPath || item.pdfUrl ? (page) => void openDocument(item.id, page) : undefined} />
         {item.status === "archived" && (
           <p className="mt-8 text-center text-[12px] text-faint">
             Archived.{" "}

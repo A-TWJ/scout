@@ -480,7 +480,7 @@ fn filter_sql(f: &ItemFilter) -> (String, Vec<SqlValue>) {
             let n = args.len();
             words.push(format!(
                 "(search_text LIKE ?{n} ESCAPE '\\' OR EXISTS (SELECT 1 FROM annotations a WHERE a.item_id = items.id \
-                 AND (lower(a.quote) LIKE ?{n} ESCAPE '\\' OR lower(a.comment) LIKE ?{n} ESCAPE '\\')))"
+                 AND a.search_text LIKE ?{n} ESCAPE '\\'))"
             ));
         }
         let mut clause = words.join(" AND ");

@@ -437,24 +437,31 @@ pub fn ask_question(question: &str, context: Option<&AskContext>, lookups: &[(St
         let _ = write!(s, "{}\n</selection>\n\n", truncate_chars(c.quote.trim(), MAX_SELECTION_CHARS));
     }
     for (query, papers) in lookups {
-        let _ = writeln!(s, "<lookup service=\"OpenAlex\" query=\"{}\">", query.replace('"', "'"));
+        // What OpenAlex returns is text from the web: keep it from closing the block.
+        let _ = writeln!(s, "<lookup service=\"OpenAlex\" query=\"{}\">", digest_text(query, 200).replace('"', "'"));
         if papers.is_empty() {
             s.push_str("(nothing found)\n");
         }
         for (i, p) in papers.iter().take(LOOKUP_PAPERS).enumerate() {
             let it = &p.item;
             let _ = writeln!(s, "<paper n=\"{}\">", i + 1);
-            let _ = writeln!(s, "Title: {}", it.title.trim());
+            let _ = writeln!(s, "Title: {}", digest_text(&it.title, 400));
             if let Some(a) = non_empty(&it.authors) {
-                let _ = writeln!(s, "Authors: {}", truncate_chars(a, 200));
+                let _ = writeln!(s, "Authors: {}", digest_text(a, 200));
             }
             let year = p.year.map(|y| y.to_string()).or_else(|| it.published.clone()).unwrap_or_default();
-            let _ = writeln!(s, "Published: {} {} · cited by {}", year, it.venue.trim(), p.cited_by_count);
+            let _ = writeln!(
+                s,
+                "Published: {} {} · cited by {}",
+                digest_text(&year, 40),
+                digest_text(&it.venue, 200),
+                p.cited_by_count
+            );
             if let Some(u) = non_empty(&it.url) {
-                let _ = writeln!(s, "URL: {u}");
+                let _ = writeln!(s, "URL: {}", digest_text(u, 500));
             }
             let abs = non_empty(&it.abstract_text).unwrap_or("(no abstract)");
-            let _ = writeln!(s, "Abstract: {}\n</paper>", truncate_chars(abs, LOOKUP_ABSTRACT_CHARS));
+            let _ = writeln!(s, "Abstract: {}\n</paper>", digest_text(abs, LOOKUP_ABSTRACT_CHARS));
         }
         s.push_str("</lookup>\n\n");
     }

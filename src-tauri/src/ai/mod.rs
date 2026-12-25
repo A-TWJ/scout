@@ -311,6 +311,8 @@ fn answer(c: &AiClient, out: ChatOutput, based_on: &str) -> ItemAnswer {
         .collect();
     let text = if out.truncated {
         format!("{}\n\n*[The answer was cut off at the length limit.]*", out.text)
+    } else if out.paused {
+        format!("{}\n\n*[The provider stopped before the answer was finished.]*", out.text)
     } else {
         out.text
     };
@@ -489,6 +491,7 @@ mod tests {
             output_tokens: 2,
             cached: Default::default(),
             truncated,
+            paused: false,
             web: vec![],
             web_searches: 0,
         };

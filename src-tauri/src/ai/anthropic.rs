@@ -201,8 +201,9 @@ pub async fn call_chat(c: &AiClient, call: &ChatCall<'_>) -> Result<ChatOutput, 
     let mut usage = serde_json::Map::new();
     let mut searches = 0;
     let mut last = Value::Null;
-    for _ in 0..MAX_SEARCH_ROUNDS {
-        let resp = JsonRequest {
+    let mut unfinished = false;
+    for round in 0..MAX_SEARCH_ROUNDS {
+        let sent = JsonRequest {
             http: &c.http,
             method: Method::POST,
             url: format!("{}/v1/messages", base(c)),
@@ -212,7 +213,16 @@ pub async fn call_chat(c: &AiClient, call: &ChatCall<'_>) -> Result<ChatOutput, 
             model: Some(call.model),
         }
         .send()
-        .await?;
+        .await;
+        let resp = match sent {
+            Ok(resp) => resp,
+            // The earlier requests of the turn are paid for: keep what they gave.
+            Err(_) if round > 0 => {
+                unfinished = true;
+                break;
+            }
+            Err(e) => return Err(e),
+        };
         let content = resp.get("content").and_then(Value::as_array).cloned().unwrap_or_default();
         blocks.extend(content.iter().cloned());
         // Each request of the turn is billed: add the counts up.
@@ -234,6 +244,16 @@ pub async fn call_chat(c: &AiClient, call: &ChatCall<'_>) -> Result<ChatOutput, 
         if !paused {
             break;
         }
+        // The limit on searches counts for one request. A turn that goes on gets what is left
+        // of it, and ends here when nothing is: an answer never costs more searches than said.
+        let left = u64::from(call.web_search).saturating_sub(searches);
+        if left == 0 || round + 1 == MAX_SEARCH_ROUNDS {
+            unfinished = true;
+            break;
+        }
+        if let Some(max) = body.pointer_mut("/tools/0/max_uses") {
+            *max = json!(left);
+        }
         // A paused turn goes on when its content is sent back as it came.
         if let Some(messages) = body["messages"].as_array_mut() {
             messages.push(json!({ "role": "assistant", "content": content }));
@@ -243,11 +263,14 @@ pub async fn call_chat(c: &AiClient, call: &ChatCall<'_>) -> Result<ChatOutput, 
     last["usage"] = Value::Object(usage);
     let mut out = parse_chat_response(&last, call.model)?;
     out.web_searches = searches as u32;
+    out.paused = unfinished;
     Ok(out)
 }
 
-/// The pages a web search gave the answer: those the answer cites, else (when it cites none)
-/// the first few it was given. Each with the search terms that found it.
+/// What a web search gave the answer: the pages the answer cites, else (when it cites none) the
+/// first few it was given, each with the search terms that found it. Then every other search
+/// that was run (one that failed, or whose pages went unused) on its own, so that no search
+/// goes unlisted.
 fn web_hits(blocks: &[Value]) -> Vec<WebHit> {
     let kind = |b: &Value| b.get("type").and_then(Value::as_str).unwrap_or("").to_string();
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
@@ -282,11 +305,18 @@ fn web_hits(blocks: &[Value]) -> Vec<WebHit> {
             _ => {}
         }
     }
-    if cited.is_empty() {
+    let mut hits: Vec<WebHit> = if cited.is_empty() {
         found.truncate(6);
-        return found;
+        found
+    } else {
+        cited.iter().filter_map(|url| found.iter().find(|f| &f.url == url).cloned()).collect()
+    };
+    for (_, query) in queries {
+        if !query.is_empty() && !hits.iter().any(|h| h.query == query) {
+            hits.push(WebHit { query, title: String::new(), url: String::new() });
+        }
     }
-    cited.iter().filter_map(|url| found.iter().find(|f| &f.url == url).cloned()).collect()
+    hits
 }
 
 pub fn parse_chat_response(resp: &Value, requested_model: &str) -> Result<ChatOutput, AiError> {

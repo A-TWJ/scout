@@ -44,6 +44,7 @@ export function AskPanel({
   onClearContext,
   onPage,
   onSaveNote,
+  onBusy,
 }: {
   item: Item;
   costHint: string | null;
@@ -56,6 +57,8 @@ export function AskPanel({
   onPage?: (page: number) => void;
   /** Keeps an answer as a note on the document. */
   onSaveNote?: (message: ChatMessage, question: ChatMessage | null) => void;
+  /** Told while a question is being answered, for a place that shows it when the panel is hidden. */
+  onBusy?: (busy: boolean) => void;
 }) {
   const ai = useAiReady();
   const settings = useApp((s) => s.settings);
@@ -72,6 +75,7 @@ export function AskPanel({
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(false);
+  const latestContext = useRef(context);
 
   const mayLookup = !!settings?.assistantScholarLookup;
   const mayWeb = !!settings?.assistantWebSearch;
@@ -103,6 +107,7 @@ export function AskPanel({
 
   // A passage picked in the document is the start of a question about it.
   useEffect(() => {
+    latestContext.current = context;
     if (context) {
       setOpen(true);
       inputRef.current?.focus();
@@ -111,6 +116,9 @@ export function AskPanel({
 
   const ready = ai === "ready";
   const busy = pending != null || planning;
+  useEffect(() => {
+    onBusy?.(busy);
+  }, [busy, onBusy]);
 
   const answer = async (question: string, ctx: AskContext | null, lookups: string[]) => {
     follow.current = true;
@@ -119,7 +127,8 @@ export function AskPanel({
     setPlan(null);
     try {
       setMessages(await api.askItem(item.id, question, { context: ctx, lookups, webSearch: web && mayWeb && canWeb }));
-      onClearContext?.();
+      // Not a passage picked while the answer was on its way: that one is for the next question.
+      if (latestContext.current === ctx) onClearContext?.();
     } catch (e) {
       toast.error(`Couldn't answer: ${errMsg(e)}`);
       setDraft((d) => d || question);
@@ -440,7 +449,7 @@ function Sources({ sources }: { sources: LookupSource[] }) {
             </>
           )}
           {g.hits.length === 0 ? (
-            <span> and found nothing it used.</span>
+            <span>{g.query ? " and found nothing it used." : " was used; the answer names no page from it."}</span>
           ) : (
             <ul className="mt-0.5 space-y-0.5">
               {g.hits.map((h, j) => (

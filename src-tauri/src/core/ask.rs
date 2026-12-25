@@ -62,10 +62,11 @@ fn selection(context: Option<AskContext>) -> Option<AskContext> {
         .filter(|c| !c.quote.is_empty())
 }
 
-/// Searches of OpenAlex that would help answer a question, proposed by the triage model for the
-/// reader to check, change or drop before anything is sent. Nothing is searched here: the only
-/// thing leaving the computer is the usual request to the AI provider (the item's title and
-/// abstract, the selection, the question).
+/// Searches of OpenAlex that would help answer a question, proposed by the quick model of the
+/// provider that answers questions, for the reader to check, change or drop before anything is
+/// sent. Nothing is searched here: the only thing leaving the computer is a request to that
+/// same provider (the item's title and abstract, the selection, the question). Never the
+/// provider chosen for triage alone, which the reader did not pick for their questions.
 pub async fn plan_lookup(
     core: &Arc<Core>,
     id: ItemId,
@@ -77,7 +78,7 @@ pub async fn plan_lookup(
     }
     let question = check_question(question)?.to_string();
     let context = selection(context);
-    let client = providers::client(core, providers::Job::Triage).await?;
+    let client = providers::active_client(core).await?;
     let item = core.db.call(move |c| items::require(c, id)).await?;
     let _permit = core.ai_limit.acquire().await;
     let (queries, usage) = ai::lookup_queries(&client, &item, &question, context.as_ref()).await?;
@@ -166,12 +167,35 @@ pub async fn ask(core: &Arc<Core>, id: ItemId, question: &str, options: AskOptio
     for q in found.iter().filter(|(_, papers)| papers.is_empty()).map(|(q, _)| q) {
         sources.push(LookupSource { service: "OpenAlex".into(), query: q.clone(), ..Default::default() });
     }
+    // One line in the log for every search the provider ran, with the pages taken from it.
+    let mut searched: Vec<&str> = vec![];
     for s in &answer.web_sources {
-        core.info(Some(tid), format!("Assistant's web search \"{}\" read {}", s.query, s.url));
+        if !searched.contains(&s.query.as_str()) {
+            searched.push(&s.query);
+        }
+    }
+    for q in searched {
+        let pages: Vec<&str> =
+            answer.web_sources.iter().filter(|s| s.query == q && !s.url.is_empty()).map(|s| s.url.as_str()).collect();
+        let read = if pages.is_empty() { String::new() } else { format!(" and read {}", pages.join(", ")) };
+        core.info(
+            Some(tid),
+            format!(
+                "Assistant searched the web for \"{q}\" through {}{read} (for \"{}\").",
+                client.config.name, item.title
+            ),
+        );
     }
     sources.extend(answer.web_sources.iter().cloned());
-    // Searched the web and cited nothing: the reader still sees that the web was used.
+    // Searched the web without saying for what: the reader still sees that the web was used.
     if options.web_search && answer.usage.web_searches > 0 && answer.web_sources.is_empty() {
+        core.info(
+            Some(tid),
+            format!(
+                "Assistant searched the web {} time(s) through {} (for \"{}\").",
+                answer.usage.web_searches, client.config.name, item.title
+            ),
+        );
         sources.push(LookupSource { service: "Web search".into(), ..Default::default() });
     }
 

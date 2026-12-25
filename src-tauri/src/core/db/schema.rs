@@ -217,6 +217,7 @@ const MIGRATIONS: &[&str] = &[
         suffix      TEXT NOT NULL DEFAULT '',    --   the passage again in another copy of the file
         rects_json  TEXT NOT NULL DEFAULT '[]',  -- [[x, y, w, h], ...] as fractions of the page
         comment     TEXT NOT NULL DEFAULT '',
+        search_text TEXT NOT NULL DEFAULT '',    -- quote and comment in lower case, for the inbox search
         chat_id     INTEGER REFERENCES item_chat(id) ON DELETE SET NULL,
         created_at  INTEGER NOT NULL,
         updated_at  INTEGER NOT NULL

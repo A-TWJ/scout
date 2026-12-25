@@ -145,10 +145,12 @@ A topic's next scans also try again, on their own, what the topic does automatic
 
 **Looking things up online.** An answer comes from the item alone. Two settings under **Settings → AI providers → Looking things up online** let you allow more; both are off unless you turn them on, and each adds a switch to Ask that starts off for every item:
 
-- **Related papers from OpenAlex.** With its switch on, sending a question first asks the quick-triage model for search terms, shows them to you (change, remove or add up to three, or answer without searching), and sends the ones you approve to OpenAlex. The titles and abstracts found go to your AI provider with the question. Works with every provider, local ones included.
-- **Web search by your AI provider.** With its switch on, the provider may run up to three web searches for the answer. The provider writes the search terms itself, and they can contain words from the document. Only Anthropic's own API can do this from Scout, at about $0.01 a search on top of the tokens.
+- **Related papers from OpenAlex.** With its switch on, sending a question first asks your AI provider's quick model for search terms (the provider that answers your questions, even when another one does the triage), shows them to you (change, remove or add up to three, or answer without searching), and sends the ones you approve to OpenAlex. The titles and abstracts found go to your AI provider with the question. Works with every provider, local ones included.
+- **Web search by your AI provider.** With its switch on, the provider may run up to three web searches for the answer, never more. The provider writes the search terms itself, and they can contain words from the document. Only Anthropic's own API can do this from Scout, at about $0.01 a search on top of the tokens.
 
-An answer that used either says so, with each search and the papers or pages it was given, and every search is written to the activity log.
+An answer that used either says so, with each search and the papers or pages it was given, and every search is written to the activity log, one that found nothing included.
+
+A question keeps being answered while you look at your notes or hide the side panel: the **Ask** tab shows that it is working.
 
 **Deleting items.** **Delete** (the **…** menu in the reader, the right-click menu, or **Del**) removes items for good, with their scores, analysis, questions and downloaded document, after asking. Scans don't bring a deleted item back; adding it by hand with Find a paper does. To only clear items out of the way, archive them (**E**).
 

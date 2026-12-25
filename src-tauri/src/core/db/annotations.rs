@@ -35,6 +35,11 @@ fn from_row(r: &Row) -> rusqlite::Result<Annotation> {
     })
 }
 
+/// What the inbox search reads of one. Lower case is made here: SQLite's own only knows ASCII.
+fn search_text(a: &Annotation) -> String {
+    format!("{}\n{}", a.quote, a.comment).to_lowercase()
+}
+
 fn clip(s: &str, max: usize) -> String {
     s.trim().chars().take(max).collect()
 }
@@ -102,16 +107,23 @@ pub fn save(c: &Connection, a: Annotation, now: i64) -> Result<Annotation> {
         let old = get(c, a.id)?.ok_or_else(|| anyhow!("That highlight or note is gone."))?;
         let a = clean(Annotation { color: a.color, comment: a.comment, ..old })?;
         c.execute(
-            "UPDATE annotations SET color = ?2, comment = ?3, updated_at = ?4 WHERE id = ?1",
-            params![a.id, a.color, a.comment, now],
+            "UPDATE annotations SET color = ?2, comment = ?3, search_text = ?4, updated_at = ?5 WHERE id = ?1",
+            params![a.id, a.color, a.comment, search_text(&a), now],
         )?;
         return Ok(Annotation { updated_at: now, ..a });
     }
-    let a = clean(a)?;
+    let mut a = clean(a)?;
+    // The answer a note was saved from may be gone by now (a cleared conversation, and the
+    // note put back by an undo): the note stands without it.
+    if let Some(chat) = a.chat_id {
+        let kept: Option<i64> =
+            c.query_row("SELECT id FROM item_chat WHERE id = ?1", [chat], |r| r.get(0)).optional()?;
+        a.chat_id = kept;
+    }
     c.execute(
         "INSERT INTO annotations (item_id, kind, color, page, quote, prefix, suffix, rects_json, comment, chat_id,
-                                  created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+                                  created_at, updated_at, search_text)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12)",
         params![
             a.item_id,
             a.kind,
@@ -123,7 +135,8 @@ pub fn save(c: &Connection, a: Annotation, now: i64) -> Result<Annotation> {
             serde_json::to_string(&a.rects)?,
             a.comment,
             a.chat_id,
-            now
+            now,
+            search_text(&a)
         ],
     )?;
     Ok(Annotation { id: c.last_insert_rowid(), created_at: now, updated_at: now, ..a })
@@ -251,5 +264,29 @@ mod tests {
         assert_eq!(found("appendix closely"), 1, "one word from a note, one from the title");
         assert_eq!(found("12%"), 1);
         assert_eq!(found("nowhere"), 0);
+
+        // Capitals outside ASCII match too, and an edited comment is searched as it now reads.
+        let accented =
+            Annotation { item_id: item, kind: "note".into(), comment: "ÉTUDE à relire".into(), ..Default::default() };
+        let accented = db.with(|c| save(c, accented, 2)).unwrap();
+        assert_eq!(found("étude"), 1);
+        db.with(|c| save(c, Annotation { comment: "Über die Methode".into(), ..accented }, 3)).unwrap();
+        assert_eq!((found("étude"), found("über")), (0, 1));
+    }
+
+    #[test]
+    fn a_note_outlives_the_answer_it_was_saved_from() {
+        let (db, item) = setup();
+        let note = Annotation {
+            item_id: item,
+            kind: "note".into(),
+            comment: "Kept from an answer.".into(),
+            chat_id: Some(4242),
+            ..Default::default()
+        };
+        // The conversation was cleared before the note was put back: no error, no dangling link.
+        let saved = db.with(|c| save(c, note, 1)).unwrap();
+        assert_eq!(saved.chat_id, None);
+        assert_eq!(db.with(|c| list(c, item)).unwrap().len(), 1);
     }
 }

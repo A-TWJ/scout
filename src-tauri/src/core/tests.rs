@@ -152,6 +152,11 @@ async fn digest_goes_out_without_briefing_when_it_fails() {
 
 /// Answers every request with `body` as JSON and records the requests.
 async fn serve_json(body: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+    serve_replies(vec![body]).await
+}
+
+/// The same, answering each request with the next body; the last one again once they run out.
+async fn serve_replies(bodies: Vec<&'static str>) -> (String, Arc<Mutex<Vec<String>>>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -180,7 +185,11 @@ async fn serve_json(body: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
                     break;
                 }
             }
-            log.lock().unwrap().push(String::from_utf8_lossy(&req).to_string());
+            let body = {
+                let mut log = log.lock().unwrap();
+                log.push(String::from_utf8_lossy(&req).to_string());
+                bodies[(log.len() - 1).min(bodies.len() - 1)]
+            };
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -896,11 +905,13 @@ async fn an_answer_with_web_search_keeps_its_sources_and_the_selection() {
               {"type": "web_search_tool_result", "tool_use_id": "srv1", "content": [
                 {"type": "web_search_result", "url": "https://example.org/replication", "title": "A replication", "encrypted_content": "x"},
                 {"type": "web_search_result", "url": "https://example.org/other", "title": "Not used", "encrypted_content": "y"}]},
+              {"type": "server_tool_use", "id": "srv2", "name": "web_search", "input": {"query": "effect failed replications"}},
+              {"type": "web_search_tool_result", "tool_use_id": "srv2", "content": {"type": "web_search_tool_result_error", "error_code": "unavailable"}},
               {"type": "text", "text": "Yes: "},
               {"type": "text", "text": "an independent group repeated it", "citations": [
                 {"type": "web_search_result_location", "url": "https://example.org/replication", "title": "A replication", "cited_text": "we repeat", "encrypted_index": "z"}]},
               {"type": "text", "text": " [p. 3]."}],
-            "usage": {"input_tokens": 1000, "output_tokens": 100, "server_tool_use": {"web_search_requests": 1}}}"#,
+            "usage": {"input_tokens": 1000, "output_tokens": 100, "server_tool_use": {"web_search_requests": 2}}}"#,
     )
     .await;
     let p = ProviderConfig {
@@ -940,18 +951,24 @@ async fn an_answer_with_web_search_keeps_its_sources_and_the_selection() {
         title: "A replication".into(),
         url: "https://example.org/replication".into(),
     };
-    assert_eq!(chat[1].sources, vec![cited], "the page the answer cites, with the search that found it");
+    // The page the answer cites with the search that found it, then the search that gave nothing.
+    let unused =
+        LookupSource { service: "Web search".into(), query: "effect failed replications".into(), ..Default::default() };
+    assert_eq!(chat[1].sources, vec![cited, unused]);
 
     let req = seen.lock().unwrap()[0].clone();
     assert!(req.contains(r#""type":"web_search_20250305""#) && req.contains(r#""max_uses":3"#), "{req}");
     assert!(req.contains(r#"<selection page=\"3\">\nthe effect holds in all three conditions\n</selection>"#), "{req}");
+    // Every search is in the log, the one that found nothing too.
     let logs = sink.logs.lock().unwrap().clone();
-    assert!(logs
-        .iter()
-        .any(|l| l.message.contains("web search \"effect replication study\" read https://example.org/replication")));
-    // The search is billed on top of the tokens.
+    let logged = |text: &str| logs.iter().any(|l| l.message.contains(text));
+    assert!(logged(
+        "searched the web for \"effect replication study\" through Claude and read https://example.org/replication"
+    ));
+    assert!(logged("searched the web for \"effect failed replications\" through Claude (for"));
+    // The searches are billed on top of the tokens.
     let cost: f64 = core.db.call(|c| Ok(c.query_row("SELECT SUM(cost) FROM usage", [], |r| r.get(0))?)).await.unwrap();
-    assert!((cost - 0.01).abs() < 1e-9, "{cost}");
+    assert!((cost - 0.02).abs() < 1e-9, "{cost}");
 
     // A provider that cannot search says so instead of answering without.
     let other = ProviderConfig {
@@ -964,4 +981,126 @@ async fn an_answer_with_web_search_keeps_its_sources_and_the_selection() {
     providers::set_active(&core, &other.id).await.unwrap();
     let err = super::ask::ask(&core, id, "Was it replicated?", options()).await.unwrap_err();
     assert!(err.to_string().contains("cannot search the web"), "{err}");
+}
+
+/// A provider on a local port that answers like Anthropic, made the active one, and an item to
+/// ask about with web search allowed.
+async fn searching_provider(core: &Arc<Core>, url: &str) -> ItemId {
+    let p = ProviderConfig {
+        name: "Claude".into(),
+        kind: ProviderKind::Anthropic,
+        base_url: url.trim_end_matches("/v1").to_string(),
+        triage_model: "small".into(),
+        deep_model: "big".into(),
+        key_optional: true,
+        ..Default::default()
+    };
+    let p = providers::save(core, p, None).await.unwrap();
+    providers::set_active(core, &p.id).await.unwrap();
+    let mut s = core.settings();
+    s.assistant_web_search = true;
+    core.save_settings(s).unwrap();
+    let t = topic_ops::save(core, Topic { name: "T".into(), ..Default::default() }).await.unwrap().id;
+    let found = vec![new_item("doi:10.1/paused", "A paper with a long search")];
+    core.db.call(move |c| items::insert_new(c, t, &found, 1)).await.unwrap().new[0]
+}
+
+const PAUSED_AFTER_TWO: &str = r#"{"model": "big", "stop_reason": "pause_turn",
+    "content": [
+      {"type": "text", "text": "Looking."},
+      {"type": "server_tool_use", "id": "a", "name": "web_search", "input": {"query": "first"}},
+      {"type": "web_search_tool_result", "tool_use_id": "a", "content": []},
+      {"type": "server_tool_use", "id": "b", "name": "web_search", "input": {"query": "second"}}],
+    "usage": {"input_tokens": 10, "output_tokens": 5, "server_tool_use": {"web_search_requests": 2}}}"#;
+
+#[tokio::test]
+async fn a_paused_search_goes_on_with_what_is_left_of_the_limit() {
+    let (core, _) = core();
+    let (url, seen) = serve_replies(vec![
+        PAUSED_AFTER_TWO,
+        r#"{"model": "big", "stop_reason": "end_turn",
+            "content": [
+              {"type": "web_search_tool_result", "tool_use_id": "b", "content": []},
+              {"type": "server_tool_use", "id": "c", "name": "web_search", "input": {"query": "third"}},
+              {"type": "web_search_tool_result", "tool_use_id": "c", "content": []},
+              {"type": "text", "text": "Nothing on it."}],
+            "usage": {"input_tokens": 20, "output_tokens": 5, "server_tool_use": {"web_search_requests": 1}}}"#,
+    ])
+    .await;
+    let id = searching_provider(&core, &url).await;
+    let options = AskOptions { web_search: true, ..Default::default() };
+    let chat = super::ask::ask(&core, id, "Was it replicated?", options).await.unwrap();
+    assert_eq!(chat[1].content, "Looking.\n\nNothing on it.");
+    let queries: Vec<&str> = chat[1].sources.iter().map(|s| s.query.as_str()).collect();
+    assert_eq!(queries, ["first", "second", "third"]);
+
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2);
+    assert!(seen[0].contains(r#""max_uses":3"#));
+    // Two of the three searches are used: the rest of the turn may run one more, and gets the
+    // paused content back as it came.
+    assert!(seen[1].contains(r#""max_uses":1"#), "{}", seen[1]);
+    assert!(seen[1].contains(r#""role":"assistant""#) && seen[1].contains(r#""query":"second""#));
+    let cost: f64 = core.db.call(|c| Ok(c.query_row("SELECT SUM(cost) FROM usage", [], |r| r.get(0))?)).await.unwrap();
+    assert!((cost - 0.03).abs() < 1e-9, "{cost}");
+}
+
+#[tokio::test]
+async fn lookups_are_proposed_by_the_provider_that_answers() {
+    let (core, _) = core();
+    let (url, seen) = serve_json(
+        r#"{"model": "small", "stop_reason": "tool_use",
+            "content": [{"type": "tool_use", "id": "t", "name": "record_searches",
+                         "input": {"queries": ["long search replication", " "]}}],
+            "usage": {"input_tokens": 10, "output_tokens": 5}}"#,
+    )
+    .await;
+    let id = searching_provider(&core, &url).await;
+    // Another provider does the triage: a question, and the passage with it, never goes there.
+    let (other_url, other_seen) = serve_json("{}").await;
+    let other = ProviderConfig {
+        name: "Triage only".into(),
+        kind: ProviderKind::Anthropic,
+        base_url: other_url.trim_end_matches("/v1").to_string(),
+        triage_model: "tiny".into(),
+        key_optional: true,
+        ..Default::default()
+    };
+    let other = providers::save(&core, other, None).await.unwrap();
+    let mut s = core.settings();
+    s.triage_provider = Some(other.id);
+    core.save_settings(s).unwrap();
+
+    let about = Some(AskContext { page: Some(2), quote: "a private passage".into() });
+    // Not without the setting.
+    assert!(super::ask::plan_lookup(&core, id, "Was it replicated?", about.clone()).await.is_err());
+    assert!(seen.lock().unwrap().is_empty());
+    let mut s = core.settings();
+    s.assistant_scholar_lookup = true;
+    core.save_settings(s).unwrap();
+
+    let queries = super::ask::plan_lookup(&core, id, "Was it replicated?", about).await.unwrap();
+    assert_eq!(queries, ["long search replication"]);
+    let seen = seen.lock().unwrap().clone();
+    assert!(seen[0].contains("a private passage") && seen[0].contains(r#""model":"small""#), "{}", seen[0]);
+    assert!(other_seen.lock().unwrap().is_empty(), "the triage provider was not asked");
+}
+
+#[tokio::test]
+async fn a_search_paused_with_nothing_left_ends_there() {
+    let (core, _) = core();
+    let (url, seen) = serve_replies(vec![
+        r#"{"model": "big", "stop_reason": "pause_turn",
+            "content": [
+              {"type": "text", "text": "So far: unclear."},
+              {"type": "server_tool_use", "id": "a", "name": "web_search", "input": {"query": "first"}}],
+            "usage": {"input_tokens": 10, "output_tokens": 5, "server_tool_use": {"web_search_requests": 3}}}"#,
+    ])
+    .await;
+    let id = searching_provider(&core, &url).await;
+    let options = AskOptions { web_search: true, ..Default::default() };
+    let chat = super::ask::ask(&core, id, "Was it replicated?", options).await.unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 1, "no further request, so no further search");
+    assert!(chat[1].content.starts_with("So far: unclear."));
+    assert!(chat[1].content.ends_with("stopped before the answer was finished.]*"), "{}", chat[1].content);
 }

@@ -71,7 +71,8 @@ fn usage(c: &AiClient, model: &str, input_tokens: u64, output_tokens: u64, cache
     }
 }
 
-/// A web page the provider's search read for an answer, with the search that found it.
+/// A web page the provider's search read for an answer, with the search that found it. A
+/// search none of whose pages are listed is one of these without a page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebHit {
     pub query: String,
@@ -137,7 +138,10 @@ pub struct ChatOutput {
     pub cached: Cached,
     /// The answer hit the token limit and is cut off.
     pub truncated: bool,
-    /// The pages the provider's web search gave the answer, the cited ones first.
+    /// The provider stopped in the middle of a turn that searched the web, and Scout did not
+    /// take it further: the answer is what there was so far.
+    pub paused: bool,
+    /// Every web search the provider ran for the answer, with the pages it took from each.
     pub web: Vec<WebHit>,
     /// Searches the provider ran (and bills).
     pub web_searches: u32,
@@ -177,7 +181,17 @@ pub fn chat_output(
             _ => AiError::BadResponse("the answer was empty".into()),
         });
     }
-    Ok(ChatOutput { text, model, input_tokens, output_tokens, cached, truncated, web: vec![], web_searches: 0 })
+    Ok(ChatOutput {
+        text,
+        model,
+        input_tokens,
+        output_tokens,
+        cached,
+        truncated,
+        paused: false,
+        web: vec![],
+        web_searches: 0,
+    })
 }
 
 /// The key to send, or an error when the provider requires one.
