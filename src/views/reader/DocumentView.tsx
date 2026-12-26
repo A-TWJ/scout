@@ -1,7 +1,11 @@
 // The document reader: an item's PDF with the reader's highlights and notes on it, and the
 // conversation about the item beside it. Loaded on first use, with PDF.js.
+//
+// An answer given here can act on the document: point at the place it is about, and make the
+// marks the reader asked the assistant for. Those marks are kept like the reader's own, say
+// whose they are, and are undone together from the answer that made them.
 
-import { Copy, ExternalLink, Highlighter, MessageSquare, MessageSquarePlus, Minus, PanelRightClose, PanelRightOpen, Plus, StickyNote } from "lucide-react";
+import { Copy, ExternalLink, Highlighter, MapPin, MessageSquare, MessageSquarePlus, Minus, PanelRightClose, PanelRightOpen, Plus, StickyNote } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { BackToInbox } from "../../components/forms/layout";
@@ -11,10 +15,10 @@ import { useDeepCostHint } from "../../hooks/useDeepCostHint";
 import { usePersistedNumber } from "../../hooks/usePersistedNumber";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../lib/store";
-import type { Annotation, AskContext, ChatMessage, HighlightColor, Item, ItemId } from "../../lib/types";
+import type { Annotation, AskContext, ChatMessage, DocAction, HighlightColor, Item, ItemId, MarkStyle } from "../../lib/types";
 import { NotesPanel } from "./NotesPanel";
-import { PdfPane, type PdfPaneHandle } from "./PdfPane";
-import { HIGHLIGHT_COLORS, openPdf, selectedPassages, selectionEnd, type Passage, type PdfDoc } from "./pdf";
+import { PdfPane, type PdfPaneHandle, type Pointer } from "./PdfPane";
+import { HIGHLIGHT_COLORS, colorCss, inkCss, locate, openPdf, selectedPassages, selectionEnd, type Passage, type PdfDoc, type Rect } from "./pdf";
 
 const ZOOMS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const pageKey = (id: ItemId) => `scout.reader.page.${id}`;
@@ -44,6 +48,11 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
   const [answering, setAnswering] = useState(false);
   const [focus, setFocus] = useState<number | null>(null);
   const [flash, setFlash] = useState<number | null>(null);
+  // What the assistant points at, for a few seconds.
+  const [pointer, setPointer] = useState<Pointer | null>(null);
+  const pointing = useRef(0);
+  // While an answer's marks are being made.
+  const [acting, setActing] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; passages: Passage[] } | null>(null);
   const [context, setContext] = useState<AskContext | null>(null);
   // A note being written: kept once it has text.
@@ -88,6 +97,14 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
   const onFit = useCallback((available: number, pageWidth: number) => setFit(Math.min(1.8, Math.max(0.5, available / pageWidth))), []);
 
   const goToPage = (n: number) => pane.current?.goToPage(n);
+  /** Takes the reader to a place and points at it for a moment. No lines: the top of the page. */
+  const pointAt = (onPage: number, rects: Rect[]) => {
+    pane.current?.goToPlace(onPage, rects);
+    window.clearTimeout(pointing.current);
+    setPointer(rects.length > 0 ? { page: onPage, rects, key: Date.now() } : null);
+    pointing.current = window.setTimeout(() => setPointer(null), 7000);
+  };
+  useEffect(() => () => window.clearTimeout(pointing.current), []);
   const goTo = (a: Annotation) => {
     pane.current?.goToAnnotation(a);
     setFlash(a.id);
@@ -121,6 +138,8 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
     itemId,
     kind: "highlight",
     color: "yellow",
+    style: "fill",
+    author: "reader",
     page: null,
     quote: "",
     prefix: "",
@@ -173,7 +192,7 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
     setDraft(null);
     if (text.trim()) await add(blank({ kind: "note", page: onPage, comment: text.trim() }));
   };
-  const change = async (a: Annotation, patch: { color?: HighlightColor; comment?: string }) => {
+  const change = async (a: Annotation, patch: { color?: HighlightColor; style?: MarkStyle; comment?: string }) => {
     if (a.kind === "note" && patch.comment === "" && !a.quote) return remove(a);
     setAnnotations((list) => list.map((x) => (x.id === a.id ? { ...x, ...patch } : x)));
     try {
@@ -199,6 +218,66 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
     const about = question?.context ?? null;
     const made = await add(blank({ kind: "note", page: about?.page ?? null, quote: about?.quote ?? "", comment: `${question ? `**${question.content}**\n\n` : ""}${answer.content}`, chatId: answer.id }));
     if (made) toast.success("Saved as a note", { action: { label: "Show", onClick: () => (setTab("notes"), setFocus(made.id)) } });
+  };
+
+  /** Removes the marks an answer made, all of them at once. */
+  const undoMarks = async (chatId: number) => {
+    try {
+      const made = (await api.listAnnotations(itemId)).filter((a) => a.chatId === chatId && a.author === "assistant");
+      for (const a of made) await api.deleteAnnotation(a.id);
+      if (made.length > 0) toast(made.length === 1 ? "Removed the assistant's mark" : `Removed the assistant's ${made.length} marks`);
+    } catch (e) {
+      toast.error(errMsg(e));
+    }
+    await reload();
+  };
+
+  /** Does on the document what an answer asks for: goes to the place it shows, and makes the
+   *  marks the reader asked the assistant for. `again`: the marks only, after they were undone. */
+  const act = async (m: ChatMessage, again = false) => {
+    if (!pdf || acting) return;
+    setActing(true);
+    let shown: { page: number; rects: Rect[] } | null = null;
+    let marked: { page: number; rects: Rect[] } | null = null;
+    let lost = 0;
+    let made = 0;
+    try {
+      for (const a of m.actions ?? []) {
+        const place = a.quote ? await locate(pdf, a.page, a.quote, a.until) : null;
+        if (a.quote && !place) lost++;
+        if (a.kind === "show") {
+          if (!again) shown ??= place ?? (a.page ? { page: a.page, rects: [] } : null);
+          continue;
+        }
+        // A note stays on its page when its passage is not found; a mark needs the passage.
+        let mark: Annotation;
+        if (a.kind === "note") mark = blank({ kind: "note", page: place?.page ?? a.page, quote: place?.quote ?? "", prefix: place?.prefix ?? "", suffix: place?.suffix ?? "", rects: place?.rects ?? [], comment: a.note });
+        else if (place) mark = blank({ ...place, style: a.kind === "highlight" ? "fill" : a.kind, color: a.color || "yellow", comment: a.note });
+        else continue;
+        await api.saveAnnotation({ ...mark, author: "assistant", chatId: m.id });
+        made++;
+        if (place) marked ??= place;
+      }
+    } catch (e) {
+      toast.error(`Couldn't mark the document: ${errMsg(e)}`);
+    } finally {
+      setActing(false);
+    }
+    if (made > 0) await reload();
+    const to = shown ?? marked;
+    if (to) pointAt(to.page, to.rects);
+    if (made > 0) toast(made === 1 ? "The assistant made 1 mark on the document" : `The assistant made ${made} marks on the document`, { action: { label: "Undo", onClick: () => void undoMarks(m.id) } });
+    if (lost > 0) toast.warning(lost === 1 ? "A passage the answer names was not found in the document." : `${lost} passages the answer names were not found in the document.`);
+  };
+
+  /** Goes to what one of an answer's actions is about. */
+  const showAction = async (a: DocAction) => {
+    if (!pdf) return;
+    if (!a.quote && !a.page) return setTab("notes");
+    const place = a.quote ? await locate(pdf, a.page, a.quote, a.until) : null;
+    if (place) return pointAt(place.page, place.rects);
+    if (a.page) pointAt(a.page, []);
+    if (a.quote) toast(a.page ? `Those words were not found in the document. This is page ${a.page}, the one the answer names.` : "Those words were not found in the document.");
   };
 
   const step = (dir: 1 | -1) => {
@@ -266,7 +345,7 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
               <Spinner /> Opening the document…
             </div>
           ) : (
-            <PdfPane ref={pane} pdf={pdf} scale={scale} annotations={annotations} flash={flash} onPage={onPage} onFit={onFit} startPage={page} onPick={(a) => (setSideOpen(true), setTab("notes"), setFocus(a.id))} />
+            <PdfPane ref={pane} pdf={pdf} scale={scale} annotations={annotations} flash={flash} pointer={pointer} onPage={onPage} onFit={onFit} startPage={page} onPick={(a) => (setSideOpen(true), setTab("notes"), setFocus(a.id))} />
           )}
         </div>
 
@@ -297,7 +376,29 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
             )}
             {item && (
               <div className={cx("h-full", tab !== "ask" && "hidden")}>
-                <AskPanel item={item} costHint={costHint} variant="panel" context={context} onClearContext={clearContext} onPage={goToPage} onSaveNote={(m, q) => void saveAnswer(m, q)} onBusy={setAnswering} />
+                <AskPanel
+                  item={item}
+                  costHint={costHint}
+                  variant="panel"
+                  context={context}
+                  onClearContext={clearContext}
+                  onPage={goToPage}
+                  onSaveNote={(m, q) => void saveAnswer(m, q)}
+                  onBusy={setAnswering}
+                  view={pdf ? { page, pages } : null}
+                  onAnswer={(m) => void act(m)}
+                  renderActions={(m) => (
+                    <AnswerActions
+                      pdf={pdf}
+                      actions={m.actions ?? []}
+                      made={annotations.filter((a) => a.chatId === m.id && a.author === "assistant").length}
+                      busy={acting}
+                      onShow={(a) => void showAction(a)}
+                      onUndo={() => void undoMarks(m.id)}
+                      onAgain={() => void act(m, true)}
+                    />
+                  )}
+                />
               </div>
             )}
           </div>
@@ -334,6 +435,100 @@ function TabButton({ active, onClick, icon, children }: { active: boolean; onCli
       {children}
       {active && <span className="absolute inset-x-2 -bottom-px h-[1.5px] rounded-full bg-fg" />}
     </button>
+  );
+}
+
+const DID: Record<DocAction["kind"], string> = { show: "Shown", highlight: "Highlighted", underline: "Underlined", box: "Boxed", note: "Note" };
+
+/** What an answer did on the document: each place a click away, its marks undone in one go. */
+function AnswerActions({
+  pdf,
+  actions,
+  made,
+  busy,
+  onShow,
+  onUndo,
+  onAgain,
+}: {
+  pdf: PdfDoc | null;
+  actions: DocAction[];
+  /** How many of its marks are on the document now. */
+  made: number;
+  busy: boolean;
+  onShow: (a: DocAction) => void;
+  onUndo: () => void;
+  onAgain: () => void;
+}) {
+  // Where each passage is in this document: the page can be another than the answer says, and
+  // the words may not be there at all. Null while looking.
+  const [places, setPlaces] = useState<(Passage | null)[] | null>(null);
+  useEffect(() => {
+    if (!pdf) return;
+    let live = true;
+    void Promise.all(actions.map((a) => (a.quote ? locate(pdf, a.page, a.quote, a.until).catch(() => null) : null))).then((found) => live && setPlaces(found));
+    return () => {
+      live = false;
+    };
+  }, [pdf, actions]);
+  if (actions.length === 0) return null;
+  const pageOf = (a: DocAction, i: number) => places?.[i]?.page ?? a.page;
+  const missing = (a: DocAction, i: number) => !!a.quote && places != null && !places[i];
+  const marks = actions.some((a) => a.kind !== "show");
+  const link = "underline decoration-border-strong underline-offset-2 hover:text-fg disabled:opacity-50";
+  return (
+    <div data-answer-actions className="mt-2 rounded-md border border-border bg-subtle/50 p-1 text-[11.5px] leading-snug">
+      {actions.map((a, i) => (
+        <button key={i} title="Show it in the document" onClick={() => onShow(a)} className="flex w-full items-start gap-1.5 rounded px-1.5 py-1 text-left text-muted transition-colors hover:bg-hover hover:text-fg">
+          <span className="mt-[3px] flex h-3 w-3 shrink-0 items-center justify-center">
+            {a.kind === "show" ? (
+              <MapPin size={12} />
+            ) : a.kind === "note" ? (
+              <StickyNote size={12} />
+            ) : (
+              <span
+                className={cx("block", a.kind === "underline" ? "h-0 w-3 border-b-2" : a.kind === "box" ? "h-2.5 w-3 rounded-[2px] border-[1.5px]" : "h-2.5 w-3 rounded-[2px]")}
+                style={a.kind === "highlight" ? { background: colorCss(a.color || "yellow") } : { borderColor: inkCss(a.color || "yellow") }}
+              />
+            )}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="font-medium text-fg">
+              {DID[a.kind]}
+              {pageOf(a, i) ? ` · p. ${pageOf(a, i)}` : ""}
+            </span>
+            {a.quote && (
+              <span className="line-clamp-2">
+                “{a.quote}
+                {a.until ? ` … ${a.until}` : ""}”
+              </span>
+            )}
+            {a.note && <span className="line-clamp-2 text-fg/80">{a.note}</span>}
+            {missing(a, i) && <span className="block text-warn">Not found in the document</span>}
+          </span>
+        </button>
+      ))}
+      {marks && (
+        <div className="mt-0.5 flex items-center gap-2 border-t border-border px-1.5 pb-0.5 pt-1.5 text-faint">
+          {made > 0 ? (
+            <>
+              <span>{made === 1 ? "1 mark on the document" : `${made} marks on the document`}</span>
+              <button className={link} disabled={busy} onClick={onUndo}>
+                Undo
+              </button>
+            </>
+          ) : (
+            <>
+              <span>{busy ? "Marking…" : "Nothing of this is marked on the document"}</span>
+              {!busy && (
+                <button className={link} onClick={onAgain}>
+                  Mark it
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

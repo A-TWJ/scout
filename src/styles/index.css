@@ -158,6 +158,34 @@
   cursor: default;
 }
 
+/* Where the assistant points on a page of the document reader: a frame around the passage that
+   pulses a few times, and an arrow beside its first line. Pages are white in both themes, so
+   the colour is fixed: one that none of the highlight colours is. */
+.reader-pointer {
+  outline: 2px solid #ea580c;
+  background: rgb(234 88 12 / 0.08);
+  animation: reader-point 1.2s ease-out 5;
+}
+.reader-pointer-arrow {
+  color: #ea580c;
+  fill: #ea580c;
+  animation: reader-nudge 0.9s ease-in-out infinite;
+}
+@keyframes reader-point {
+  from { box-shadow: 0 0 0 0 rgb(234 88 12 / 0.45); }
+  to { box-shadow: 0 0 0 12px rgb(234 88 12 / 0); }
+}
+@keyframes reader-nudge {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(-5px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reader-pointer,
+  .reader-pointer-arrow {
+    animation: none;
+  }
+}
+
 /* The selectable text PDF.js lays over each page image in the document reader. The rules are
    those of its viewer stylesheet, reduced to what the reader uses. */
 .textLayer {

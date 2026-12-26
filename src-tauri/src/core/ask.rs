@@ -15,7 +15,7 @@ use super::app::{now, Core};
 use super::db::{chat, items, topics};
 use super::{docs, papers, providers};
 use crate::ai::{self, AskExtra};
-use crate::models::{AskContext, AskOptions, ChatMessage, Item, ItemId, LookupSource, Paper};
+use crate::models::{AskContext, AskOptions, ChatMessage, Item, ItemId, LookupSource, Paper, ReaderView};
 
 const ASK_TIMEOUT: Duration = Duration::from_secs(420);
 pub const MAX_QUESTION_CHARS: usize = 4000;
@@ -60,6 +60,11 @@ fn selection(context: Option<AskContext>) -> Option<AskContext> {
     context
         .map(|c| AskContext { page: c.page.filter(|p| *p > 0), quote: c.quote.trim().to_string() })
         .filter(|c| !c.quote.is_empty())
+}
+
+/// Where the reader is in the open document, as far as it makes sense: a page of the document.
+fn reader_view(view: Option<ReaderView>) -> Option<ReaderView> {
+    view.filter(|v| v.pages > 0).map(|v| ReaderView { page: v.page.clamp(1, v.pages), pages: v.pages })
 }
 
 /// Searches of OpenAlex that would help answer a question, proposed by the quick model of the
@@ -143,6 +148,7 @@ pub async fn ask(core: &Arc<Core>, id: ItemId, question: &str, options: AskOptio
         context: context.as_ref(),
         lookups: &found,
         web_search: if options.web_search { ai::MAX_WEB_SEARCHES } else { 0 },
+        view: reader_view(options.view),
     };
     let earlier = history(core, id).await?;
     let _permit = core.ai_limit.acquire().await;
@@ -207,6 +213,7 @@ pub async fn ask(core: &Arc<Core>, id: ItemId, question: &str, options: AskOptio
                 answer: &answer.text,
                 based_on: &answer.based_on,
                 sources: &sources,
+                actions: &answer.actions,
             };
             chat::add_exchange(c, id, &exchange, now(), chat::MAX_STORED_MESSAGES)?;
             chat::list(c, id)
@@ -235,6 +242,14 @@ mod tests {
         );
         assert_eq!(q(&[&"x".repeat(500)])[0].len(), MAX_LOOKUP_CHARS);
         assert!(q(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_readers_place_is_a_page_of_the_document() {
+        assert_eq!(reader_view(None), None);
+        assert_eq!(reader_view(Some(ReaderView { page: 3, pages: 0 })), None);
+        assert_eq!(reader_view(Some(ReaderView { page: 0, pages: 12 })), Some(ReaderView { page: 1, pages: 12 }));
+        assert_eq!(reader_view(Some(ReaderView { page: 40, pages: 12 })), Some(ReaderView { page: 12, pages: 12 }));
     }
 
     #[test]

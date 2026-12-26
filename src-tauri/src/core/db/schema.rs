@@ -227,6 +227,13 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE item_chat ADD COLUMN context_json TEXT;
     ALTER TABLE item_chat ADD COLUMN sources_json TEXT;
     "#,
+    // 11: marks the assistant makes on a document when asked to, and other ways to draw one
+    //     than colour over the text; what an answer did on the document
+    r#"
+    ALTER TABLE annotations ADD COLUMN style TEXT NOT NULL DEFAULT 'fill';      -- 'fill' | 'underline' | 'box'
+    ALTER TABLE annotations ADD COLUMN author TEXT NOT NULL DEFAULT 'reader';   -- 'reader' | 'assistant'
+    ALTER TABLE item_chat ADD COLUMN actions_json TEXT;
+    "#,
 ];
 
 /// The `PRAGMA user_version` of a database this build has brought up to date.
@@ -247,4 +254,37 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
         tx.commit()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marks_made_before_the_assistant_could_are_the_readers() {
+        // A database as 0.7.0-beta.1 left it, with a highlight and an answer in it.
+        let mut conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..10] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 10).unwrap();
+        conn.execute_batch(
+            "INSERT INTO topics (json, created_at) VALUES ('{}', 1);
+             INSERT INTO items (topic_id, external_id, title_key, source_kind, title, fetched_at)
+             VALUES (1, 'doi:10.1/x', 'a paper', 'crossref', 'A paper', 1);
+             INSERT INTO item_chat (item_id, role, content, created_at) VALUES (1, 'assistant', 'An answer.', 1);
+             INSERT INTO annotations (item_id, kind, page, quote, rects_json, created_at, updated_at)
+             VALUES (1, 'highlight', 2, 'a passage', '[[0.1,0.1,0.5,0.02]]', 1, 1);",
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, latest());
+        let (style, author): (String, String) =
+            conn.query_row("SELECT style, author FROM annotations", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((style.as_str(), author.as_str()), ("fill", "reader"));
+        let actions: Option<String> = conn.query_row("SELECT actions_json FROM item_chat", [], |r| r.get(0)).unwrap();
+        assert_eq!(actions, None);
+    }
 }

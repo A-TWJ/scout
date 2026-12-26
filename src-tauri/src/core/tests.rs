@@ -983,6 +983,62 @@ async fn an_answer_with_web_search_keeps_its_sources_and_the_selection() {
     assert!(err.to_string().contains("cannot search the web"), "{err}");
 }
 
+#[tokio::test]
+async fn an_answer_beside_the_open_document_can_point_and_mark() {
+    let (core, _sink) = core();
+    // An answer that ends with what to do on the document, then one that tries the same when
+    // the document is not open.
+    let (url, seen) = serve_replies(vec![
+        r#"{"model": "big", "choices": [{"finish_reason": "stop", "message": {"content":
+            "The result is stated in the fourth section [p. 4]; I highlighted the method.\n\n<document_actions>\n{\"do\":\"show\",\"page\":4,\"quote\":\"the effect holds in all three conditions\"}\n{\"do\":\"highlight\",\"page\":2,\"quote\":\"We measure one thing\",\"until\":\"a commercial reference.\",\"color\":\"green\",\"note\":\"The method.\"}\n{\"do\":\"erase\",\"page\":1,\"quote\":\"everything\"}\n</document_actions>"}}],
+            "usage": {"prompt_tokens": 900, "completion_tokens": 80}}"#,
+        r#"{"model": "big", "choices": [{"finish_reason": "stop", "message": {"content":
+            "It is on page 4.\n<document_actions>\n{\"do\":\"show\",\"page\":4}\n</document_actions>"}}],
+            "usage": {"prompt_tokens": 900, "completion_tokens": 20}}"#,
+    ])
+    .await;
+    let p = ProviderConfig {
+        name: "Local".into(),
+        kind: ProviderKind::OpenaiCompatible,
+        base_url: url,
+        triage_model: "small".into(),
+        deep_model: "big".into(),
+        key_optional: true,
+        ..Default::default()
+    };
+    let p = providers::save(&core, p, None).await.unwrap();
+    providers::set_active(&core, &p.id).await.unwrap();
+    let t = topic_ops::save(&core, Topic { name: "T".into(), ..Default::default() }).await.unwrap().id;
+    let found = vec![new_item("doi:10.1/read", "A paper open in the reader")];
+    let id = core.db.call(move |c| items::insert_new(c, t, &found, 1)).await.unwrap().new[0];
+
+    let beside = AskOptions { view: Some(ReaderView { page: 2, pages: 9 }), ..Default::default() };
+    let chat = super::ask::ask(&core, id, "Where is the result? Highlight the method.", beside).await.unwrap();
+    assert_eq!(chat[1].content, "The result is stated in the fourth section [p. 4]; I highlighted the method.");
+    let kinds: Vec<(&str, Option<u32>)> = chat[1].actions.iter().map(|a| (a.kind.as_str(), a.page)).collect();
+    assert_eq!(kinds, [("show", Some(4)), ("highlight", Some(2))], "what Scout cannot do is dropped");
+    assert_eq!(chat[1].actions[0].quote, "the effect holds in all three conditions");
+    let mark = &chat[1].actions[1];
+    assert_eq!(
+        (mark.until.as_str(), mark.color.as_str(), mark.note.as_str()),
+        ("a commercial reference.", "green", "The method.")
+    );
+    let req = seen.lock().unwrap()[0].clone();
+    assert!(req.contains(r#"<reader_view page=\"2\" pages=\"9\"/>"#), "{req}");
+
+    // Asked where no document is open: the question says nothing of a view, the block never
+    // shows, and nothing is done. The earlier answer goes back with what it did.
+    let chat = super::ask::ask(&core, id, "And where again?", AskOptions::default()).await.unwrap();
+    assert_eq!(chat[3].content, "It is on page 4.");
+    assert!(chat[3].actions.is_empty());
+    let req = seen.lock().unwrap()[1].clone();
+    assert_eq!(req.matches("<reader_view page").count(), 0, "{req}");
+    assert!(req.contains(r#"I highlighted the method.\n\n<document_actions>\n{"#), "{req}");
+    // Stored with the answer, for the reader to see again.
+    let again = super::ask::history(&core, id).await.unwrap();
+    assert_eq!(again[1].actions, chat[1].actions);
+}
+
 /// A provider on a local port that answers like Anthropic, made the active one, and an item to
 /// ask about with web search allowed.
 async fn searching_provider(core: &Arc<Core>, url: &str) -> ItemId {

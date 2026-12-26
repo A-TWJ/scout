@@ -136,15 +136,21 @@ fn markdown_item(out: &mut String, it: &Item) {
     }
 }
 
-/// The reader's own marks on an item: notes on the item first, then highlights page by page,
-/// each quote with the comment under it.
+/// The marks on an item: notes on the item first, then highlights page by page, each quote with
+/// the comment under it. Those the assistant made for the reader say so.
 fn markdown_notes(out: &mut String, notes: &[Annotation]) {
     if notes.is_empty() {
         return;
     }
     out.push_str("**Highlights and notes**\n\n");
     for a in notes {
-        let page = a.page.map(|p| format!(" (p. {p})")).unwrap_or_default();
+        let by = if a.author == "assistant" { "by the assistant" } else { "" };
+        let page = match (a.page, by) {
+            (Some(p), "") => format!(" (p. {p})"),
+            (Some(p), by) => format!(" (p. {p}, {by})"),
+            (None, "") => String::new(),
+            (None, by) => format!(" ({by})"),
+        };
         let quote = a.quote.split_whitespace().collect::<Vec<_>>().join(" ");
         if !quote.is_empty() {
             out.push_str(&format!("> {quote}{page}\n\n"));
@@ -446,6 +452,13 @@ result"
                     ..Default::default()
                 },
                 Annotation { kind: "note".into(), page: Some(7), comment: "Unclear.".into(), ..Default::default() },
+                Annotation {
+                    kind: "highlight".into(),
+                    author: "assistant".into(),
+                    page: Some(9),
+                    quote: "the main result".into(),
+                    ..Default::default()
+                },
             ],
         )]);
         let md = markdown(&sample(), &names(), &notes, "2026-12-11");
@@ -460,6 +473,8 @@ Compare with last year's.
 Check the baseline.
 
 Note (p. 7): Unclear.
+
+> the main result (p. 9, by the assistant)
 
 "
             ),

@@ -4,13 +4,23 @@
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import type { Annotation } from "../../lib/types";
 import { cx } from "../../components/ui";
-import { colorCss, pdfjs, type PdfDoc } from "./pdf";
+import { ArrowBigRight } from "lucide-react";
+import { colorCss, frames, inkCss, pdfjs, type PdfDoc, type Rect } from "./pdf";
 
 export interface PdfPaneHandle {
   /** Brings a page to the top of the view. */
   goToPage: (page: number, smooth?: boolean) => void;
   /** Brings a highlight into view. */
   goToAnnotation: (a: Annotation) => void;
+  /** Brings a place on a page into view: the lines of a passage, or the top of the page. */
+  goToPlace: (page: number, rects: Rect[]) => void;
+}
+
+/** A place the assistant points at for a moment. `key` changes with every pointing. */
+export interface Pointer {
+  page: number;
+  rects: Rect[];
+  key: number;
 }
 
 interface Size {
@@ -30,6 +40,7 @@ export function PdfPane({
   scale,
   annotations,
   flash,
+  pointer,
   onPage,
   onPick,
   onFit,
@@ -42,6 +53,8 @@ export function PdfPane({
   annotations: Annotation[];
   /** A highlight to draw attention to for a moment. */
   flash: number | null;
+  /** A place being pointed at. */
+  pointer: Pointer | null;
   /** The page most of the view shows, as the reader scrolls. */
   onPage: (page: number) => void;
   /** A click on a highlight. */
@@ -103,17 +116,22 @@ export function PdfPane({
 
   const pageEl = (n: number) => scroller.current?.querySelector<HTMLElement>(`[data-page="${n}"]`) ?? null;
 
+  const goToPlace = (page: number, rects: Rect[]) => {
+    const el = pageEl(Math.min(pages, Math.max(1, page)));
+    if (!el || !scroller.current) return;
+    if (rects.length === 0) return scroller.current.scrollTo({ top: el.offsetTop - GAP, behavior: "smooth" });
+    const top = Math.min(...rects.map((r) => r[1]), 1);
+    scroller.current.scrollTo({ top: el.offsetTop + top * el.offsetHeight - scroller.current.clientHeight / 3, behavior: "smooth" });
+  };
   useImperativeHandle(ref, () => ({
     goToPage: (page, smooth = true) => {
       const el = pageEl(Math.min(pages, Math.max(1, page)));
       if (el && scroller.current) scroller.current.scrollTo({ top: el.offsetTop - GAP, behavior: smooth ? "smooth" : "auto" });
     },
     goToAnnotation: (a) => {
-      const el = a.page ? pageEl(a.page) : null;
-      if (!el || !scroller.current) return;
-      const top = Math.min(...a.rects.map((r) => r[1]), 1);
-      scroller.current.scrollTo({ top: el.offsetTop + (a.rects.length ? top * el.offsetHeight : 0) - scroller.current.clientHeight / 3, behavior: "smooth" });
+      if (a.page) goToPlace(a.page, a.rects);
     },
+    goToPlace,
   }));
 
   // Open where the reader left off, once the sheets have their size.
@@ -155,6 +173,7 @@ export function PdfPane({
             draw={near.has(n)}
             marks={annotations.filter((a) => a.page === n && a.kind === "highlight")}
             flash={flash}
+            pointer={pointer?.page === n ? pointer : null}
             onSize={onSize}
             onPick={onPick}
           />
@@ -171,6 +190,7 @@ const PdfPage = memo(function PdfPage({
   draw,
   marks,
   flash,
+  pointer,
   onSize,
   onPick,
 }: {
@@ -181,6 +201,7 @@ const PdfPage = memo(function PdfPage({
   draw: boolean;
   marks: Annotation[];
   flash: number | null;
+  pointer: Pointer | null;
   onSize: (n: number, size: Size) => void;
   onPick: (a: Annotation) => void;
 }) {
@@ -254,17 +275,44 @@ const PdfPage = memo(function PdfPage({
     <div data-page={n} onClick={onClick} style={style} className="relative mx-auto bg-white shadow-card ring-1 ring-black/5">
       <canvas ref={canvas} className="absolute inset-0 h-full w-full" />
       <div className="pointer-events-none absolute inset-0">
-        {marks.flatMap((a) =>
-          a.rects.map(([x, y, w, h], i) => (
-            <div
-              key={`${a.id}-${i}`}
-              className={cx("absolute rounded-[2px] mix-blend-multiply", flash === a.id && "animate-pulse ring-2 ring-black/40")}
-              style={{ left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`, background: colorCss(a.color), opacity: 0.45 }}
-            />
-          )),
-        )}
+        {marks.flatMap((a) => {
+          const lit = flash === a.id && "animate-pulse ring-2 ring-black/40";
+          // A frame goes around the passage with a little room; the other two follow its lines.
+          if (a.style === "box") {
+            return frames(a.rects).map(([x, y, w, h], i) => (
+              <div
+                key={`${a.id}-${i}`}
+                data-mark="box"
+                className={cx("absolute rounded-[3px] border-2", lit)}
+                style={{ left: `calc(${x * 100}% - 4px)`, top: `calc(${y * 100}% - 3px)`, width: `calc(${w * 100}% + 8px)`, height: `calc(${h * 100}% + 6px)`, borderColor: inkCss(a.color) }}
+              />
+            ));
+          }
+          return a.rects.map(([x, y, w, h], i) => {
+            const at = { left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` };
+            return a.style === "underline" ? (
+              <div key={`${a.id}-${i}`} data-mark="underline" className={cx("absolute border-b-2", lit)} style={{ ...at, borderColor: inkCss(a.color) }} />
+            ) : (
+              <div key={`${a.id}-${i}`} data-mark="fill" className={cx("absolute rounded-[2px] mix-blend-multiply", lit)} style={{ ...at, background: colorCss(a.color), opacity: 0.45 }} />
+            );
+          });
+        })}
       </div>
       <div ref={text} className="textLayer" />
+      {pointer && (
+        <div className="pointer-events-none absolute inset-0 z-10">
+          {frames(pointer.rects).map(([x, y, w, h], i) => (
+            <div
+              key={`${pointer.key}-${i}`}
+              data-pointer
+              className="reader-pointer absolute rounded-[4px]"
+              style={{ left: `calc(${x * 100}% - 5px)`, top: `calc(${y * 100}% - 4px)`, width: `calc(${w * 100}% + 10px)`, height: `calc(${h * 100}% + 8px)` }}
+            >
+              {i === 0 && <ArrowBigRight size={22} className="reader-pointer-arrow absolute right-full top-0 mr-1.5" />}
+            </div>
+          ))}
+        </div>
+      )}
       {failed && <div className="absolute inset-0 flex items-center justify-center text-[12.5px] text-neutral-500">Page {n} could not be drawn.</div>}
     </div>
   );

@@ -1,10 +1,18 @@
-// The reader's highlights and notes on the open document, in reading order.
+// The highlights and notes on the open document, in reading order: the reader's own, and those
+// the assistant made for them, which say so.
 
-import { MessageSquarePlus, StickyNote, Trash2 } from "lucide-react";
+import { Highlighter, MessageSquarePlus, Sparkles, Square, StickyNote, Trash2, Underline } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button, Textarea, Tip, cx } from "../../components/ui";
-import type { Annotation, HighlightColor } from "../../lib/types";
+import type { Annotation, HighlightColor, MarkStyle } from "../../lib/types";
 import { HIGHLIGHT_COLORS, colorCss } from "./pdf";
+
+type Patch = { color?: HighlightColor; style?: MarkStyle; comment?: string };
+const STYLES: { style: MarkStyle; label: string; icon: typeof Square }[] = [
+  { style: "fill", label: "Highlight", icon: Highlighter },
+  { style: "underline", label: "Underline", icon: Underline },
+  { style: "box", label: "Box", icon: Square },
+];
 
 export function NotesPanel({
   annotations,
@@ -24,7 +32,7 @@ export function NotesPanel({
   /** The page being read: a new note goes on it. */
   page: number;
   onGo: (a: Annotation) => void;
-  onChange: (a: Annotation, patch: { color?: HighlightColor; comment?: string }) => void;
+  onChange: (a: Annotation, patch: Patch) => void;
   onDelete: (a: Annotation) => void;
   onAddNote: (page: number | null) => void;
   /** A note being written, on a page or on the paper as a whole. */
@@ -88,7 +96,7 @@ function Card({
   a: Annotation;
   focused: boolean;
   onGo: (a: Annotation) => void;
-  onChange: (a: Annotation, patch: { color?: HighlightColor; comment?: string }) => void;
+  onChange: (a: Annotation, patch: Patch) => void;
   onDelete: (a: Annotation) => void;
   onAsk: (a: Annotation) => void;
 }) {
@@ -129,6 +137,22 @@ function Card({
               />
             ))}
           </span>
+        )}
+        {highlight && (
+          <span className="ml-1 flex items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+            {STYLES.map((s) => (
+              <button key={s.style} aria-label={s.label} title={s.label} aria-pressed={a.style === s.style} onClick={() => onChange(a, { style: s.style })} className={cx("rounded p-0.5", a.style === s.style ? "text-fg" : "text-faint hover:text-fg")}>
+                <s.icon size={12} />
+              </button>
+            ))}
+          </span>
+        )}
+        {a.author === "assistant" && (
+          <Tip label="The assistant made this because you asked it to">
+            <span data-by-assistant className="ml-1 flex items-center gap-1 text-faint">
+              <Sparkles size={11} /> Assistant
+            </span>
+          </Tip>
         )}
         <span className="flex-1" />
         {a.quote && (

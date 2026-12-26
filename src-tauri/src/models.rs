@@ -605,7 +605,8 @@ pub struct ReaderDoc {
     pub bytes: u64,
 }
 
-/// A highlight or note the reader made on an item's document.
+/// A highlight or note on an item's document: the reader's own, or one the assistant made
+/// because the reader asked it to.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Annotation {
@@ -616,6 +617,11 @@ pub struct Annotation {
     pub kind: String,
     /// "yellow" | "green" | "blue" | "pink" | "purple"
     pub color: String,
+    /// How a highlight is drawn: "fill" (colour over the text) | "underline" | "box" (a frame
+    /// around the passage).
+    pub style: String,
+    /// "reader" | "assistant"
+    pub author: String,
     /// 1-based. None for a note on the item as a whole.
     pub page: Option<u32>,
     /// The highlighted text.
@@ -627,7 +633,7 @@ pub struct Annotation {
     pub rects: Vec<[f64; 4]>,
     /// Markdown.
     pub comment: String,
-    /// The answer it was saved from, when it was.
+    /// The answer it was saved from or, for the assistant's, the answer that made it.
     pub chat_id: Option<i64>,
     /// Unix seconds.
     pub created_at: i64,
@@ -655,12 +661,45 @@ pub struct LookupSource {
     pub url: String,
 }
 
+/// Where the reader is in the document they have open beside the conversation.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReaderView {
+    /// The page on screen, 1-based.
+    pub page: u32,
+    /// Pages in the document.
+    pub pages: u32,
+}
+
+/// Something the assistant does on the open document with an answer: point at a place, or mark
+/// a passage because the reader asked for it. Scout's reader finds the passage by its words.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DocAction {
+    /// "show" (go there and point at it; marks nothing) | "highlight" | "underline" | "box" |
+    /// "note"
+    pub kind: String,
+    /// 1-based.
+    pub page: Option<u32>,
+    /// The words of the passage, as the document has them. Empty: the page as a whole.
+    pub quote: String,
+    /// For a long passage of which `quote` is only the start: its last words.
+    pub until: String,
+    /// For marks: "yellow" | "green" | "blue" | "pink" | "purple"
+    pub color: String,
+    /// A note kept with the mark.
+    pub note: String,
+}
+
 /// What goes with a question beyond its text. Everything here is the reader's choice for this
 /// one question: nothing is looked up online unless it says so.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AskOptions {
     pub context: Option<AskContext>,
+    /// Set when the question is asked beside the open document: only then may the answer act
+    /// on it.
+    pub view: Option<ReaderView>,
     /// Search terms to look up in OpenAlex before answering (needs the setting to be on).
     pub lookups: Vec<String>,
     /// Let the AI provider search the web for this answer (needs the setting to be on).
@@ -683,6 +722,8 @@ pub struct ChatMessage {
     pub context: Option<AskContext>,
     /// On answers, what was looked up online for it. Empty for an answer from the item alone.
     pub sources: Vec<LookupSource>,
+    /// On answers, what the assistant did on the open document with it.
+    pub actions: Vec<DocAction>,
     /// Unix seconds.
     pub created_at: i64,
 }
@@ -710,6 +751,8 @@ pub struct ItemAnswer {
     pub usage: Usage,
     /// What the provider's web search read for the answer.
     pub web_sources: Vec<LookupSource>,
+    /// What to do on the open document with the answer.
+    pub actions: Vec<DocAction>,
 }
 
 // ------------------------------------------------------------------ AI providers

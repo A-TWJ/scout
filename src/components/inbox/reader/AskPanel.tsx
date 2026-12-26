@@ -8,12 +8,12 @@
 // setting on first (Settings → AI providers), start off each time, and say what is sent.
 
 import { ChevronRight, Globe, GraduationCap, MessageSquare, SendHorizontal, StickyNote, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useAiReady } from "../../../hooks/useAiReady";
 import { api, errMsg } from "../../../lib/api";
 import { useApp } from "../../../lib/store";
-import type { AskContext, ChatMessage, Item, LookupSource, ProviderConfig } from "../../../lib/types";
+import type { AskContext, ChatMessage, Item, LookupSource, ProviderConfig, ReaderView } from "../../../lib/types";
 import { Button, Input, Spinner, Textarea, Tip, cx } from "../../ui";
 import { openLink } from "../actions";
 import { Markdown } from "./AnalysisBody";
@@ -45,6 +45,9 @@ export function AskPanel({
   onPage,
   onSaveNote,
   onBusy,
+  view = null,
+  onAnswer,
+  renderActions,
 }: {
   item: Item;
   costHint: string | null;
@@ -59,6 +62,13 @@ export function AskPanel({
   onSaveNote?: (message: ChatMessage, question: ChatMessage | null) => void;
   /** Told while a question is being answered, for a place that shows it when the panel is hidden. */
   onBusy?: (busy: boolean) => void;
+  /** Where the reader is in the document open beside the panel. With it, an answer may act on
+   *  the document: point at a place, make the marks the reader asked for. */
+  view?: ReaderView | null;
+  /** A new answer that acts on the document, for the place that has the document to do it. */
+  onAnswer?: (message: ChatMessage) => void;
+  /** What an answer did on the document, shown under it. */
+  renderActions?: (message: ChatMessage) => ReactNode;
 }) {
   const ai = useAiReady();
   const settings = useApp((s) => s.settings);
@@ -126,9 +136,12 @@ export function AskPanel({
     setPending({ question, context: ctx, note });
     setPlan(null);
     try {
-      setMessages(await api.askItem(item.id, question, { context: ctx, lookups, webSearch: web && mayWeb && canWeb }));
+      const list = await api.askItem(item.id, question, { context: ctx, lookups, webSearch: web && mayWeb && canWeb, view });
+      setMessages(list);
       // Not a passage picked while the answer was on its way: that one is for the next question.
       if (latestContext.current === ctx) onClearContext?.();
+      const last = list[list.length - 1];
+      if (last?.role === "assistant" && last.actions?.length) onAnswer?.(last);
     } catch (e) {
       toast.error(`Couldn't answer: ${errMsg(e)}`);
       setDraft((d) => d || question);
@@ -190,11 +203,18 @@ export function AskPanel({
         <p className="mb-3 text-[12.5px] leading-relaxed text-muted">
           Ask a question and get an answer grounded in this item's {hasDoc ? "full text" : "abstract and metadata"}. The answer says when the {hasDoc ? "document" : "item"} doesn't
           cover it{panel ? ", and cites the pages it comes from" : ""}.
+          {view && " You can also ask to be shown where something is, or to have passages highlighted, underlined, boxed or noted for you."}
         </p>
       )}
       <div className="space-y-4">
         {messages.map((m, i) => (
-          <Message key={m.id} message={m} onPage={onPage} onSaveNote={onSaveNote ? () => onSaveNote(m, messages[i - 1]?.role === "user" ? messages[i - 1] : null) : undefined} />
+          <Message
+            key={m.id}
+            message={m}
+            onPage={onPage}
+            onSaveNote={onSaveNote ? () => onSaveNote(m, messages[i - 1]?.role === "user" ? messages[i - 1] : null) : undefined}
+            actions={m.role === "assistant" && m.actions?.length ? renderActions?.(m) : undefined}
+          />
         ))}
         {(pending != null || planning) && (
           <>
@@ -394,7 +414,7 @@ function LookupPlan({ plan, onChange, onSearch, onCancel }: { plan: Plan; onChan
 /** "[p. 12]" and "[pp. 3-5]" in an answer become links to the page. */
 const pageLinks = (text: string) => text.replace(/\[(pp?\.\s*(\d+)(?:\s*[-–,]\s*\d+)*)\](?!\()/g, (_all, label: string, first: string) => `[${label}](#page-${first})`);
 
-function Message({ message: m, onPage, onSaveNote }: { message: ChatMessage; onPage?: (page: number) => void; onSaveNote?: () => void }) {
+function Message({ message: m, onPage, onSaveNote, actions }: { message: ChatMessage; onPage?: (page: number) => void; onSaveNote?: () => void; actions?: ReactNode }) {
   if (m.role === "user") {
     return (
       <div className="flex flex-col items-end gap-1">
@@ -413,6 +433,7 @@ function Message({ message: m, onPage, onSaveNote }: { message: ChatMessage; onP
   return (
     <div className="group/answer">
       <Markdown onPage={onPage}>{onPage ? pageLinks(m.content) : m.content}</Markdown>
+      {actions}
       {sources.length > 0 && <Sources sources={sources} />}
       <div className="mt-1 flex items-center gap-2 text-[11.5px]">
         {m.basedOn && SOURCE_LABEL[m.basedOn] && <span className={m.basedOn === "abstract" ? "text-warn" : "text-faint"}>{SOURCE_LABEL[m.basedOn]}</span>}

@@ -133,7 +133,11 @@ export interface TopicBriefing {
 /** One message of the conversation about an item ("Ask about this"). */
 export type HighlightColor = "yellow" | "green" | "blue" | "pink" | "purple";
 
-/** A highlight or note the reader made on an item's document (models.rs Annotation). */
+/** How a highlight is drawn: colour over the text, a line under it, or a frame around it. */
+export type MarkStyle = "fill" | "underline" | "box";
+
+/** A highlight or note on an item's document: the reader's own, or one the assistant made
+ *  because the reader asked it to (models.rs Annotation). */
 export interface Annotation {
   /** 0 for one that has not been saved yet. */
   id: number;
@@ -141,6 +145,8 @@ export interface Annotation {
   /** "highlight": a passage on a page. "note": free text, on a page or on the item. */
   kind: "highlight" | "note";
   color: HighlightColor;
+  style: MarkStyle;
+  author: "reader" | "assistant";
   /** 1-based; null for a note on the item as a whole. */
   page: number | null;
   quote: string;
@@ -150,6 +156,7 @@ export interface Annotation {
   rects: [number, number, number, number][];
   /** Markdown. */
   comment: string;
+  /** The answer it was saved from or, for the assistant's, the answer that made it. */
   chatId: number | null;
   createdAt: number;
   updatedAt: number;
@@ -170,9 +177,32 @@ export interface LookupSource {
   url: string;
 }
 
+/** Where the reader is in the document they have open beside the conversation. */
+export interface ReaderView {
+  page: number;
+  pages: number;
+}
+
+/** Something the assistant does on the open document with an answer (models.rs DocAction).
+ *  The reader finds the passage by its words. */
+export interface DocAction {
+  /** "show": go there and point at it, marking nothing. The others mark or note the passage. */
+  kind: "show" | "highlight" | "underline" | "box" | "note";
+  page: number | null;
+  /** The words of the passage. Empty: the page as a whole. */
+  quote: string;
+  /** For a long passage of which `quote` is the start: its last words. */
+  until: string;
+  /** For marks; "" for the usual yellow. */
+  color: HighlightColor | "";
+  note: string;
+}
+
 /** What goes with one question. Nothing is looked up online unless it says so. */
 export interface AskOptions {
   context?: AskContext | null;
+  /** Set when the question is asked beside the open document: only then may the answer act on it. */
+  view?: ReaderView | null;
   /** Search terms to look up in OpenAlex first (needs the setting to be on). */
   lookups?: string[];
   /** Let the AI provider search the web for this answer (needs the setting to be on). */
@@ -197,6 +227,8 @@ export interface ChatMessage {
   context?: AskContext | null;
   /** On answers, what was looked up online for it. */
   sources?: LookupSource[];
+  /** On answers, what the assistant did on the open document with it. */
+  actions?: DocAction[];
   createdAt: number;
 }
 

@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Web search by your AI provider**: adds a second switch. With it on, the provider may run up to three web searches for an answer (Anthropic's API only; about $0.01 a search).
 
   Each switch in Ask starts off for every item. An answer that used the network says so and lists the searches and the pages it read; every search is written to the activity log.
+- **The assistant can show and mark things in the document.** Beside the open PDF, ask "Where do they describe the test setup?" and the reader goes to the place and points at it. Ask it to highlight, underline, box or note passages ("Highlight the main result", "Mark the claims in green and the caveats in pink") and it does, only when you ask. Each answer lists what it did, a click away from its place; its marks are labelled **Assistant** in your notes and in the Markdown export, and **Undo** under the answer removes them together. A passage Scout cannot find in the document is reported, not marked somewhere else. Works with every AI provider.
+- A highlight can be drawn as an **underline** or a **box** instead of colour over the text: change it in the **Notes** tab.
 
 ### Changed
 

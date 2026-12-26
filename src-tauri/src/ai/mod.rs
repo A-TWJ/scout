@@ -16,6 +16,7 @@
 //! Errors are `AiError`s wrapped in `anyhow`, with user-facing messages
 //! ("Invalid API key", "Model not found: x", "Rate limited: ...").
 
+mod actions;
 mod anthropic;
 mod briefing;
 mod call;
@@ -42,7 +43,7 @@ pub use topic_gen::default_source;
 
 use crate::models::{
     Analysis, AskContext, ChatMessage, FeedbackExample, Item, ItemAnswer, LookupSource, Paper, ProviderConfig,
-    ProviderKind, SourceInfo, Topic, TopicSuggestion, Triage, Usage,
+    ProviderKind, ReaderView, SourceInfo, Topic, TopicSuggestion, Triage, Usage,
 };
 use call::{call_chat, call_tool, is_local, provider_name, ChatCall, ChatOutput, Effort, ToolCall};
 use pdf::Document;
@@ -202,6 +203,9 @@ pub struct AskExtra<'a> {
     pub lookups: &'a [(String, Vec<Paper>)],
     /// Web searches the provider may run for the answer (0: none).
     pub web_search: u32,
+    /// Where the reader is in the document, when they have it open beside the conversation:
+    /// only then may the answer act on it.
+    pub view: Option<ReaderView>,
 }
 
 /// Web searches one answer may run.
@@ -272,7 +276,7 @@ pub async fn ask(
         context,
         pdf: None,
         history: history.clone(),
-        question: prompts::ask_question(question, extra.context, extra.lookups),
+        question: prompts::ask_question(question, extra.context, extra.lookups, extra.view),
         max_tokens: if local { 2000 } else { 4000 },
         effort: Effort::Medium,
         timeout: c.timeout(300),
@@ -284,7 +288,7 @@ pub async fn ask(
         let call =
             ChatCall { pdf: Some(bytes), ..base_call(prompts::ask_context(item, &DocBody::NativePdf, analysis)) };
         match call_chat(c, &call).await {
-            Ok(out) => return Ok(answer(c, out, "full-document")),
+            Ok(out) => return Ok(answer(c, out, "full-document", extra.view.is_some())),
             Err(AiError::BadRequest(_) | AiError::TooLarge(_)) => {}
             Err(e) => return Err(e.into()),
         }
@@ -294,11 +298,24 @@ pub async fn ask(
         None => (prompts::ask_context(item, &DocBody::AbstractOnly, analysis), "abstract"),
     };
     let out = call_chat(c, &base_call(context)).await?;
-    Ok(answer(c, out, based_on))
+    Ok(answer(c, out, based_on, extra.view.is_some()))
 }
 
-fn answer(c: &AiClient, out: ChatOutput, based_on: &str) -> ItemAnswer {
+/// `acts`: the document is open beside the conversation, so the answer may act on it. A block
+/// of actions is taken out of the text either way.
+fn answer(c: &AiClient, out: ChatOutput, based_on: &str, acts: bool) -> ItemAnswer {
     let usage = out.usage(c);
+    let (said, mut actions) = actions::split(&out.text);
+    if !acts {
+        actions.clear();
+    }
+    // An answer that only acted still says so.
+    let said = match (said.is_empty(), actions.iter().any(|a| a.kind != "show")) {
+        (false, _) => said,
+        (true, true) => "Marked on the document.".to_string(),
+        (true, false) if !actions.is_empty() => "Here it is.".to_string(),
+        (true, false) => "The answer was empty.".to_string(),
+    };
     let web_sources = out
         .web
         .iter()
@@ -310,13 +327,13 @@ fn answer(c: &AiClient, out: ChatOutput, based_on: &str) -> ItemAnswer {
         })
         .collect();
     let text = if out.truncated {
-        format!("{}\n\n*[The answer was cut off at the length limit.]*", out.text)
+        format!("{said}\n\n*[The answer was cut off at the length limit.]*")
     } else if out.paused {
-        format!("{}\n\n*[The provider stopped before the answer was finished.]*", out.text)
+        format!("{said}\n\n*[The provider stopped before the answer was finished.]*")
     } else {
-        out.text
+        said
     };
-    ItemAnswer { text, based_on: based_on.to_string(), usage, web_sources }
+    ItemAnswer { text, based_on: based_on.to_string(), usage, web_sources, actions }
 }
 
 fn finish(c: &AiClient, out: &call::ToolOutput, kind: &str, based_on: &str) -> Result<Analysis> {
@@ -495,9 +512,26 @@ mod tests {
             web: vec![],
             web_searches: 0,
         };
-        let a = answer(&c, out(false), "abstract");
+        let a = answer(&c, out(false), "abstract", false);
         assert_eq!((a.text.as_str(), a.based_on.as_str(), a.usage.output_tokens), ("Partly.", "abstract", 2));
-        assert!(answer(&c, out(true), "abstract").text.ends_with("cut off at the length limit.]*"));
+        assert!(answer(&c, out(true), "abstract", false).text.ends_with("cut off at the length limit.]*"));
+    }
+
+    #[test]
+    fn an_answer_that_only_acts_still_says_something() {
+        let c = client(default_providers().remove(0));
+        let only = |block: &str, truncated| ChatOutput {
+            text: format!("<document_actions>\n{block}\n</document_actions>"),
+            truncated,
+            ..call::chat_output("x".into(), None, "m".into(), 1, 2, Default::default()).unwrap()
+        };
+        let shown = answer(&c, only(r#"{"do":"show","page":3}"#, false), "full-document", true);
+        assert_eq!((shown.text.as_str(), shown.actions.len()), ("Here it is.", 1));
+        let marked = answer(&c, only(r#"{"do":"box","page":3,"quote":"Table 2"}"#, true), "full-document", true);
+        assert!(marked.text.starts_with("Marked on the document.\n\n*[The answer was cut off"), "{}", marked.text);
+        // With no document open, nothing is done and the block still never shows.
+        let closed = answer(&c, only(r#"{"do":"show","page":3}"#, false), "abstract", false);
+        assert_eq!((closed.text.as_str(), closed.actions.len()), ("The answer was empty.", 0));
     }
 
     #[test]

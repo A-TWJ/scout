@@ -7,8 +7,8 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::{Annotation, ItemId};
 
-const COLS: &str =
-    "id, item_id, kind, color, page, quote, prefix, suffix, rects_json, comment, chat_id, created_at, updated_at";
+const COLS: &str = "id, item_id, kind, color, page, quote, prefix, suffix, rects_json, comment, chat_id, created_at, \
+                    updated_at, style, author";
 
 /// Longest quote and comment kept, in characters. A selection across many pages is cut.
 pub const MAX_QUOTE_CHARS: usize = 8_000;
@@ -32,6 +32,8 @@ fn from_row(r: &Row) -> rusqlite::Result<Annotation> {
         chat_id: r.get(10)?,
         created_at: r.get(11)?,
         updated_at: r.get(12)?,
+        style: r.get(13)?,
+        author: r.get(14)?,
     })
 }
 
@@ -52,6 +54,12 @@ fn clean(mut a: Annotation) -> Result<Annotation> {
     };
     if !matches!(a.color.as_str(), "yellow" | "green" | "blue" | "pink" | "purple") {
         a.color = "yellow".into();
+    }
+    if !matches!(a.style.as_str(), "fill" | "underline" | "box") {
+        a.style = "fill".into();
+    }
+    if a.author != "assistant" {
+        a.author = "reader".into();
     }
     a.page = a.page.filter(|p| *p > 0);
     a.quote = clip(&a.quote, MAX_QUOTE_CHARS);
@@ -100,15 +108,16 @@ pub fn get(c: &Connection, id: i64) -> Result<Option<Annotation>> {
     Ok(c.query_row(&format!("SELECT {COLS} FROM annotations WHERE id = ?1"), [id], from_row).optional()?)
 }
 
-/// Adds an annotation (id 0), or changes the colour and comment of one that exists: where a
-/// highlight is and what it quotes never change.
+/// Adds an annotation (id 0), or changes the colour, the way it is drawn and the comment of one
+/// that exists: where a highlight is, what it quotes and who made it never change.
 pub fn save(c: &Connection, a: Annotation, now: i64) -> Result<Annotation> {
     if a.id != 0 {
         let old = get(c, a.id)?.ok_or_else(|| anyhow!("That highlight or note is gone."))?;
-        let a = clean(Annotation { color: a.color, comment: a.comment, ..old })?;
+        let a = clean(Annotation { color: a.color, style: a.style, comment: a.comment, ..old })?;
         c.execute(
-            "UPDATE annotations SET color = ?2, comment = ?3, search_text = ?4, updated_at = ?5 WHERE id = ?1",
-            params![a.id, a.color, a.comment, search_text(&a), now],
+            "UPDATE annotations SET color = ?2, comment = ?3, search_text = ?4, updated_at = ?5, style = ?6
+             WHERE id = ?1",
+            params![a.id, a.color, a.comment, search_text(&a), now, a.style],
         )?;
         return Ok(Annotation { updated_at: now, ..a });
     }
@@ -122,8 +131,8 @@ pub fn save(c: &Connection, a: Annotation, now: i64) -> Result<Annotation> {
     }
     c.execute(
         "INSERT INTO annotations (item_id, kind, color, page, quote, prefix, suffix, rects_json, comment, chat_id,
-                                  created_at, updated_at, search_text)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12)",
+                                  created_at, updated_at, search_text, style, author)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14)",
         params![
             a.item_id,
             a.kind,
@@ -136,7 +145,9 @@ pub fn save(c: &Connection, a: Annotation, now: i64) -> Result<Annotation> {
             a.comment,
             a.chat_id,
             now,
-            search_text(&a)
+            search_text(&a),
+            a.style,
+            a.author
         ],
     )?;
     Ok(Annotation { id: c.last_insert_rowid(), created_at: now, updated_at: now, ..a })
@@ -201,10 +212,13 @@ mod tests {
         let order: Vec<i64> = db.with(|c| list(c, item)).unwrap().iter().map(|a| a.id).collect();
         assert_eq!(order, [note.id, high.id, low.id, late.id]);
 
-        // Only the colour and the comment of an existing one change.
+        // Only the colour, the way it is drawn and the comment of an existing one change.
+        assert_eq!((high.style.as_str(), high.author.as_str()), ("fill", "reader"));
         let changed = save(Annotation {
             id: high.id,
             color: "pink".into(),
+            style: "underline".into(),
+            author: "assistant".into(),
             comment: "why?".into(),
             quote: "other".into(),
             page: Some(9),
@@ -214,6 +228,19 @@ mod tests {
             (changed.color.as_str(), changed.comment.as_str(), changed.quote.as_str(), changed.page),
             ("pink", "why?", "high on page one", Some(1))
         );
+        assert_eq!((changed.style.as_str(), changed.author.as_str()), ("underline", "reader"));
+        let kept = db.with(|c| get(c, high.id)).unwrap().unwrap();
+        assert_eq!((kept.style.as_str(), kept.author.as_str()), ("underline", "reader"));
+
+        // The assistant's marks say whose they are, and may be drawn as a frame.
+        let boxed = save(Annotation {
+            style: "box".into(),
+            author: "assistant".into(),
+            ..highlight(item, 4, 0.5, "the main result")
+        });
+        let boxed = db.with(|c| get(c, boxed.id)).unwrap().unwrap();
+        assert_eq!((boxed.style.as_str(), boxed.author.as_str()), ("box", "assistant"));
+        db.with(|c| delete(c, boxed.id)).unwrap();
         assert_eq!(db.with(|c| for_items(c, &[item, 999])).unwrap()[&item].len(), 4);
 
         assert_eq!(db.with(|c| delete(c, low.id)).unwrap(), Some(item));
@@ -238,11 +265,14 @@ mod tests {
         assert!(try_save(Annotation { item_id: item, kind: "drawing".into(), ..Default::default() }).is_err());
         let odd = Annotation {
             color: "#ff0000".into(),
+            style: "scribble".into(),
+            author: "someone".into(),
             rects: vec![[0.1, 0.1, 0.2, 0.02], [5.0, 0.1, 0.2, 0.02], [0.1, 0.1, 0.0, 0.02]],
             ..highlight(item, 2, 0.1, "q")
         };
         let saved = try_save(odd).unwrap();
         assert_eq!((saved.color.as_str(), saved.rects.len()), ("yellow", 1));
+        assert_eq!((saved.style.as_str(), saved.author.as_str()), ("fill", "reader"));
     }
 
     #[test]
