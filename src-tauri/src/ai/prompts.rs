@@ -376,8 +376,9 @@ pub fn ask_system(topic: &Topic) -> String {
          \"color\" is yellow (the default), green, blue, pink or purple; use different colours when the reader \
          asks you to tell things apart. Scout finds the passage by these words, so a quote that is not in the \
          document does nothing. Write the answer itself before the block and say in it what you marked or \
-         where the place is: the reader does not see the block. Without a <reader_view> line, never write \
-         such a block.\n\
+         where the place is: the reader does not see the block. An earlier answer in this conversation may \
+         say that you cannot open pages or mark the document: with a <reader_view> line you can. Without a \
+         <reader_view> line, never write such a block.\n\
          - When only the abstract is available, say so whenever that limits the answer.\n\
          - Be direct and concise, written for this reader. Answer in Markdown; use lists or a small table only \
          when they help.\n\
