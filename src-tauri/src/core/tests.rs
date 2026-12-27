@@ -35,6 +35,19 @@ fn core() -> (Arc<Core>, Arc<RecSink>) {
 }
 
 #[tokio::test]
+async fn no_page_is_read_from_a_wrong_image() {
+    let (core, _) = core();
+    assert_eq!(super::ocr::state(&core).download_bytes, 12_212_656);
+    let refuse = |page, w, h, len: usize| {
+        let core = core.clone();
+        async move { super::ocr::recognize(&core, 1, page, w, h, vec![255; len]).await.unwrap_err().to_string() }
+    };
+    assert_eq!(refuse(0, 10, 10, 100).await, "That is no page image.");
+    assert_eq!(refuse(1, 10, 9000, 100).await, "That is no page image.");
+    assert_eq!(refuse(1, 10, 10, 99).await, "The page image is not the size it says.");
+}
+
+#[tokio::test]
 async fn providers_keys_are_flags_only() {
     let (core, _) = core();
     let p = ProviderConfig { name: "My Local".into(), key_optional: false, ..Default::default() };
@@ -1037,6 +1050,43 @@ async fn an_answer_beside_the_open_document_can_point_and_mark() {
     // Stored with the answer, for the reader to see again.
     let again = super::ask::history(&core, id).await.unwrap();
     assert_eq!(again[1].actions, chat[1].actions);
+}
+
+#[tokio::test]
+async fn a_question_about_a_scan_is_answered_from_what_scout_read_of_it() {
+    let (core, _sink) = core();
+    let reply = r#"{"model": "big", "choices": [{"finish_reason": "stop", "message": {"content": "It holds [p. 2]."}}],
+        "usage": {"prompt_tokens": 900, "completion_tokens": 20}}"#;
+    let (url, seen) = serve_replies(vec![reply, reply]).await;
+    let p = ProviderConfig {
+        name: "Local".into(),
+        kind: ProviderKind::OpenaiCompatible,
+        base_url: url,
+        triage_model: "small".into(),
+        deep_model: "big".into(),
+        key_optional: true,
+        ..Default::default()
+    };
+    let p = providers::save(&core, p, None).await.unwrap();
+    providers::set_active(&core, &p.id).await.unwrap();
+    let t = topic_ops::save(&core, Topic { name: "T".into(), ..Default::default() }).await.unwrap().id;
+    let found = vec![new_item("file:scan", "A scanned paper")];
+    let id = core.db.call(move |c| items::insert_new(c, t, &found, 1)).await.unwrap().new[0];
+
+    // Nothing read of it yet: there is only the abstract to go by.
+    let chat = super::ask::ask(&core, id, "Does the effect hold?", AskOptions::default()).await.unwrap();
+    assert_eq!(chat[1].based_on.as_deref(), Some("abstract"));
+
+    // Its second page was read: that is the document's text now, page by page.
+    let word = |text: &str| PageWord { text: text.into(), x: 0.1, y: 0.1, w: 0.1, h: 0.02 };
+    let line: Vec<PageWord> = "The effect holds in all three conditions tested here".split(' ').map(word).collect();
+    let page = PageText { page: 2, lines: vec![line; 6] };
+    core.db.call(move |c| super::db::page_text::save(c, id, &page, 1)).await.unwrap();
+    let chat = super::ask::ask(&core, id, "Does the effect hold?", AskOptions::default()).await.unwrap();
+    assert_eq!(chat[3].based_on.as_deref(), Some("recognised-text"));
+    let requests = seen.lock().unwrap();
+    assert!(!requests[0].contains(r#"<page n=\"2\">"#), "{}", requests[0]);
+    assert!(requests[1].contains(r#"<page n=\"2\">\nThe effect holds in all three conditions tested here\nThe"#));
 }
 
 /// A provider on a local port that answers like Anthropic, made the active one, and an item to

@@ -123,7 +123,10 @@ pub async fn analyze_one(
             }
             Err(e) => {
                 core.warn(Some(topic.id), format!("Document download failed, analyzing the abstract: {e:#}"));
-                doc_note = Some(format!("the PDF could not be downloaded ({e:#})"));
+                doc_note = Some(match e.downcast_ref::<crate::sources::NeedsBrowser>() {
+                    Some(site) => site.to_string(),
+                    None => format!("the PDF could not be downloaded ({e:#})"),
+                });
                 None
             }
         }

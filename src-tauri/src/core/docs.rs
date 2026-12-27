@@ -7,9 +7,9 @@ use std::time::Duration;
 use anyhow::{anyhow, Context, Result};
 
 use super::app::Core;
-use super::db::items;
+use super::db::{items, topics};
 use super::paths::sanitize;
-use crate::models::{Item, Topic};
+use crate::models::{Item, ItemId, Topic};
 use crate::sources::{self, WorkRef};
 
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(180);
@@ -46,6 +46,83 @@ async fn open_access_links(core: &Arc<Core>, topic: &Topic, item: &Item) -> Vec<
     }
 }
 
+/// The PDF link an item has, if any.
+fn stored_link(item: &Item) -> Option<String> {
+    item.pdf_url.as_deref().map(str::trim).filter(|u| !u.is_empty()).map(str::to_string)
+}
+
+/// The link an item's PDF is downloaded from: its own or, for an item stored without one (an
+/// older scan, a feed that gives none), the one that follows from its page, or from the page
+/// of another source that reported it.
+fn pdf_link(item: &Item) -> Option<String> {
+    stored_link(item).or_else(|| {
+        let pages = std::iter::once(item.url.as_str()).chain(item.also_on.iter().map(|c| c.url.as_str()));
+        pages.filter_map(sources::pdf_url_for).next()
+    })
+}
+
+/// The name an item's document is kept under, without its extension.
+fn stem_of(item: &Item) -> String {
+    sanitize(&item.external_id, 80)
+}
+
+/// An item's PDF for something else to fetch (a browser window, for a site that answers only
+/// browsers): where it is, the item's own page, and the folder and name it is kept under.
+pub struct Wanted {
+    pub item: Item,
+    pub url: String,
+    pub folder: PathBuf,
+    pub stem: String,
+}
+
+pub async fn wanted(core: &Arc<Core>, id: ItemId) -> Result<Wanted> {
+    let item = core.db.call(move |c| items::require(c, id)).await?;
+    let tid = item.topic_id;
+    let topic = core.db.call(move |c| topics::require(c, tid)).await?;
+    let url = pdf_link(&item).ok_or_else(|| anyhow!("This item has no PDF link."))?;
+    Ok(Wanted { folder: core.topic_docs_dir(&topic), stem: stem_of(&item), url, item })
+}
+
+/// Takes a file fetched for an item as its document, if it is a PDF of a size Scout keeps.
+/// The file is moved into place; one that is refused is deleted.
+pub async fn adopt(core: &Arc<Core>, wanted: &Wanted, file: &Path) -> Result<PathBuf> {
+    let checked = async {
+        use tokio::io::AsyncReadExt;
+        let mut head = [0u8; 1024];
+        let mut f = tokio::fs::File::open(file).await.context("nothing was fetched")?;
+        let n = f.read(&mut head).await?;
+        if !sources::looks_like_pdf(&head[..n]) {
+            return Err(anyhow!("What came from {} is not a PDF.", wanted.url));
+        }
+        if f.metadata().await?.len() as usize > sources::MAX_DOC_BYTES {
+            return Err(anyhow!("The document is larger than {} MB.", sources::MAX_DOC_BYTES / (1024 * 1024)));
+        }
+        Ok(())
+    };
+    if let Err(e) = checked.await {
+        let _ = tokio::fs::remove_file(file).await;
+        return Err(e);
+    }
+    let path = sources::document_path(&wanted.folder, &wanted.stem);
+    if tokio::fs::rename(file, &path).await.is_err() {
+        tokio::fs::copy(file, &path).await.with_context(|| format!("cannot write {}", path.display()))?;
+        let _ = tokio::fs::remove_file(file).await;
+    }
+    let (id, tid) = (wanted.item.id, wanted.item.topic_id);
+    let stored = path.to_string_lossy().to_string();
+    let link = stored_link(&wanted.item).is_none().then(|| wanted.url.clone());
+    core.db
+        .call(move |c| {
+            if let Some(link) = link {
+                items::fill_pdf_url(c, id, &link)?;
+            }
+            items::set_doc_path(c, id, Some(&stored))
+        })
+        .await?;
+    core.sink.items_changed(Some(tid));
+    Ok(path)
+}
+
 /// Local document path of the item, downloading it first when needed.
 /// Ok(None) when the item has no downloadable document.
 pub async fn ensure(core: &Arc<Core>, topic: &Topic, item: &Item) -> Result<Option<PathBuf>> {
@@ -54,18 +131,11 @@ pub async fn ensure(core: &Arc<Core>, topic: &Topic, item: &Item) -> Result<Opti
             return Ok(Some(p.to_path_buf()));
         }
     }
-    // An item stored without a PDF link (an older scan, a feed that gives none) may still have
-    // one that follows from its page, or from the page of another source that reported it.
-    let stored = item.pdf_url.as_deref().map(str::trim).filter(|u| !u.is_empty()).map(str::to_string);
-    let guessed = || {
-        let pages = std::iter::once(item.url.as_str()).chain(item.also_on.iter().map(|c| c.url.as_str()));
-        pages.filter_map(sources::pdf_url_for).next()
-    };
-    let known = stored.is_some();
-    let first = stored.or_else(guessed);
+    let known = stored_link(item).is_some();
+    let first = pdf_link(item);
 
     let dir = core.topic_docs_dir(topic);
-    let stem = sanitize(&item.external_id, 80);
+    let stem = stem_of(item);
     let log = core.log_fn(Some(topic.id));
     let download = |url: String| {
         let (dir, stem, log) = (&dir, &stem, &log);

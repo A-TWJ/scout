@@ -17,12 +17,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Web search by your AI provider**: adds a second switch. With it on, the provider may run up to three web searches for an answer (Anthropic's API only; about $0.01 a search).
 
   Each switch in Ask starts off for every item. An answer that used the network says so and lists the searches and the pages it read; every search is written to the activity log.
-- **The assistant can show and mark things in the document.** Beside the open PDF, ask "Where do they describe the test setup?" and the reader goes to the place and points at it. Ask it to highlight, underline, box or note passages ("Highlight the main result", "Mark the claims in green and the caveats in pink") and it does, only when you ask. Each answer lists what it did, a click away from its place; its marks are labelled **Assistant** in your notes and in the Markdown export, and **Undo** under the answer removes them together. A passage Scout cannot find in the document is reported, not marked somewhere else. Works with every AI provider.
-- A highlight can be drawn as an **underline** or a **box** instead of colour over the text: change it in the **Notes** tab.
+- **The assistant can show and mark things in the document.** Beside the open PDF, ask "Where do they describe the test setup?" and the reader goes to the place and points at it. Ask it to highlight, underline, strike through, box, circle or note passages, or to put an arrow beside one ("Highlight the main result", "Mark the claims in green and the caveats in pink") and it does, only when you ask. Each answer lists what it did, a click away from its place; its marks are labelled **Assistant** in your notes and in the Markdown export, and **Undo** under the answer removes them together. A passage Scout cannot find in the document is reported, not marked somewhere else. Works with every AI provider.
+- **Figures, tables and equations as a whole.** "Show me Figure 3", "Circle Table 2", "Put an arrow at equation (4)": the assistant names the figure or table by its caption, or the equation by its number, and Scout finds what belongs to it by looking at the page, so the pointer or the mark goes around the figure itself and not only its caption.
+- **Drawing on the page.** The pencil in the reader's toolbar lets you draw on a page by hand, in five colours; **Ctrl+Z** takes back the last line and **Esc** puts the pen down. A drawing is kept with your highlights and notes, can carry a comment, and is deleted from the **Notes** tab.
+- **Scanned PDFs can be read.** A scan is pictures of pages, with no text to select. The reader now says so and offers **Read the text**: Scout recognises the text on your computer, page by page, and keeps it with the item. After that the scan can be selected, highlighted and asked about like any PDF, the assistant can quote, show and mark it, and a provider that cannot read PDFs itself answers from the recognised text instead of the abstract. The first time, Scout downloads the two files this takes (12 MB). It reads the Latin alphabet only.
+- **Documents from sites that only answer a web browser** (IACR ePrint and others that run a browser check, or turn away anything that is not a browser). **Open document** now opens a small window on the site, which passes the check like the browser it is, takes the PDF and closes; the document is then the item's like any other, for reading, deep analysis and questions. If the site wants something of you (a box to tick, a sign-in), you do it in that window. Before, such an item could only be opened as a web page and was analyzed from its abstract.
+- A highlight can be drawn as an **underline**, a **strike-through**, a **box**, a **circle** or an **arrow** instead of colour over the text: change it in the **Notes** tab.
 
 ### Changed
 
 - Questions about a PDF are answered from its text page by page, so answers can say which page they come from.
+- A passage the assistant names is found even when a few of its letters differ from the document's (a slip in the quote, or a letter misread in a scan).
+
+### Fixed
+
+- The reader's zoom buttons jumped to 200% or 300% from the fitted size, and zooming out from there did nothing. They now go one size at a time, starting from the size on screen.
 
 ## [0.6.0] - 2026-12-24
 

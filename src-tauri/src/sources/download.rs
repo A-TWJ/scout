@@ -26,6 +26,28 @@ fn is_arxiv(url: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// The site answers only a web browser: it runs a check that a plain request cannot pass, or
+/// refuses the request outright. Scout's window can then fetch the file the way a browser does.
+#[derive(Debug)]
+pub struct NeedsBrowser {
+    pub url: String,
+}
+
+impl std::fmt::Display for NeedsBrowser {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let host = url::Url::parse(&self.url).ok().and_then(|u| u.host_str().map(str::to_string));
+        let site = host.unwrap_or_else(|| self.url.clone());
+        write!(f, "{site} gives its PDF only to a web browser: Open document gets it through one")
+    }
+}
+
+impl std::error::Error for NeedsBrowser {}
+
+/// Where an item's downloaded PDF is kept.
+pub fn document_path(dest_dir: &Path, file_stem: &str) -> PathBuf {
+    dest_dir.join(format!("{}.pdf", sanitize_stem(file_stem)))
+}
+
 /// A safe file name stem: ASCII letters, digits, '.', '-' and '_', at most 150 chars.
 pub fn sanitize_stem(stem: &str) -> String {
     let mut out = String::with_capacity(stem.len());
@@ -69,7 +91,7 @@ pub async fn download_document(
     tokio::fs::create_dir_all(dest_dir)
         .await
         .with_context(|| format!("Could not create the download folder {}", dest_dir.display()))?;
-    let path = dest_dir.join(format!("{stem}.pdf"));
+    let path = document_path(dest_dir, file_stem);
     if let Ok(meta) = tokio::fs::metadata(&path).await {
         if meta.is_file() && meta.len() > REUSE_MIN_BYTES {
             return Ok(Some(path));
@@ -100,9 +122,11 @@ async fn download_new(
         })?;
     let status = resp.status();
     if !status.is_success() {
-        // The site only serves the file to a browser that passes its check (e.g. IACR ePrint).
-        if resp.headers().get("cf-mitigated").is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"challenge")) {
-            bail!("{url} can only be opened in a web browser");
+        // The site only serves the file to a browser that passes its check (e.g. IACR ePrint),
+        // or turns away what is not one.
+        let check = resp.headers().get("cf-mitigated").is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"challenge"));
+        if check || status == reqwest::StatusCode::FORBIDDEN {
+            return Err(NeedsBrowser { url: url.to_string() }.into());
         }
         bail!("Download failed for {url}: HTTP {}", status.as_u16());
     }
@@ -179,6 +203,17 @@ mod tests {
         assert_eq!(sanitize_stem("../../etc/passwd"), "etc_passwd");
         assert_eq!(sanitize_stem("***"), "document");
         assert_eq!(sanitize_stem(&"a".repeat(300)).len(), 150);
+    }
+
+    #[test]
+    fn a_site_that_wants_a_browser_is_named() {
+        let e = anyhow::Error::from(NeedsBrowser { url: "https://papers.example.org/2024/17.pdf".into() });
+        assert!(e.downcast_ref::<NeedsBrowser>().is_some());
+        assert_eq!(
+            e.to_string(),
+            "papers.example.org gives its PDF only to a web browser: Open document gets it through one"
+        );
+        assert_eq!(document_path(Path::new("docs"), "doi:10.1/x y"), Path::new("docs").join("doi_10.1_x_y.pdf"));
     }
 
     #[test]

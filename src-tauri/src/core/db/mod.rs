@@ -8,6 +8,7 @@ pub mod config;
 pub mod items;
 pub mod logs;
 pub mod notifyq;
+pub mod page_text;
 pub mod papers;
 mod schema;
 pub mod topics;

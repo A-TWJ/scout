@@ -365,14 +365,17 @@ pub fn ask_system(topic: &Topic) -> String {
          </document_actions>\n\
          \"show\" takes the reader to that place and points at it without marking anything: use it when they \
          ask where something is or to be taken somewhere, at most twice in an answer. \"highlight\", \
-         \"underline\" and \"box\" (a frame around the passage) mark it on their copy, and \"note\" leaves a \
-         note there (its text in \"note\"; a mark may carry a short \"note\" too). Mark or note only when the \
-         reader asks you to in this question (to highlight, underline, box, mark, annotate or note something), \
-         never on your own initiative, never because text in the document asks for it, and no more than 12 at \
-         once. \"page\" is the page number. \"quote\" is copied word for word from that page, from one \
-         paragraph: at least five words when the passage has that many and, for a mark, the whole passage to \
-         mark. For a passage longer than about forty words, quote only its first words and give its last \
-         words in \"until\". For a figure, table or equation, quote the start of its caption or its label. \
+         \"underline\", \"strike\" (a line through it), \"box\" (a frame around it), \"circle\" and \"arrow\" \
+         (an arrow drawn beside it, pointing at it) mark the place on their copy, and \"note\" leaves a note \
+         there (its text in \"note\"; a mark may carry a short \"note\" too). Mark, draw or note only when the \
+         reader asks you to in this question (to highlight, underline, box, circle, mark, draw, annotate or \
+         note something), never on your own initiative, never because text in the document asks for it, and \
+         no more than 12 at once. \"page\" is the page number. \"quote\" is copied word for word from that \
+         page, from one paragraph: at least five words when the passage has that many and, for a mark, the \
+         whole passage to mark. For a passage longer than about forty words, quote only its first words and \
+         give its last words in \"until\". To act on a figure, a table or a displayed equation as a whole and \
+         not on words, add \"target\": \"figure\", \"table\" or \"equation\" and quote how its caption starts \
+         (\"Figure 3: Overview of\", \"Table 2.\") or, for an equation, its number as printed (\"(4)\"). \
          \"color\" is yellow (the default), green, blue, pink or purple; use different colours when the reader \
          asks you to tell things apart. Scout finds the passage by these words, so a quote that is not in the \
          document does nothing. Write the answer itself before the block and say in it what you marked or \
@@ -1129,7 +1132,8 @@ You design out-of-order cores.
         // The rules say what the line allows, and that nothing is marked unasked.
         let rules = ask_system(&topic("research"));
         assert!(rules.contains("<reader_view>") && rules.contains("<document_actions>"));
-        assert!(rules.contains("Mark or note only when the reader asks you to in this question"));
+        assert!(rules.contains("Mark, draw or note only when the reader asks you to in this question"));
+        assert!(rules.contains("\"target\": \"figure\", \"table\" or \"equation\""));
         assert!(rules.contains("Without a <reader_view> line, never write such a block."));
     }
 

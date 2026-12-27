@@ -603,6 +603,9 @@ pub struct ReaderDoc {
     pub kind: String,
     /// Size of the file.
     pub bytes: u64,
+    /// With "link": the site gave the PDF only to a web browser, so a window of Scout's can
+    /// fetch it the way one does.
+    pub needs_browser: bool,
 }
 
 /// A highlight or note on an item's document: the reader's own, or one the assistant made
@@ -613,12 +616,13 @@ pub struct Annotation {
     /// 0 for one that has not been saved yet.
     pub id: i64,
     pub item_id: ItemId,
-    /// "highlight" (a passage on a page) | "note" (free text, on a page or on the item).
+    /// "highlight" (a passage on a page) | "note" (free text, on a page or on the item) |
+    /// "drawing" (lines drawn by hand on a page).
     pub kind: String,
     /// "yellow" | "green" | "blue" | "pink" | "purple"
     pub color: String,
-    /// How a highlight is drawn: "fill" (colour over the text) | "underline" | "box" (a frame
-    /// around the passage).
+    /// How a highlight is drawn: "fill" (colour over the text) | "underline" | "strike" (a line
+    /// through it) | "box" (a frame around the passage) | "circle" | "arrow" (an arrow beside it).
     pub style: String,
     /// "reader" | "assistant"
     pub author: String,
@@ -629,8 +633,11 @@ pub struct Annotation {
     /// The text just before and after the passage.
     pub prefix: String,
     pub suffix: String,
-    /// `[x, y, width, height]` as fractions of the page, one per line of the passage.
+    /// `[x, y, width, height]` as fractions of the page, one per line of the passage. For a
+    /// drawing: the one box around it.
     pub rects: Vec<[f64; 4]>,
+    /// A drawing's lines, each `[x, y, x, y, …]` as fractions of the page.
+    pub strokes: Vec<Vec<f64>>,
     /// Markdown.
     pub comment: String,
     /// The answer it was saved from or, for the assistant's, the answer that made it.
@@ -676,8 +683,8 @@ pub struct ReaderView {
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DocAction {
-    /// "show" (go there and point at it; marks nothing) | "highlight" | "underline" | "box" |
-    /// "note"
+    /// "show" (go there and point at it; marks nothing) | "highlight" | "underline" | "strike" |
+    /// "box" | "circle" | "arrow" | "note"
     pub kind: String,
     /// 1-based.
     pub page: Option<u32>,
@@ -685,6 +692,9 @@ pub struct DocAction {
     pub quote: String,
     /// For a long passage of which `quote` is only the start: its last words.
     pub until: String,
+    /// "" (the words themselves) | "figure" | "table" | "equation": the whole thing `quote`
+    /// is the caption or the number of.
+    pub target: String,
     /// For marks: "yellow" | "green" | "blue" | "pink" | "purple"
     pub color: String,
     /// A note kept with the mark.
@@ -741,12 +751,41 @@ pub struct TopicBriefing {
     pub created_at: i64,
 }
 
+/// A word Scout read on a scanned page, with its box as fractions of the page.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PageWord {
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// The text of one scanned page as Scout read it, line by line in reading order.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PageText {
+    /// 1-based.
+    pub page: u32,
+    pub lines: Vec<Vec<PageWord>>,
+}
+
+/// Whether Scout can read scanned pages yet: it needs its text recognition files first.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OcrState {
+    pub ready: bool,
+    /// The size of the files to download, in bytes.
+    pub download_bytes: u64,
+}
+
 /// The answer to one question about an item. Not sent to the UI as is.
 #[derive(Debug, Clone, Default)]
 pub struct ItemAnswer {
     /// Markdown.
     pub text: String,
-    /// "full-document" | "extracted-text" | "abstract"
+    /// "full-document" | "extracted-text" | "recognised-text" | "abstract"
     pub based_on: String,
     pub usage: Usage,
     /// What the provider's web search read for the answer.

@@ -56,7 +56,7 @@ No. While items are unfinished (their triage or analysis failed, or they were ne
 
 ### The analysis says "Based on the abstract only". How do I get the whole paper read?
 
-Scout couldn't get the PDF: the site only serves it to a web browser, the paper is behind a login, or the item has no PDF link. With a contact email set (Settings → General), Scout first asks Unpaywall for a free copy of a paper that has a DOI; when there is none, the abstract is what is left. Download the PDF in your browser, click **Attach the PDF…** under the scores, pick the file, and run **Re-analyze**. See [the inbox](topics.md#the-inbox).
+Scout couldn't get the PDF: the site only serves it to a web browser, the paper is behind a login, or the item has no PDF link. With a contact email set (Settings → General), Scout first asks Unpaywall for a free copy of a paper that has a DOI; when there is none, the abstract is what is left. When the site only answers a browser (the note under the scores says so), click **Open document**: Scout gets the PDF through a small browser window of its own, and **Re-analyze** then reads the full text. Otherwise download the PDF in your browser, click **Attach the PDF…** under the scores, pick the file, and run **Re-analyze**. See [the inbox](topics.md#the-inbox).
 
 ### I only want to read a paper or two. Do I need a topic?
 

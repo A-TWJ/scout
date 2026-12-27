@@ -234,6 +234,19 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE annotations ADD COLUMN author TEXT NOT NULL DEFAULT 'reader';   -- 'reader' | 'assistant'
     ALTER TABLE item_chat ADD COLUMN actions_json TEXT;
     "#,
+    // 12: drawings made by hand on a page (kind 'drawing'), more ways to draw a mark ('strike',
+    //     'circle', 'arrow'), and the text Scout reads from the pages of a scan
+    r#"
+    ALTER TABLE annotations ADD COLUMN strokes_json TEXT NOT NULL DEFAULT '[]';  -- [[x, y, x, y, ...], ...]
+
+    CREATE TABLE page_text (
+        item_id     INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        page        INTEGER NOT NULL,            -- 1-based
+        lines_json  TEXT NOT NULL,               -- [[{text, x, y, w, h}, ...], ...] as fractions of the page
+        created_at  INTEGER NOT NULL,
+        PRIMARY KEY (item_id, page)
+    );
+    "#,
 ];
 
 /// The `PRAGMA user_version` of a database this build has brought up to date.
@@ -286,5 +299,10 @@ mod tests {
         assert_eq!((style.as_str(), author.as_str()), ("fill", "reader"));
         let actions: Option<String> = conn.query_row("SELECT actions_json FROM item_chat", [], |r| r.get(0)).unwrap();
         assert_eq!(actions, None);
+        // And none of them is a drawing.
+        let strokes: String = conn.query_row("SELECT strokes_json FROM annotations", [], |r| r.get(0)).unwrap();
+        assert_eq!(strokes, "[]");
+        let read: i64 = conn.query_row("SELECT count(*) FROM page_text", [], |r| r.get(0)).unwrap();
+        assert_eq!(read, 0);
     }
 }

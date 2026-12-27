@@ -206,6 +206,8 @@ pub struct AskExtra<'a> {
     /// Where the reader is in the document, when they have it open beside the conversation:
     /// only then may the answer act on it.
     pub view: Option<ReaderView>,
+    /// The pages of a scan as Scout read them, for a document that has no text of its own.
+    pub recognised: &'a [String],
 }
 
 /// Web searches one answer may run.
@@ -293,8 +295,14 @@ pub async fn ask(
             Err(e) => return Err(e.into()),
         }
     }
+    let limit = if local { pdf::TEXT_LIMIT_LOCAL } else { pdf::TEXT_LIMIT_CLOUD };
+    let read = extra.recognised.iter().map(|p| p.chars().count()).sum::<usize>() > 200;
     let (context, based_on) = match document_pages(c, document).await {
         Some(t) => (prompts::ask_context(item, &DocBody::Text(&t), analysis), "extracted-text"),
+        None if read => {
+            let t = pdf::paged(extra.recognised, limit);
+            (prompts::ask_context(item, &DocBody::Text(&t), analysis), "recognised-text")
+        }
         None => (prompts::ask_context(item, &DocBody::AbstractOnly, analysis), "abstract"),
     };
     let out = call_chat(c, &base_call(context)).await?;

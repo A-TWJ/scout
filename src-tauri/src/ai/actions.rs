@@ -46,7 +46,9 @@ pub fn block(actions: &[DocAction]) -> String {
         if let Some(p) = a.page {
             o["page"] = json!(p);
         }
-        for (key, v) in [("quote", &a.quote), ("until", &a.until), ("color", &a.color), ("note", &a.note)] {
+        let said =
+            [("quote", &a.quote), ("until", &a.until), ("target", &a.target), ("color", &a.color), ("note", &a.note)];
+        for (key, v) in said {
             if !v.is_empty() {
                 o[key] = json!(v);
             }
@@ -103,9 +105,18 @@ fn action(v: &Value) -> Option<DocAction> {
         "show" | "point" | "goto" | "go" => "show",
         "highlight" => "highlight",
         "underline" => "underline",
+        "strike" | "strikethrough" | "strikeout" | "cross" => "strike",
         "box" | "frame" => "box",
+        "circle" | "ellipse" | "encircle" => "circle",
+        "arrow" => "arrow",
         "note" | "comment" => "note",
         _ => return None,
+    };
+    let target = match one_line(v.get("target"), 20).to_ascii_lowercase().as_str() {
+        "figure" | "fig" | "image" | "chart" | "plot" | "diagram" => "figure",
+        "table" => "table",
+        "equation" | "formula" => "equation",
+        _ => "",
     };
     let page = v
         .get("page")
@@ -118,6 +129,7 @@ fn action(v: &Value) -> Option<DocAction> {
         page,
         quote: one_line(v.get("quote"), MAX_QUOTE_CHARS),
         until: one_line(v.get("until"), MAX_UNTIL_CHARS),
+        target: target.into(),
         color: if matches!(color.as_str(), "yellow" | "green" | "blue" | "pink" | "purple") {
             color
         } else {
@@ -199,6 +211,19 @@ mod tests {
         assert_eq!(line(&many)[1].quote, "passage 1");
         let long = line(&format!(r#"{{"do":"box","page":1,"quote":"{}"}}"#, "é".repeat(4000)));
         assert_eq!(long[0].quote.chars().count(), MAX_QUOTE_CHARS);
+    }
+
+    #[test]
+    fn a_figure_a_table_or_an_equation_can_be_meant_as_a_whole() {
+        let line = |v: &str| split(&format!("x\n<document_actions>\n{v}\n</document_actions>")).1;
+        let fig = line(r#"{"do":"circle","page":3,"quote":"Figure 2","target":"Figure"}"#);
+        assert_eq!(fig, [DocAction { target: "figure".into(), ..act("circle", 3, "Figure 2") }]);
+        let eq = line(r#"{"do":"arrow","page":5,"quote":"(4)","target":"formula"}"#);
+        assert_eq!(eq, [DocAction { target: "equation".into(), ..act("arrow", 5, "(4)") }]);
+        let words = line(r#"{"do":"strikethrough","page":5,"quote":"an old claim","target":"paragraph"}"#);
+        assert_eq!(words, [act("strike", 5, "an old claim")]);
+        assert!(block(&fig).contains(r#""target":"figure""#));
+        assert_eq!(split(&format!("Done.\n{}", block(&eq))).1, eq);
     }
 
     #[test]

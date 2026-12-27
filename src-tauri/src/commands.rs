@@ -12,8 +12,8 @@ use crate::core::db::{annotations, briefings, config, items, logs, topics};
 use crate::core::item_ops::DocTarget;
 use crate::core::jobs::{self, JobKind};
 use crate::core::{
-    ask, backup, channel_ops, follow, graph, item_ops, papers, providers, scheduler, source_keys, topic_ops, updates,
-    zotero, Core,
+    ask, backup, channel_ops, follow, graph, item_ops, ocr, papers, providers, scheduler, source_keys, topic_ops,
+    updates, zotero, Core,
 };
 use crate::models::*;
 use crate::{ai, notify, sources};
@@ -363,9 +363,9 @@ pub async fn open_document(app: AppHandle, core: St<'_>, id: ItemId) -> Res<Stri
             app.opener().open_path(s.clone(), None::<&str>).map_err(|e| format!("Cannot open the document: {e}"))?;
             Ok(s)
         }
-        DocTarget::Url(u) => {
-            app.opener().open_url(u.clone(), None::<&str>).map_err(|e| format!("Cannot open the link: {e}"))?;
-            Ok(u)
+        DocTarget::Url { url, .. } => {
+            app.opener().open_url(url.clone(), None::<&str>).map_err(|e| format!("Cannot open the link: {e}"))?;
+            Ok(url)
         }
     }
 }
@@ -374,6 +374,14 @@ pub async fn open_document(app: AppHandle, core: St<'_>, id: ItemId) -> Res<Stri
 /// reader for a PDF, the system's viewer for another file, the item's page when there is none.
 #[tauri::command]
 pub async fn reader_document(core: St<'_>, id: ItemId) -> Res<ReaderDoc> {
+    item_ops::reader_document(&core, id).await.map_err(err)
+}
+
+/// Fetches the item's PDF through a window that loads its site like a browser, for a site that
+/// gives the file to nothing else. Returns what opening the document then comes to.
+#[tauri::command]
+pub async fn fetch_document_in_window(app: AppHandle, core: St<'_>, id: ItemId) -> Res<ReaderDoc> {
+    crate::fetch_window::fetch(&app, &core, id).await.map_err(err)?;
     item_ops::reader_document(&core, id).await.map_err(err)
 }
 
@@ -398,6 +406,40 @@ pub async fn save_annotation(core: St<'_>, annotation: Annotation) -> Res<Annota
 #[tauri::command]
 pub async fn delete_annotation(core: St<'_>, id: i64) -> Res<()> {
     core.db.call(move |c| annotations::delete(c, id)).await.map(|_| ()).map_err(err)
+}
+
+/// Whether Scout can read scanned pages yet.
+#[tauri::command]
+pub async fn ocr_state(core: St<'_>) -> Res<OcrState> {
+    Ok(ocr::state(&core))
+}
+
+/// Downloads the files the text recognition needs, once.
+#[tauri::command]
+pub async fn prepare_ocr(core: St<'_>) -> Res<OcrState> {
+    ocr::prepare(&core).await.map_err(err)
+}
+
+/// What Scout read on the pages of an item's scan so far.
+#[tauri::command]
+pub async fn list_page_text(core: St<'_>, item_id: ItemId) -> Res<Vec<PageText>> {
+    ocr::pages(&core, item_id).await.map_err(err)
+}
+
+/// Reads the text of one page from its image. The body is the image, a byte of grey for each
+/// pixel; the headers say which page of which item it is, and its width and height.
+#[tauri::command]
+pub async fn recognize_page(core: St<'_>, request: tauri::ipc::Request<'_>) -> Res<PageText> {
+    let tauri::ipc::InvokeBody::Raw(grey) = request.body() else {
+        return Err("The page image is missing.".into());
+    };
+    let number = |name: &str| {
+        let value = request.headers().get(name).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<i64>().ok());
+        value.ok_or_else(|| "The page image is missing what it is of.".to_string())
+    };
+    let side = |name: &str| number(name).map(|v| u32::try_from(v).unwrap_or(0));
+    let (item, page, width, height) = (number("x-item")?, side("x-page")?, side("x-width")?, side("x-height")?);
+    ocr::recognize(&core, item, page, width, height, grey.clone()).await.map_err(err)
 }
 
 /// The conversation about an item, oldest first.

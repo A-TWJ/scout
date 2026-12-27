@@ -197,11 +197,22 @@ export async function deleteItems(ids: ItemId[]) {
 }
 
 /** Opens an item's document: a PDF in Scout's own reader (at `page`, if given), anything else
- *  the way the system opens it; without a document, the item's page. */
+ *  the way the system opens it; without a document, the item's page. A PDF its site gives only
+ *  to a web browser is fetched through a window that is one. */
 export async function openDocument(id: ItemId, page?: number) {
   const t = toast.loading("Opening document…");
   try {
-    const doc = await api.readerDocument(id);
+    let doc = await api.readerDocument(id);
+    if (doc.kind === "link" && doc.needsBrowser) {
+      toast.loading("This site gives its PDF only to a web browser. Scout is getting it through a window: if the site asks you something there, do it in that window.", { id: t });
+      try {
+        doc = await api.fetchDocumentInWindow(id);
+      } catch (e) {
+        toast.error(`${errMsg(e)} Opening the item's page instead.`, { id: t });
+        await api.openDocument(id);
+        return;
+      }
+    }
     if (doc.kind === "pdf") useApp.getState().navigate({ name: "reader", itemId: id, page });
     else await api.openDocument(id);
     toast.dismiss(t);

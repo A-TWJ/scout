@@ -6,7 +6,7 @@ Scout is a [Tauri 2](https://v2.tauri.app) app: a Rust backend in `src-tauri/` a
 
 All platforms need:
 
-- **Rust** stable, 1.80 or newer, installed with [rustup](https://rustup.rs).
+- **Rust** stable, 1.94 or newer, installed with [rustup](https://rustup.rs).
 - **Node.js** 20 or newer (22 LTS recommended) with npm.
 
 Then the platform-specific bits:

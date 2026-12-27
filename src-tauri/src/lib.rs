@@ -2,6 +2,7 @@ pub mod ai;
 mod commands;
 pub mod core;
 pub mod events;
+mod fetch_window;
 pub mod models;
 pub mod notify;
 pub mod sources;
@@ -114,6 +115,10 @@ pub fn run(minimized: bool) {
             Ok(())
         })
         .on_window_event(|window, event| {
+            // Scout's own window goes to the tray; a window that fetches a document just closes.
+            if window.label() != "main" {
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let to_tray = window
                     .app_handle()
@@ -177,6 +182,11 @@ pub fn run(minimized: bool) {
             commands::list_annotations,
             commands::save_annotation,
             commands::delete_annotation,
+            commands::fetch_document_in_window,
+            commands::ocr_state,
+            commands::prepare_ocr,
+            commands::list_page_text,
+            commands::recognize_page,
             commands::plan_lookup,
             commands::item_chat,
             commands::ask_item,

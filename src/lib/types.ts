@@ -133,17 +133,19 @@ export interface TopicBriefing {
 /** One message of the conversation about an item ("Ask about this"). */
 export type HighlightColor = "yellow" | "green" | "blue" | "pink" | "purple";
 
-/** How a highlight is drawn: colour over the text, a line under it, or a frame around it. */
-export type MarkStyle = "fill" | "underline" | "box";
+/** How a highlight is drawn: colour over the text, a line under or through it, a frame or a
+ *  circle around it, or an arrow beside it. */
+export type MarkStyle = "fill" | "underline" | "strike" | "box" | "circle" | "arrow";
 
-/** A highlight or note on an item's document: the reader's own, or one the assistant made
- *  because the reader asked it to (models.rs Annotation). */
+/** A highlight, note or drawing on an item's document: the reader's own, or one the assistant
+ *  made because the reader asked it to (models.rs Annotation). */
 export interface Annotation {
   /** 0 for one that has not been saved yet. */
   id: number;
   itemId: ItemId;
-  /** "highlight": a passage on a page. "note": free text, on a page or on the item. */
-  kind: "highlight" | "note";
+  /** "highlight": a passage on a page. "note": free text, on a page or on the item.
+   *  "drawing": lines drawn by hand on a page. */
+  kind: "highlight" | "note" | "drawing";
   color: HighlightColor;
   style: MarkStyle;
   author: "reader" | "assistant";
@@ -152,8 +154,11 @@ export interface Annotation {
   quote: string;
   prefix: string;
   suffix: string;
-  /** [x, y, width, height] as fractions of the page, one per line of the passage. */
+  /** [x, y, width, height] as fractions of the page, one per line of the passage. For a
+   *  drawing: the one box around it. */
   rects: [number, number, number, number][];
+  /** A drawing's lines, each [x, y, x, y, …] as fractions of the page. */
+  strokes: number[][];
   /** Markdown. */
   comment: string;
   /** The answer it was saved from or, for the assistant's, the answer that made it. */
@@ -187,15 +192,38 @@ export interface ReaderView {
  *  The reader finds the passage by its words. */
 export interface DocAction {
   /** "show": go there and point at it, marking nothing. The others mark or note the passage. */
-  kind: "show" | "highlight" | "underline" | "box" | "note";
+  kind: "show" | "highlight" | "underline" | "strike" | "box" | "circle" | "arrow" | "note";
   page: number | null;
   /** The words of the passage. Empty: the page as a whole. */
   quote: string;
   /** For a long passage of which `quote` is the start: its last words. */
   until: string;
+  /** Set when `quote` is the caption or the number of one of these, meant as a whole. */
+  target: "" | "figure" | "table" | "equation";
   /** For marks; "" for the usual yellow. */
   color: HighlightColor | "";
   note: string;
+}
+
+/** A word Scout read on a scanned page, with its box as fractions of the page. */
+export interface PageWord {
+  text: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** The text of one scanned page as Scout read it, line by line (models.rs PageText). */
+export interface PageText {
+  page: number;
+  lines: PageWord[][];
+}
+
+/** Whether Scout can read scanned pages yet: it downloads what that takes once. */
+export interface OcrState {
+  ready: boolean;
+  downloadBytes: number;
 }
 
 /** What goes with one question. Nothing is looked up online unless it says so. */
@@ -213,6 +241,8 @@ export interface AskOptions {
 export interface ReaderDoc {
   kind: "pdf" | "file" | "link";
   bytes: number;
+  /** With "link": the site gave the PDF only to a web browser, so a window of Scout's can fetch it. */
+  needsBrowser: boolean;
 }
 
 export interface ChatMessage {
@@ -222,7 +252,7 @@ export interface ChatMessage {
   /** The question, or the answer as Markdown. */
   content: string;
   /** On answers, what the model read. */
-  basedOn: "full-document" | "extracted-text" | "abstract" | string | null;
+  basedOn: "full-document" | "extracted-text" | "recognised-text" | "abstract" | string | null;
   /** On questions, the passage it was about. */
   context?: AskContext | null;
   /** On answers, what was looked up online for it. */

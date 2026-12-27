@@ -73,7 +73,7 @@ pub fn registry() -> Vec<SourceInfo> {
     ]
 }
 
-pub use download::MAX_DOC_BYTES;
+pub use download::{document_path, looks_like_pdf, NeedsBrowser, MAX_DOC_BYTES};
 pub use follow::{
     arxiv_doi, doi_in_link, followed_key, item_work_ref, parse_work_ref, source_config as follow_source, WorkRef,
 };

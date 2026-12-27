@@ -1,7 +1,7 @@
-// The highlights and notes on the open document, in reading order: the reader's own, and those
-// the assistant made for them, which say so.
+// The highlights, notes and drawings on the open document, in reading order: the reader's own,
+// and those the assistant made for them, which say so.
 
-import { Highlighter, MessageSquarePlus, Sparkles, Square, StickyNote, Trash2, Underline } from "lucide-react";
+import { Circle, Highlighter, MessageSquarePlus, MoveRight, Pencil, Sparkles, Square, StickyNote, Strikethrough, Trash2, Underline } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button, Textarea, Tip, cx } from "../../components/ui";
 import type { Annotation, HighlightColor, MarkStyle } from "../../lib/types";
@@ -11,7 +11,10 @@ type Patch = { color?: HighlightColor; style?: MarkStyle; comment?: string };
 const STYLES: { style: MarkStyle; label: string; icon: typeof Square }[] = [
   { style: "fill", label: "Highlight", icon: Highlighter },
   { style: "underline", label: "Underline", icon: Underline },
+  { style: "strike", label: "Strike through", icon: Strikethrough },
   { style: "box", label: "Box", icon: Square },
+  { style: "circle", label: "Circle", icon: Circle },
+  { style: "arrow", label: "Arrow", icon: MoveRight },
 ];
 
 export function NotesPanel({
@@ -55,7 +58,7 @@ export function NotesPanel({
         {draft && <Draft key={String(draft.page)} page={draft.page} onDone={onDraftDone} />}
         {annotations.length === 0 && !draft && (
           <p className="px-1 py-6 text-center text-[12.5px] leading-relaxed text-muted">
-            Select text in the document to highlight it, write a note on it or ask about it. What you mark is kept with the item and goes into its Markdown export.
+            Select text in the document to highlight it, write a note on it or ask about it, or draw on a page with the pencil. What you mark is kept with the item; highlights and notes go into its Markdown export.
           </p>
         )}
         {annotations.map((a) => (
@@ -113,6 +116,7 @@ function Card({
     if (draft.trim() !== a.comment) onChange(a, { comment: draft.trim() });
   };
   const highlight = a.kind === "highlight";
+  const drawing = a.kind === "drawing";
 
   return (
     <div ref={card} className={cx("group rounded-lg border bg-surface p-2.5 transition-colors", focused ? "border-border-strong" : "border-border")}>
@@ -124,7 +128,12 @@ function Card({
         ) : (
           <span className="font-medium text-fg">On the paper</span>
         )}
-        {highlight && (
+        {drawing && (
+          <span className="flex items-center gap-1">
+            <Pencil size={11} /> Drawing
+          </span>
+        )}
+        {(highlight || drawing) && (
           <span className="ml-1 flex items-center gap-1">
             {HIGHLIGHT_COLORS.map((c) => (
               <button
@@ -133,7 +142,7 @@ function Card({
                 title={c.label}
                 onClick={() => onChange(a, { color: c.color })}
                 className={cx("h-3 w-3 rounded-full ring-offset-1 ring-offset-surface transition-opacity", a.color === c.color ? "ring-1 ring-fg" : "opacity-40 hover:opacity-100")}
-                style={{ background: c.css }}
+                style={{ background: drawing ? c.ink : c.css }}
               />
             ))}
           </span>
@@ -181,7 +190,7 @@ function Card({
         ref={input}
         rows={draft ? Math.min(8, draft.split("\n").length + 1) : 1}
         value={draft}
-        placeholder={highlight ? "Add a comment…" : "Write a note…"}
+        placeholder={highlight || drawing ? "Add a comment…" : "Write a note…"}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={save}
         style={{ minHeight: 0 }}

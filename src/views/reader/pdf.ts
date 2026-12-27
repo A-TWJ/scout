@@ -6,7 +6,8 @@
 
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
-import type { Annotation } from "../../lib/types";
+import type { Annotation, DocAction, PageText as ReadPage, PageWord } from "../../lib/types";
+import { figureAt } from "./layout";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -67,7 +68,7 @@ const tidy = (s: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-interface Box {
+export interface Box {
   left: number;
   right: number;
   top: number;
@@ -83,17 +84,31 @@ function lineRects(runs: Box[], page: { left: number; top: number; width: number
   const height = (b: Box) => b.bottom - b.top;
   const heights = boxes.map(height).sort((a, b) => a - b);
   const line = heights[Math.floor(heights.length / 2)];
-  const lines: Box[] = [];
+  // The runs at one height first (those of a scan Scout read do not sit as level as set type),
+  // then, along each such row, a box for every stretch without a wide gap.
+  const rows: { top: number; bottom: number; runs: Box[] }[] = [];
   for (const r of boxes.filter((b) => height(b) <= line * 3).sort((a, b) => a.top - b.top || a.left - b.left)) {
-    const last = lines[lines.length - 1];
-    const overlap = last ? Math.min(last.bottom, r.bottom) - Math.max(last.top, r.top) : 0;
-    if (last && overlap > Math.min(height(last), height(r)) * 0.5 && r.left <= last.right + line) {
-      last.left = Math.min(last.left, r.left);
-      last.right = Math.max(last.right, r.right);
-      last.top = Math.min(last.top, r.top);
-      last.bottom = Math.max(last.bottom, r.bottom);
+    const row = rows.find((row) => Math.min(row.bottom, r.bottom) - Math.max(row.top, r.top) > Math.min(row.bottom - row.top, height(r)) * 0.5);
+    if (row) {
+      row.runs.push(r);
+      row.top = Math.min(row.top, r.top);
+      row.bottom = Math.max(row.bottom, r.bottom);
     } else {
-      lines.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+      rows.push({ top: r.top, bottom: r.bottom, runs: [r] });
+    }
+  }
+  const lines: Box[] = [];
+  for (const row of rows) {
+    let last: Box | null = null;
+    for (const r of row.runs.sort((a, b) => a.left - b.left)) {
+      if (last && r.left <= last.right + line) {
+        last.right = Math.max(last.right, r.right);
+        last.top = Math.min(last.top, r.top);
+        last.bottom = Math.max(last.bottom, r.bottom);
+      } else {
+        last = { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+        lines.push(last);
+      }
     }
   }
   const clamp = (v: number) => Math.min(1, Math.max(0, v));
@@ -168,6 +183,33 @@ export function selectionEnd(): { x: number; y: number } | null {
   return last ? { x: last.right, y: last.bottom } : null;
 }
 
+// ---- a page drawn off screen, for what reads its pixels
+
+export interface PageImage {
+  width: number;
+  height: number;
+  /** A byte of grey for each pixel, row after row. */
+  grey: Uint8Array;
+}
+
+/** `scale`: pixels per PDF point. */
+export async function pageImage(pdf: PdfDoc, n: number, scale: number): Promise<PageImage> {
+  const page = await pdf.getPage(n);
+  const viewport = page.getViewport({ scale });
+  const canvas = document.createElement("canvas");
+  const width = (canvas.width = Math.max(1, Math.round(viewport.width)));
+  const height = (canvas.height = Math.max(1, Math.round(viewport.height)));
+  try {
+    await page.render({ canvas, viewport }).promise;
+    const rgba = canvas.getContext("2d")?.getImageData(0, 0, width, height).data;
+    const grey = new Uint8Array(width * height);
+    if (rgba) for (let i = 0; i < grey.length; i++) grey[i] = (rgba[4 * i] * 77 + rgba[4 * i + 1] * 150 + rgba[4 * i + 2] * 29) >> 8;
+    return { width, height, grey };
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
+}
+
 // ---- finding a passage by its words (what the assistant points at and marks)
 
 /** A run of text of a page as PDF.js reports it, with what is needed to say where it is. */
@@ -176,11 +218,13 @@ interface Run {
   at: number;
   str: string;
   family: string;
+  /** Set at an angle to the page, like the labels along the side of a chart. */
+  turned: boolean;
   /** The box of the characters `from` to `to`, in the page's own units from its top left. */
   box: (from: number, to: number) => Box;
 }
 
-interface PageText {
+export interface PageText {
   /** The text as it reads, a "\n" at the end of each line. */
   raw: string;
   /** Its letters and digits alone (see `bare`), and for each the place in `raw` it comes from. */
@@ -189,20 +233,120 @@ interface PageText {
   runs: Run[];
   width: number;
   height: number;
+  /** The page is a scan and this is what Scout read on it: near enough, not letter for letter. */
+  read: boolean;
 }
 
 /** Letters and digits only, in lower case and without accents. Passages are compared like this,
  *  so that spacing, hyphenation, ligatures and kinds of quotation mark make no difference. */
-const bare = (s: string) => s.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+export const bare = (s: string) => s.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
+/** A page with fewer letters than this of its own is taken for a picture of a page. */
+const SCAN_BELOW = 12;
+
+const ownTexts = new WeakMap<PdfDoc, Map<number, Promise<PageText>>>();
 const pageTexts = new WeakMap<PdfDoc, Map<number, Promise<PageText>>>();
+const readPages = new WeakMap<PdfDoc, Map<number, PageWord[][]>>();
 
-function pageText(pdf: PdfDoc, n: number): Promise<PageText> {
-  let pages = pageTexts.get(pdf);
-  if (!pages) pageTexts.set(pdf, (pages = new Map()));
+function ownText(pdf: PdfDoc, n: number): Promise<PageText> {
+  let pages = ownTexts.get(pdf);
+  if (!pages) ownTexts.set(pdf, (pages = new Map()));
   let text = pages.get(n);
   if (!text) pages.set(n, (text = readPageText(pdf, n)));
   return text;
+}
+
+/** The text of a page: its own or, for a scanned page, what Scout read on it (if it has). */
+export function pageText(pdf: PdfDoc, n: number): Promise<PageText> {
+  let pages = pageTexts.get(pdf);
+  if (!pages) pageTexts.set(pdf, (pages = new Map()));
+  let text = pages.get(n);
+  if (!text) {
+    text = ownText(pdf, n).then((own) => {
+      const lines = readPages.get(pdf)?.get(n);
+      return own.flat.length < SCAN_BELOW && lines ? fromRead(lines, own.width, own.height) : own;
+    });
+    pages.set(n, text);
+  }
+  return text;
+}
+
+const scanned = new WeakMap<PdfDoc, Map<number, Promise<boolean>>>();
+
+/** Whether a page has no text of its own to speak of: a scan, or a page that is all picture. */
+export function isScanned(pdf: PdfDoc, n: number): Promise<boolean> {
+  let pages = scanned.get(pdf);
+  if (!pages) scanned.set(pdf, (pages = new Map()));
+  let is = pages.get(n);
+  if (!is) {
+    is = pdf
+      .getPage(n)
+      .then((page) => page.getTextContent())
+      .then((content) => {
+        let letters = 0;
+        for (const item of content.items) if ("str" in item && (letters += bare(item.str).length) >= SCAN_BELOW) return false;
+        return true;
+      });
+    pages.set(n, is);
+  }
+  return is;
+}
+
+/** The scanned pages of a document. A long one is not gone through page by page unless one of
+ *  the pages looked at first turns out to be a scan. */
+export async function scannedPages(pdf: PdfDoc): Promise<number[]> {
+  const all = Array.from({ length: pdf.numPages }, (_, i) => i + 1);
+  if (all.length > 60) {
+    const step = Math.ceil(all.length / 30);
+    const sample = all.filter((n) => n <= 5 || n % step === 0);
+    if (!(await Promise.all(sample.map((n) => isScanned(pdf, n)))).some(Boolean)) return [];
+  }
+  const out: number[] = [];
+  for (const n of all) if (await isScanned(pdf, n)) out.push(n);
+  return out;
+}
+
+/** What Scout read on a scanned page, if anything yet. */
+export const readLines = (pdf: PdfDoc, n: number) => readPages.get(pdf)?.get(n) ?? null;
+
+/** Takes in what was read on a scanned page: from then on the page has that text. */
+export function setRead(pdf: PdfDoc, page: ReadPage) {
+  let pages = readPages.get(pdf);
+  if (!pages) readPages.set(pdf, (pages = new Map()));
+  pages.set(page.page, page.lines);
+  pageTexts.get(pdf)?.delete(page.page);
+}
+
+function flatten(raw: string): { flat: string; back: number[] } {
+  const flat: string[] = [];
+  const back: number[] = [];
+  let at = 0;
+  for (const ch of raw) {
+    const kept = bare(ch);
+    flat.push(kept);
+    for (let k = 0; k < kept.length; k++) back.push(at);
+    at += ch.length;
+  }
+  return { flat: flat.join(""), back };
+}
+
+function fromRead(lines: PageWord[][], width: number, height: number): PageText {
+  const runs: Run[] = [];
+  let raw = "";
+  for (const line of lines) {
+    line.forEach((w, i) => {
+      const len = Math.max(1, w.text.length);
+      runs.push({
+        at: raw.length,
+        str: w.text,
+        family: "sans-serif",
+        turned: false,
+        box: (from, to) => ({ left: (w.x + (w.w * from) / len) * width, right: (w.x + (w.w * to) / len) * width, top: w.y * height, bottom: (w.y + w.h) * height }),
+      });
+      raw += w.text + (i + 1 < line.length ? " " : "\n");
+    });
+  }
+  return { raw, ...flatten(raw), runs, width, height, read: true };
 }
 
 let ruler: CanvasRenderingContext2D | null = null;
@@ -241,6 +385,7 @@ async function readPageText(pdf: PdfDoc, n: number): Promise<PageText> {
         at: raw.length,
         str,
         family,
+        turned: Math.abs(b) > 0.2 * along,
         box: (from, to) => {
           const xs: number[] = [];
           const ys: number[] = [];
@@ -258,27 +403,67 @@ async function readPageText(pdf: PdfDoc, n: number): Promise<PageText> {
     raw += item.str;
     if (item.hasEOL) raw += "\n";
   }
-  const flat: string[] = [];
-  const back: number[] = [];
-  let at = 0;
-  for (const ch of raw) {
-    const kept = bare(ch);
-    flat.push(kept);
-    for (let k = 0; k < kept.length; k++) back.push(at);
-    at += ch.length;
-  }
-  return { raw, flat: flat.join(""), back, runs, width: viewport.width, height: viewport.height };
+  return { raw, ...flatten(raw), runs, width: viewport.width, height: viewport.height, read: false };
 }
 
-/** Where a passage is in a page's text, as a range of `raw`. Word for word first; with `loosely`,
- *  a long passage that is not quite the page's own is still placed by how it starts or ends. */
-function findIn(text: PageText, quote: string, until: string, loosely: boolean): [number, number] | null {
+/** Where `words` are in `text` when a few letters may be wrong, missing or extra (no more than
+ *  `slips`): the place with the fewest, as [start, end]. */
+function nearly(text: string, words: string, slips: number, from = 0, to = text.length): [number, number] | null {
+  const m = words.length;
+  const n = Math.min(to, text.length) - from;
+  if (m === 0 || n <= 0) return null;
+  // rows[i][j]: the fewest slips to read the first i letters of `words` ending at letter j of the text.
+  const rows: Uint16Array[] = [new Uint16Array(n + 1)];
+  for (let i = 1; i <= m; i++) {
+    const above = rows[i - 1];
+    const row = new Uint16Array(n + 1);
+    row[0] = i;
+    const ch = words.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const same = above[j - 1] + (text.charCodeAt(from + j - 1) === ch ? 0 : 1);
+      row[j] = Math.min(same, above[j] + 1, row[j - 1] + 1);
+    }
+    rows.push(row);
+  }
+  let end = -1;
+  let best = slips + 1;
+  for (let j = 1; j <= n; j++) {
+    if (rows[m][j] < best) {
+      best = rows[m][j];
+      end = j;
+    }
+  }
+  if (end < 0) return null;
+  let i = m;
+  let j = end;
+  while (i > 0 && j > 0) {
+    const same = rows[i - 1][j - 1] + (text.charCodeAt(from + j - 1) === words.charCodeAt(i - 1) ? 0 : 1);
+    if (rows[i][j] === same) {
+      i--;
+      j--;
+    } else if (rows[i][j] === rows[i - 1][j] + 1) i--;
+    else j--;
+  }
+  return [from + j, from + end];
+}
+
+/** How a passage is looked for: word for word; then, a long one that is not quite the page's
+ *  own, by how it starts or ends; then with a few letters wrong (more of them on a page Scout
+ *  read itself, where they are its own slips). */
+type Search = "exact" | "loose" | "near";
+const SEARCHES: Search[] = ["exact", "loose", "near"];
+/** Letters compared at the start and the end of a passage that is looked for nearly. */
+const NEAR = 72;
+
+/** Where a passage is in a page's text, as a range of `raw`. */
+function findIn(text: PageText, quote: string, until: string, how: Search): [number, number] | null {
   const q = bare(quote);
   if (q.length < 3) return null;
   let start = text.flat.indexOf(q);
   let end = start + q.length;
-  if (start < 0) {
-    if (!loosely || q.length < 40) return null;
+  if (start < 0 && how === "exact") return null;
+  if (start < 0 && how === "loose") {
+    if (q.length < 40) return null;
     const head = q.slice(0, 28);
     const tail = q.slice(-28);
     const headAt = text.flat.indexOf(head);
@@ -293,11 +478,29 @@ function findIn(text: PageText, quote: string, until: string, loosely: boolean):
       start = Math.max(0, end - q.length);
     }
   }
+  const share = text.read ? 0.2 : 0.1;
+  if (start < 0) {
+    if (q.length < 16) return null;
+    const head = q.slice(0, NEAR);
+    const headAt = nearly(text.flat, head, Math.floor(head.length * share));
+    if (!headAt) return null;
+    [start, end] = headAt;
+    if (q.length > NEAR) {
+      const tail = q.slice(-NEAR);
+      const tailAt = nearly(text.flat, tail, Math.floor(tail.length * share), end, start + q.length * 1.5 + 80);
+      end = tailAt ? tailAt[1] : Math.min(text.flat.length, start + q.length);
+    }
+  }
   // A long passage is given by how it starts and how it ends.
   const u = bare(until);
   if (u.length >= 3 && !q.endsWith(u)) {
-    const untilAt = text.flat.indexOf(u, end);
+    let untilAt = text.flat.indexOf(u, end);
     if (untilAt >= 0 && untilAt - end < 8000) end = untilAt + u.length;
+    else if (how === "near" && u.length >= 12) {
+      const at = nearly(text.flat, u, Math.floor(u.length * share), end, end + 8000);
+      untilAt = at ? at[0] : -1;
+      if (at) end = at[1];
+    }
   }
   const last = text.back[end - 1];
   let from = text.back[start];
@@ -318,23 +521,40 @@ function nearestPages(page: number, pages: number): number[] {
   return out;
 }
 
+/** The lines of a stretch of a page's text, as fractions of the page. */
+export function rectsOf(text: PageText, from: number, to: number): Rect[] {
+  const boxes = text.runs
+    .filter((r) => r.at < to && r.at + r.str.length > from)
+    .map((r) => ({ r, a: Math.max(0, from - r.at), b: Math.min(r.str.length, to - r.at) }))
+    .filter(({ r, a, b }) => r.str.slice(a, b).trim())
+    .map(({ r, a, b }) => r.box(a, b));
+  return lineRects(boxes, { left: 0, top: 0, width: text.width, height: text.height });
+}
+
+export type Target = DocAction["target"];
+
 /** Finds a passage in the document by its words: on the page given, or failing that on the
  *  pages around it. `until`: the last words of a long passage of which `quote` is the start.
- *  Null when the document has no such words (or no text at all, like a scan). */
-export async function locate(pdf: PdfDoc, page: number | null, quote: string, until = ""): Promise<Passage | null> {
+ *  `target`: the figure, table or equation the words are the caption or the number of, taken
+ *  as a whole. Null when the document has no such words (or no text at all, like a scan
+ *  nothing was read of). */
+export async function locate(pdf: PdfDoc, page: number | null, quote: string, until = "", target: Target = ""): Promise<Passage | null> {
   const order = nearestPages(Math.min(pdf.numPages, Math.max(1, page ?? 1)), pdf.numPages);
-  for (const loosely of [false, true]) {
+  if (target) {
+    for (const n of order) {
+      const whole = await figureAt(pdf, n, quote, target).catch(() => null);
+      if (whole) return whole;
+    }
+    // Not found as one: an equation is nothing without its number; the others are their words.
+    if (target === "equation") return null;
+  }
+  for (const how of SEARCHES) {
     for (const n of order) {
       const text = await pageText(pdf, n);
-      const found = findIn(text, quote, until, loosely);
+      const found = findIn(text, quote, until, how);
       if (!found) continue;
       const [from, to] = found;
-      const boxes = text.runs
-        .filter((r) => r.at < to && r.at + r.str.length > from)
-        .map((r) => ({ r, a: Math.max(0, from - r.at), b: Math.min(r.str.length, to - r.at) }))
-        .filter(({ r, a, b }) => r.str.slice(a, b).trim())
-        .map(({ r, a, b }) => r.box(a, b));
-      const rects = lineRects(boxes, { left: 0, top: 0, width: text.width, height: text.height });
+      const rects = rectsOf(text, from, to);
       if (rects.length === 0) continue;
       return { page: n, quote: tidy(text.raw.slice(from, to)), prefix: tidy(text.raw.slice(0, from)).slice(-80), suffix: tidy(text.raw.slice(to)).slice(0, 80), rects };
     }

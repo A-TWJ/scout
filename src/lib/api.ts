@@ -53,6 +53,8 @@ import type {
   AskContext,
   AskOptions,
   ReaderDoc,
+  OcrState,
+  PageText,
 } from "./types";
 
 export const api = {
@@ -160,6 +162,9 @@ export const api = {
     invoke<string[]>("plan_lookup", { itemId, question, context }),
   /** What opening the item's document comes to, downloading it first when needed. */
   readerDocument: (id: ItemId) => invoke<ReaderDoc>("reader_document", { id }),
+  /** Fetches the item's PDF through a window that loads its site like a browser (for sites that
+   *  give the file to nothing else). Resolves once the document is there, or says why it is not. */
+  fetchDocumentInWindow: (id: ItemId) => invoke<ReaderDoc>("fetch_document_in_window", { id }),
   /** The bytes of the item's PDF, for Scout's reader. */
   readDocument: (id: ItemId) => invoke<ArrayBuffer>("read_document", { id }),
   /** The reader's highlights and notes on an item, in reading order. */
@@ -167,6 +172,15 @@ export const api = {
   /** Adds a highlight or note (id 0), or changes the colour and comment of one. */
   saveAnnotation: (annotation: Annotation) => invoke<Annotation>("save_annotation", { annotation }),
   deleteAnnotation: (id: number) => invoke<void>("delete_annotation", { id }),
+  /** Whether Scout can read scanned pages yet. */
+  ocrState: () => invoke<OcrState>("ocr_state"),
+  /** Downloads what reading scanned pages takes (12 MB, once). */
+  prepareOcr: () => invoke<OcrState>("prepare_ocr"),
+  /** What Scout read on the pages of an item's scan so far. */
+  listPageText: (itemId: ItemId) => invoke<PageText[]>("list_page_text", { itemId }),
+  /** Reads the text of one page from its image (a byte of grey per pixel) and keeps it. */
+  recognizePage: (itemId: ItemId, page: number, width: number, height: number, grey: Uint8Array) =>
+    invoke<PageText>("recognize_page", grey, { headers: { "x-item": String(itemId), "x-page": String(page), "x-width": String(width), "x-height": String(height) } }),
   clearItemChat: (itemId: ItemId) => invoke<void>("clear_item_chat", { itemId }),
   /** The latest digest briefing of a topic, unless dismissed. */
   topicBriefing: (topicId: TopicId) => invoke<TopicBriefing | null>("topic_briefing", { topicId }),

@@ -100,7 +100,11 @@ pub async fn export_items(core: &Arc<Core>, ids: Vec<ItemId>, format: &str, path
 
 pub enum DocTarget {
     File(PathBuf),
-    Url(String),
+    /// No document: the item's page. `needs_browser`: its site gave the PDF only to a browser.
+    Url {
+        url: String,
+        needs_browser: bool,
+    },
 }
 
 /// The local document (downloaded if needed), else the item's web page.
@@ -108,51 +112,60 @@ pub async fn document(core: &Arc<Core>, id: ItemId) -> Result<DocTarget> {
     let item = core.db.call(move |c| items::require(c, id)).await?;
     let tid = item.topic_id;
     let topic = core.db.call(move |c| topics::require(c, tid)).await?;
+    let mut needs_browser = false;
     match docs::ensure(core, &topic, &item).await {
         Ok(Some(p)) => {
             core.sink.items_changed(Some(tid));
             return Ok(DocTarget::File(p));
         }
         Ok(None) => {}
-        Err(e) => core.warn(Some(tid), format!("Download failed, opening the web page instead: {e:#}")),
+        Err(e) => {
+            needs_browser = e.downcast_ref::<crate::sources::NeedsBrowser>().is_some();
+            core.warn(Some(tid), format!("The document was not downloaded: {e:#}"));
+        }
     }
     let url = [item.pdf_url.as_deref(), Some(item.url.as_str())]
         .into_iter()
         .flatten()
         .find(|u| u.starts_with("http://") || u.starts_with("https://"))
         .ok_or_else(|| anyhow!("This item has no document or link to open."))?;
-    Ok(DocTarget::Url(url.to_string()))
+    Ok(DocTarget::Url { url: url.to_string(), needs_browser })
 }
 
 /// Largest document the in-app reader takes; a bigger one opens in the system's viewer.
 const MAX_READER_BYTES: u64 = 150 * 1024 * 1024;
 
 /// The item's document as a file, downloaded first when needed, with whether it is a PDF.
-async fn local_document(core: &Arc<Core>, id: ItemId) -> Result<Option<(PathBuf, bool, u64)>> {
-    let DocTarget::File(path) = document(core, id).await? else { return Ok(None) };
+async fn local_document(core: &Arc<Core>, id: ItemId) -> Result<std::result::Result<(PathBuf, bool, u64), bool>> {
+    let path = match document(core, id).await? {
+        DocTarget::File(path) => path,
+        DocTarget::Url { needs_browser, .. } => return Ok(Err(needs_browser)),
+    };
     let mut head = [0u8; 1024];
     let (n, len) = {
         use tokio::io::AsyncReadExt;
         let mut f = tokio::fs::File::open(&path).await.with_context(|| format!("cannot open {}", path.display()))?;
         (f.read(&mut head).await?, f.metadata().await?.len())
     };
-    Ok(Some((path, crate::ai::is_pdf(&head[..n]), len)))
+    Ok(Ok((path, crate::ai::is_pdf(&head[..n]), len)))
 }
 
 /// What opening the item's document comes to: Scout's own reader for a PDF, the system's
 /// viewer for anything else, the web page when there is no document.
 pub async fn reader_document(core: &Arc<Core>, id: ItemId) -> Result<ReaderDoc> {
     Ok(match local_document(core, id).await? {
-        Some((_, true, bytes)) if bytes <= MAX_READER_BYTES => ReaderDoc { kind: "pdf".into(), bytes },
-        Some((_, _, bytes)) => ReaderDoc { kind: "file".into(), bytes },
-        None => ReaderDoc { kind: "link".into(), bytes: 0 },
+        Ok((_, true, bytes)) if bytes <= MAX_READER_BYTES => {
+            ReaderDoc { kind: "pdf".into(), bytes, needs_browser: false }
+        }
+        Ok((_, _, bytes)) => ReaderDoc { kind: "file".into(), bytes, needs_browser: false },
+        Err(needs_browser) => ReaderDoc { kind: "link".into(), bytes: 0, needs_browser },
     })
 }
 
 /// The bytes of the item's PDF, for the reader. Only ever a file Scout keeps as an item's document.
 pub async fn document_bytes(core: &Arc<Core>, id: ItemId) -> Result<Vec<u8>> {
     match local_document(core, id).await? {
-        Some((path, true, bytes)) if bytes <= MAX_READER_BYTES => {
+        Ok((path, true, bytes)) if bytes <= MAX_READER_BYTES => {
             tokio::fs::read(&path).await.with_context(|| format!("cannot read {}", path.display()))
         }
         _ => Err(anyhow!("This item has no PDF to show here.")),

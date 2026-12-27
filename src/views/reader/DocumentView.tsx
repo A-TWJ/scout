@@ -4,8 +4,11 @@
 // An answer given here can act on the document: point at the place it is about, and make the
 // marks the reader asked the assistant for. Those marks are kept like the reader's own, say
 // whose they are, and are undone together from the answer that made them.
+//
+// The reader can also draw on a page by hand. And a document that is a scan, with no text of
+// its own, can be read by Scout on this computer: its pages then have text like any other.
 
-import { Copy, ExternalLink, Highlighter, MapPin, MessageSquare, MessageSquarePlus, Minus, PanelRightClose, PanelRightOpen, Plus, StickyNote } from "lucide-react";
+import { ArrowRight, Copy, ExternalLink, Highlighter, MapPin, MessageSquare, MessageSquarePlus, Minus, PanelRightClose, PanelRightOpen, Pencil, Plus, ScanText, StickyNote, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { BackToInbox } from "../../components/forms/layout";
@@ -18,9 +21,24 @@ import { useApp } from "../../lib/store";
 import type { Annotation, AskContext, ChatMessage, DocAction, HighlightColor, Item, ItemId, MarkStyle } from "../../lib/types";
 import { NotesPanel } from "./NotesPanel";
 import { PdfPane, type PdfPaneHandle, type Pointer } from "./PdfPane";
-import { HIGHLIGHT_COLORS, colorCss, inkCss, locate, openPdf, selectedPassages, selectionEnd, type Passage, type PdfDoc, type Rect } from "./pdf";
+import { HIGHLIGHT_COLORS, colorCss, inkCss, locate, openPdf, pageImage, readLines, scannedPages, selectedPassages, selectionEnd, setRead, type Passage, type PdfDoc, type Rect } from "./pdf";
 
 const ZOOMS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+/** The page image Scout reads a scan from: large enough for small print, and no larger than
+ *  the four pieces the recognition looks at it in (core/ocr.rs). */
+const READ_SIZE = { width: 1040, height: 1520 };
+
+/** Where the reading of a scan stands. */
+interface Scan {
+  /** The pages that are pictures of text and have not been read. */
+  unread: number[];
+  /** The page being read now; 0 while what the reading needs is being fetched. */
+  reading: number | null;
+  /** Whether what the reading needs is on this computer already. */
+  ready: boolean;
+  /** Asked to stop: it does after the page it is on. */
+  stopping?: boolean;
+}
 const pageKey = (id: ItemId) => `scout.reader.page.${id}`;
 
 function lastPage(id: ItemId): number {
@@ -39,8 +57,10 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
   const [error, setError] = useState<string | null>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [page, setPage] = useState(wanted ?? lastPage(itemId));
-  // Zoom 0 means "fit the width"; anything else is CSS pixels per PDF point.
-  const [zoom, setZoom] = usePersistedNumber("scout.reader.zoom", 0, 0, 3);
+  // Zoom 0 means "fit the width"; anything else is CSS pixels per PDF point. Kept as a percentage.
+  const [percent, setPercent] = usePersistedNumber("scout.reader.zoomPercent", 0, 0, 300);
+  const zoom = percent / 100;
+  const setZoom = (z: number) => setPercent(z * 100);
   const [fit, setFit] = useState(1);
   const [sideWidth] = usePersistedNumber("scout.reader.side", 400, 300, 640);
   const [sideOpen, setSideOpen] = useState(true);
@@ -54,6 +74,16 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
   // While an answer's marks are being made.
   const [acting, setActing] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; passages: Passage[] } | null>(null);
+  // Set while the reader draws by hand: the colour of the pen.
+  const [pen, setPen] = useState<HighlightColor | null>(null);
+  // The drawing the next line goes into: lines drawn one after another on a page are one drawing.
+  const drawing = useRef<{ id: number; page: number; color: HighlightColor; strokes: number[][] } | null>(null);
+  const saving = useRef<Promise<void>>(Promise.resolve());
+  // A scan and how far Scout has read it; `read` counts the pages read since it was opened.
+  const [scan, setScan] = useState<Scan | null>(null);
+  const [read, setReadCount] = useState(0);
+  // The reading that is going on, if one is: it stops when told to, or when the document goes.
+  const reading = useRef<{ stop: boolean } | null>(null);
   const [context, setContext] = useState<AskContext | null>(null);
   // A note being written: kept once it has text.
   const [draft, setDraft] = useState<{ page: number | null } | null>(null);
@@ -82,6 +112,64 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
       void task?.destroy();
     };
   }, [itemId]);
+
+  // A scan: what Scout read of it before is its text again, and the pages still to read are counted.
+  useEffect(() => {
+    if (!pdf) return;
+    let live = true;
+    const drop = () => {
+      if (reading.current) reading.current.stop = true;
+      reading.current = null;
+    };
+    drop();
+    setScan(null);
+    void (async () => {
+      for (const p of await api.listPageText(itemId).catch(() => [])) setRead(pdf, p);
+      if (!live) return;
+      setReadCount((n) => n + 1);
+      // The document may be closed while its pages are still being looked at.
+      const unread = (await scannedPages(pdf).catch(() => [])).filter((n) => !readLines(pdf, n));
+      if (unread.length === 0) return;
+      const ready = await api.ocrState().then((s) => s.ready, () => false);
+      if (live) setScan({ unread, reading: null, ready });
+    })();
+    return () => {
+      live = false;
+      drop();
+    };
+  }, [pdf, itemId]);
+
+  /** Reads the scanned pages, one after another, until done or stopped. */
+  const readScan = async () => {
+    if (!pdf || !scan || reading.current) return;
+    const run = { stop: false };
+    reading.current = run;
+    let unread = scan.unread;
+    let ready = scan.ready;
+    try {
+      setScan({ unread, reading: 0, ready });
+      if (!ready) ready = (await api.prepareOcr()).ready;
+      for (const n of scan.unread) {
+        if (run.stop) break;
+        setScan({ unread, reading: n, ready });
+        const size = (await pdf.getPage(n)).getViewport({ scale: 1 });
+        const image = await pageImage(pdf, n, Math.min(3, READ_SIZE.width / size.width, READ_SIZE.height / size.height));
+        const got = await api.recognizePage(itemId, n, image.width, image.height, image.grey);
+        // The page was read and is kept, even if the reading was stopped meanwhile.
+        if (reading.current !== run) return;
+        setRead(pdf, got);
+        setReadCount((c) => c + 1);
+        unread = unread.filter((p) => p !== n);
+      }
+      if (unread.length === 0) toast.success("Scout has read the scan: its text can be selected, and the assistant can quote and mark it.");
+    } catch (e) {
+      if (reading.current === run) toast.error(`Couldn't read the scan: ${errMsg(e)}`);
+    }
+    // Another document was opened meanwhile: its state is not this reading's to set.
+    if (reading.current !== run) return;
+    reading.current = null;
+    setScan(unread.length > 0 ? { unread, reading: null, ready } : null);
+  };
 
   const onPage = useCallback(
     (n: number) => {
@@ -145,6 +233,7 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
     prefix: "",
     suffix: "",
     rects: [],
+    strokes: [],
     comment: "",
     chatId: null,
     createdAt: 0,
@@ -152,6 +241,67 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
     ...patch,
   });
   const reload = () => api.listAnnotations(itemId).then(setAnnotations, () => {});
+
+  /** A line the reader drew: it joins the drawing being made on that page, or starts one. */
+  const onStroke = (onPage: number, points: number[]) => {
+    const color = pen ?? "pink";
+    saving.current = saving.current.then(async () => {
+      const same = drawing.current?.page === onPage && drawing.current.color === color ? drawing.current : null;
+      const keep = async (into: typeof same) => {
+        const saved = await api.saveAnnotation(blank({ id: into?.id ?? 0, kind: "drawing", page: onPage, color, strokes: [...(into?.strokes ?? []), points] }));
+        drawing.current = { id: saved.id, page: onPage, color, strokes: saved.strokes };
+      };
+      try {
+        // The drawing may have been deleted meanwhile: the line then starts a new one.
+        await keep(same).catch((e) => (same ? keep(null) : Promise.reject(e)));
+      } catch (e) {
+        toast.error(`Couldn't save the drawing: ${errMsg(e)}`);
+      }
+      await reload();
+    });
+  };
+  /** Takes back the last line of the drawing being made. */
+  const undoStroke = () => {
+    saving.current = saving.current.then(async () => {
+      const cur = drawing.current;
+      if (!cur) return;
+      try {
+        if (cur.strokes.length <= 1) {
+          await api.deleteAnnotation(cur.id);
+          drawing.current = null;
+        } else {
+          const saved = await api.saveAnnotation(blank({ id: cur.id, kind: "drawing", page: cur.page, color: cur.color, strokes: cur.strokes.slice(0, -1) }));
+          drawing.current = { ...cur, strokes: saved.strokes };
+        }
+      } catch {
+        drawing.current = null;
+      }
+      await reload();
+    });
+  };
+  const takePen = (color: HighlightColor | null) => {
+    if (color !== pen) drawing.current = null;
+    setPen(color);
+    if (color) {
+      window.getSelection()?.removeAllRanges();
+      setMenu(null);
+    }
+  };
+  // While drawing: Escape puts the pen down, Ctrl+Z takes back a line.
+  useEffect(() => {
+    if (!pen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        takePen(null);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !(e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement)) {
+        e.preventDefault();
+        undoStroke();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  });
   const add = async (a: Annotation): Promise<Annotation | null> => {
     try {
       const saved = await api.saveAnnotation(a);
@@ -206,7 +356,8 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
     setAnnotations((list) => list.filter((x) => x.id !== a.id));
     try {
       await api.deleteAnnotation(a.id);
-      toast(a.kind === "highlight" ? "Highlight removed" : "Note deleted", {
+      if (drawing.current?.id === a.id) drawing.current = null;
+      toast(a.kind === "highlight" ? "Highlight removed" : a.kind === "drawing" ? "Drawing removed" : "Note deleted", {
         action: { label: "Undo", onClick: () => void add({ ...a, id: 0 }) },
       });
     } catch (e) {
@@ -243,7 +394,7 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
     let made = 0;
     try {
       for (const a of m.actions ?? []) {
-        const place = a.quote ? await locate(pdf, a.page, a.quote, a.until) : null;
+        const place = a.quote ? await locate(pdf, a.page, a.quote, a.until, a.target) : null;
         if (a.quote && !place) lost++;
         if (a.kind === "show") {
           if (!again) shown ??= place ?? (a.page ? { page: a.page, rects: [] } : null);
@@ -274,15 +425,16 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
   const showAction = async (a: DocAction) => {
     if (!pdf) return;
     if (!a.quote && !a.page) return setTab("notes");
-    const place = a.quote ? await locate(pdf, a.page, a.quote, a.until) : null;
+    const place = a.quote ? await locate(pdf, a.page, a.quote, a.until, a.target) : null;
     if (place) return pointAt(place.page, place.rects);
     if (a.page) pointAt(a.page, []);
     if (a.quote) toast(a.page ? `Those words were not found in the document. This is page ${a.page}, the one the answer names.` : "Those words were not found in the document.");
   };
 
+  /** The next size up or down from the one on screen, which may be the fitted one. */
   const step = (dir: 1 | -1) => {
-    const at = ZOOMS.reduce((best, z, i) => (Math.abs(z - scale) < Math.abs(ZOOMS[best] - scale) ? i : best), 0);
-    setZoom(ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, at + dir))]);
+    const next = dir > 0 ? ZOOMS.find((z) => z > scale + 0.01) : [...ZOOMS].reverse().find((z) => z < scale - 0.01);
+    if (next) setZoom(next);
   };
   const back = () => {
     if (item) selectItem(item.id);
@@ -300,6 +452,23 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
         </div>
         {pdf && (
           <>
+            {pen && (
+              <div data-pen-bar className="flex items-center gap-1.5 rounded-md border border-border px-1.5 py-1">
+                {HIGHLIGHT_COLORS.map((c) => (
+                  <button key={c.color} aria-label={`Draw in ${c.label.toLowerCase()}`} title={`Draw in ${c.label.toLowerCase()}`} aria-pressed={pen === c.color} onClick={() => takePen(c.color)} className={cx("h-3.5 w-3.5 rounded-full ring-offset-1 ring-offset-bg transition-opacity", pen === c.color ? "ring-1 ring-fg" : "opacity-50 hover:opacity-100")} style={{ background: c.ink }} />
+                ))}
+                <Tip label="Take back the last line (Ctrl+Z)">
+                  <button aria-label="Take back the last line" className="ml-0.5 flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-hover hover:text-fg" onClick={undoStroke}>
+                    <Undo2 size={13} />
+                  </button>
+                </Tip>
+              </div>
+            )}
+            <Tip label={pen ? "Stop drawing (Esc)" : "Draw on the page"}>
+              <button aria-label="Draw on the page" aria-pressed={!!pen} className={cx(iconBtn, pen && "bg-hover text-fg")} onClick={() => takePen(pen ? null : "pink")}>
+                <Pencil size={14} />
+              </button>
+            </Tip>
             <PageBox page={page} pages={pages} onGo={goToPage} />
             <div className="flex items-center">
               <Tip label="Zoom out">
@@ -345,7 +514,36 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
               <Spinner /> Opening the document…
             </div>
           ) : (
-            <PdfPane ref={pane} pdf={pdf} scale={scale} annotations={annotations} flash={flash} pointer={pointer} onPage={onPage} onFit={onFit} startPage={page} onPick={(a) => (setSideOpen(true), setTab("notes"), setFocus(a.id))} />
+            <div className="flex h-full flex-col">
+              {scan && (
+                <ScanBar
+                  scan={scan}
+                  pages={pages}
+                  onRead={() => void readScan()}
+                  onStop={() => {
+                    if (reading.current) reading.current.stop = true;
+                    setScan((s) => s && { ...s, stopping: true });
+                  }}
+                />
+              )}
+              <div className="min-h-0 flex-1">
+                <PdfPane
+                  ref={pane}
+                  pdf={pdf}
+                  scale={scale}
+                  annotations={annotations}
+                  flash={flash}
+                  pointer={pointer}
+                  pen={pen}
+                  read={read}
+                  onPage={onPage}
+                  onFit={onFit}
+                  onStroke={onStroke}
+                  startPage={page}
+                  onPick={(a) => (setSideOpen(true), setTab("notes"), setFocus(a.id))}
+                />
+              </div>
+            </div>
           )}
         </div>
 
@@ -390,6 +588,7 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
                   renderActions={(m) => (
                     <AnswerActions
                       pdf={pdf}
+                      read={read}
                       actions={m.actions ?? []}
                       made={annotations.filter((a) => a.chatId === m.id && a.author === "assistant").length}
                       busy={acting}
@@ -438,11 +637,49 @@ function TabButton({ active, onClick, icon, children }: { active: boolean; onCli
   );
 }
 
-const DID: Record<DocAction["kind"], string> = { show: "Shown", highlight: "Highlighted", underline: "Underlined", box: "Boxed", note: "Note" };
+const DID: Record<DocAction["kind"], string> = { show: "Shown", highlight: "Highlighted", underline: "Underlined", strike: "Struck through", box: "Boxed", circle: "Circled", arrow: "Arrow", note: "Note" };
+const WHOLE: Record<DocAction["target"], string> = { "": "", figure: "the figure", table: "the table", equation: "the equation" };
+const SWATCH: Partial<Record<DocAction["kind"], string>> = {
+  highlight: "h-2.5 w-3 rounded-[2px]",
+  underline: "h-0 w-3 border-b-2",
+  strike: "h-0 w-3 border-b-2",
+  box: "h-2.5 w-3 rounded-[2px] border-[1.5px]",
+  circle: "h-2.5 w-3 rounded-full border-[1.5px]",
+};
+
+/** Says that a document is a scan, and has Scout read it when the reader wants that. */
+function ScanBar({ scan, pages, onRead, onStop }: { scan: Scan; pages: number; onRead: () => void; onStop: () => void }) {
+  return (
+    <div data-scan-bar className="flex shrink-0 items-center gap-3 border-b border-border bg-surface px-4 py-2 text-[12.5px] text-muted">
+      <ScanText size={15} className="shrink-0 text-fg" />
+      {scan.reading == null ? (
+        <>
+          <span className="min-w-0 flex-1">
+            {scan.unread.length === pages ? "This document is a scan" : scan.unread.length === 1 ? "1 page of this document is a scan" : `${scan.unread.length} pages of this document are scans`}: pictures of pages, with no text to select, search or quote. Scout can read {scan.unread.length === 1 ? "it" : "them"} on this computer{scan.ready ? "" : " (it downloads 12 MB for that, once)"}.
+          </span>
+          <Button size="sm" variant="outline" onClick={onRead}>
+            Read the text
+          </Button>
+        </>
+      ) : (
+        <>
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            <Spinner className="h-3 w-3" />
+            {scan.stopping ? "Stopping after this page…" : scan.reading === 0 ? "Getting ready to read…" : `Reading page ${scan.reading} of ${pages}…`}
+          </span>
+          <Button size="sm" variant="ghost" disabled={scan.stopping} onClick={onStop}>
+            Stop
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
 
 /** What an answer did on the document: each place a click away, its marks undone in one go. */
 function AnswerActions({
   pdf,
+  read,
   actions,
   made,
   busy,
@@ -451,6 +688,8 @@ function AnswerActions({
   onAgain,
 }: {
   pdf: PdfDoc | null;
+  /** Changes when Scout has read more of a scan: places are looked for again. */
+  read: number;
   actions: DocAction[];
   /** How many of its marks are on the document now. */
   made: number;
@@ -465,11 +704,11 @@ function AnswerActions({
   useEffect(() => {
     if (!pdf) return;
     let live = true;
-    void Promise.all(actions.map((a) => (a.quote ? locate(pdf, a.page, a.quote, a.until).catch(() => null) : null))).then((found) => live && setPlaces(found));
+    void Promise.all(actions.map((a) => (a.quote ? locate(pdf, a.page, a.quote, a.until, a.target).catch(() => null) : null))).then((found) => live && setPlaces(found));
     return () => {
       live = false;
     };
-  }, [pdf, actions]);
+  }, [pdf, actions, read]);
   if (actions.length === 0) return null;
   const pageOf = (a: DocAction, i: number) => places?.[i]?.page ?? a.page;
   const missing = (a: DocAction, i: number) => !!a.quote && places != null && !places[i];
@@ -484,17 +723,17 @@ function AnswerActions({
               <MapPin size={12} />
             ) : a.kind === "note" ? (
               <StickyNote size={12} />
+            ) : a.kind === "arrow" ? (
+              <ArrowRight size={12} strokeWidth={2.5} style={{ color: inkCss(a.color || "yellow") }} />
             ) : (
-              <span
-                className={cx("block", a.kind === "underline" ? "h-0 w-3 border-b-2" : a.kind === "box" ? "h-2.5 w-3 rounded-[2px] border-[1.5px]" : "h-2.5 w-3 rounded-[2px]")}
-                style={a.kind === "highlight" ? { background: colorCss(a.color || "yellow") } : { borderColor: inkCss(a.color || "yellow") }}
-              />
+              <span className={cx("block", SWATCH[a.kind])} style={a.kind === "highlight" ? { background: colorCss(a.color || "yellow") } : { borderColor: inkCss(a.color || "yellow") }} />
             )}
           </span>
           <span className="min-w-0 flex-1">
             <span className="font-medium text-fg">
               {DID[a.kind]}
               {pageOf(a, i) ? ` · p. ${pageOf(a, i)}` : ""}
+              {a.target && places?.[i] ? ` · ${WHOLE[a.target]}` : ""}
             </span>
             {a.quote && (
               <span className="line-clamp-2">

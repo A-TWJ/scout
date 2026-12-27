@@ -26,6 +26,7 @@ const MAX_LOOKUPS = 3;
 const SOURCE_LABEL: Record<string, string> = {
   "full-document": "From the full document",
   "extracted-text": "From the document text",
+  "recognised-text": "From the text Scout read in the scan",
   abstract: "From the abstract only: the full text was not available",
 };
 
@@ -203,7 +204,7 @@ export function AskPanel({
         <p className="mb-3 text-[12.5px] leading-relaxed text-muted">
           Ask a question and get an answer grounded in this item's {hasDoc ? "full text" : "abstract and metadata"}. The answer says when the {hasDoc ? "document" : "item"} doesn't
           cover it{panel ? ", and cites the pages it comes from" : ""}.
-          {view && " You can also ask to be shown where something is, or to have passages highlighted, underlined, boxed or noted for you."}
+          {view && " You can also ask to be shown where something is (a passage, a figure, a table, an equation), or to have things highlighted, underlined, boxed, circled or noted for you."}
         </p>
       )}
       <div className="space-y-4">

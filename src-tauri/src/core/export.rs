@@ -157,7 +157,8 @@ fn markdown_notes(out: &mut String, notes: &[Annotation]) {
         }
         let comment = a.comment.trim();
         if !comment.is_empty() {
-            let lead = if quote.is_empty() && !page.is_empty() { format!("Note{page}: ") } else { String::new() };
+            let what = if a.kind == "drawing" { "Drawing" } else { "Note" };
+            let lead = if quote.is_empty() && !page.is_empty() { format!("{what}{page}: ") } else { String::new() };
             out.push_str(&format!("{lead}{comment}\n\n"));
         }
     }

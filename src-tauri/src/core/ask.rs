@@ -12,7 +12,7 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Result};
 
 use super::app::{now, Core};
-use super::db::{chat, items, topics};
+use super::db::{chat, items, page_text, topics};
 use super::{docs, papers, providers};
 use crate::ai::{self, AskExtra};
 use crate::models::{AskContext, AskOptions, ChatMessage, Item, ItemId, LookupSource, Paper, ReaderView};
@@ -138,6 +138,7 @@ pub async fn ask(core: &Arc<Core>, id: ItemId, question: &str, options: AskOptio
     }
 
     let found = look_up(core, &item, &lookups).await?;
+    let recognised = core.db.call(move |c| page_text::plain(c, id)).await?;
     if options.web_search {
         core.info(
             Some(tid),
@@ -149,6 +150,7 @@ pub async fn ask(core: &Arc<Core>, id: ItemId, question: &str, options: AskOptio
         lookups: &found,
         web_search: if options.web_search { ai::MAX_WEB_SEARCHES } else { 0 },
         view: reader_view(options.view),
+        recognised: &recognised,
     };
     let earlier = history(core, id).await?;
     let _permit = core.ai_limit.acquire().await;

@@ -15,6 +15,7 @@ pub mod grouping;
 pub mod item_ops;
 pub mod jobs;
 mod limiter;
+pub mod ocr;
 pub mod papers;
 pub mod paths;
 mod pdf_meta;

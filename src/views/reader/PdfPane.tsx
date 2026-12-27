@@ -2,10 +2,10 @@
 // the others keep their place as blank sheets of the right size.
 
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from "react";
-import type { Annotation } from "../../lib/types";
+import type { Annotation, HighlightColor, PageWord } from "../../lib/types";
 import { cx } from "../../components/ui";
 import { ArrowBigRight } from "lucide-react";
-import { colorCss, frames, inkCss, pdfjs, type PdfDoc, type Rect } from "./pdf";
+import { colorCss, frames, inkCss, isScanned, pdfjs, readLines, type PdfDoc, type Rect } from "./pdf";
 
 export interface PdfPaneHandle {
   /** Brings a page to the top of the view. */
@@ -34,6 +34,10 @@ const MAX_DENSITY = 2;
 /** Pages this far outside the view (in pixels) are still kept drawn. */
 const KEEP_DRAWN = "1400px 0px";
 const GAP = 16;
+/** The width of a line drawn by hand, in PDF points. */
+const PEN_WIDTH = 1.6;
+/** Points kept of one line drawn by hand. */
+const MAX_POINTS = 1500;
 
 export function PdfPane({
   pdf,
@@ -41,9 +45,12 @@ export function PdfPane({
   annotations,
   flash,
   pointer,
+  pen,
+  read,
   onPage,
   onPick,
   onFit,
+  onStroke,
   startPage,
   ref,
 }: {
@@ -55,12 +62,18 @@ export function PdfPane({
   flash: number | null;
   /** A place being pointed at. */
   pointer: Pointer | null;
+  /** Set while the reader draws by hand: the colour of the pen. */
+  pen: HighlightColor | null;
+  /** Changes whenever Scout has read another scanned page, so its text can be laid over it. */
+  read: number;
   /** The page most of the view shows, as the reader scrolls. */
   onPage: (page: number) => void;
   /** A click on a highlight. */
   onPick: (a: Annotation) => void;
   /** The width available for a page, and the width of the first page in PDF points. */
   onFit: (available: number, pageWidth: number) => void;
+  /** A line drawn by hand on a page, as [x, y, x, y, …] in fractions of the page. */
+  onStroke: (page: number, points: number[]) => void;
   startPage: number;
   ref: Ref<PdfPaneHandle>;
 }) {
@@ -171,15 +184,57 @@ export function PdfPane({
             scale={scale}
             size={sizes[n] ?? first}
             draw={near.has(n)}
-            marks={annotations.filter((a) => a.page === n && a.kind === "highlight")}
+            marks={annotations.filter((a) => a.page === n && a.kind !== "note")}
             flash={flash}
             pointer={pointer?.page === n ? pointer : null}
+            pen={pen}
+            read={read}
             onSize={onSize}
             onPick={onPick}
+            onStroke={onStroke}
           />
         ))}
     </div>
   );
+}
+
+let ruler: CanvasRenderingContext2D | null = null;
+
+/** Lays the words Scout read on a scanned page over its image, so they can be selected like
+ *  the text of any other page. `size`: the page in PDF points. */
+function layRead(layer: HTMLElement, lines: PageWord[][], size: Size) {
+  ruler ??= document.createElement("canvas").getContext("2d");
+  if (ruler) ruler.font = "100px sans-serif";
+  const nodes: Node[] = [];
+  for (const line of lines) {
+    line.forEach((w, i) => {
+      const span = document.createElement("span");
+      // The space after a word is part of it, so that what is selected reads as words.
+      span.textContent = i + 1 < line.length ? `${w.text} ` : w.text;
+      const height = w.h * size.h;
+      const natural = ((ruler?.measureText(w.text).width ?? 0) * height) / 100;
+      span.style.left = `${w.x * 100}%`;
+      span.style.top = `${w.y * 100}%`;
+      span.style.fontFamily = "sans-serif";
+      span.style.setProperty("--font-height", `${height}px`);
+      span.style.setProperty("--scale-x", String(natural > 0 ? (w.w * size.w) / natural : 1));
+      nodes.push(span);
+    });
+    const br = document.createElement("br");
+    br.setAttribute("role", "presentation");
+    nodes.push(br);
+  }
+  layer.replaceChildren(...nodes);
+  layer.dataset.read = "true";
+}
+
+/** A line drawn by hand as the path of an SVG whose box is the page (0 to 1 both ways): through
+ *  the middle of each stretch, so it bends where the hand did and has no corners. */
+function strokePath(p: number[]): string {
+  if (p.length < 4) return "";
+  let d = `M${p[0]} ${p[1]}`;
+  for (let i = 2; i < p.length - 2; i += 2) d += ` Q${p[i]} ${p[i + 1]} ${(p[i] + p[i + 2]) / 2} ${(p[i + 1] + p[i + 3]) / 2}`;
+  return `${d} L${p[p.length - 2]} ${p[p.length - 1]}`;
 }
 
 const PdfPage = memo(function PdfPage({
@@ -191,8 +246,11 @@ const PdfPage = memo(function PdfPage({
   marks,
   flash,
   pointer,
+  pen,
+  read,
   onSize,
   onPick,
+  onStroke,
 }: {
   pdf: PdfDoc;
   n: number;
@@ -202,12 +260,18 @@ const PdfPage = memo(function PdfPage({
   marks: Annotation[];
   flash: number | null;
   pointer: Pointer | null;
+  pen: HighlightColor | null;
+  read: number;
   onSize: (n: number, size: Size) => void;
   onPick: (a: Annotation) => void;
+  onStroke: (page: number, points: number[]) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
+  // The line being drawn by hand, until the pen is lifted.
+  const [line, setLine] = useState<number[] | null>(null);
+  const drawing = useRef<number[] | null>(null);
 
   useEffect(() => {
     const c = canvas.current;
@@ -221,7 +285,8 @@ const PdfPage = memo(function PdfPage({
         const page = await pdf.getPage(n);
         if (stopped) return;
         const viewport = page.getViewport({ scale });
-        onSize(n, { w: viewport.width / scale, h: viewport.height / scale });
+        const pageSize = { w: viewport.width / scale, h: viewport.height / scale };
+        onSize(n, pageSize);
         const density = Math.min(window.devicePixelRatio || 1, MAX_DENSITY);
         c.width = Math.floor(viewport.width * density);
         c.height = Math.floor(viewport.height * density);
@@ -229,9 +294,13 @@ const PdfPage = memo(function PdfPage({
         await rendering.promise;
         if (stopped) return;
         layer.replaceChildren();
+        delete layer.dataset.read;
         const tl = new pdfjs.TextLayer({ textContentSource: page.streamTextContent(), container: layer, viewport });
         textLayer = tl;
         await tl.render();
+        // A scanned page has no text of its own: what Scout read on it stands in.
+        const lines = readLines(pdf, n);
+        if (!stopped && lines && (await isScanned(pdf, n)) && !stopped) layRead(layer, lines, pageSize);
         setFailed(false);
       } catch (e) {
         // A cancelled drawing (the page scrolled away, the zoom changed) is no failure.
@@ -245,22 +314,76 @@ const PdfPage = memo(function PdfPage({
     };
   }, [pdf, n, scale, draw, onSize]);
 
+  // A scanned page that was just read gets its text without being drawn again.
+  useEffect(() => {
+    const layer = text.current;
+    const lines = readLines(pdf, n);
+    if (!draw || !layer || !lines || layer.dataset.read) return;
+    let live = true;
+    void isScanned(pdf, n).then((scan) => live && scan && layRead(layer, lines, size));
+    return () => {
+      live = false;
+    };
+  }, [pdf, n, draw, read, size]);
+
   // A sheet far from the view gives its memory back.
   useEffect(() => {
     if (draw) return;
     if (canvas.current) canvas.current.width = canvas.current.height = 0;
     text.current?.replaceChildren();
+    if (text.current) delete text.current.dataset.read;
   }, [draw]);
 
-  // A click that selects nothing, on a highlight, picks it.
+  // A click that selects nothing, on a mark, picks it: a highlight before a drawing around it.
   const onClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!window.getSelection()?.isCollapsed) return;
+    if (pen || !window.getSelection()?.isCollapsed) return;
     const box = e.currentTarget.getBoundingClientRect();
     const x = (e.clientX - box.left) / box.width;
     const y = (e.clientY - box.top) / box.height;
-    const hit = marks.find((a) => a.rects.some(([rx, ry, rw, rh]) => x >= rx && x <= rx + rw && y >= ry && y <= ry + rh));
+    const under = (a: Annotation) => a.rects.some(([rx, ry, rw, rh]) => x >= rx && x <= rx + rw && y >= ry && y <= ry + rh);
+    const hit = marks.find((a) => a.kind === "highlight" && under(a)) ?? marks.find(under);
     if (hit) onPick(hit);
   };
+
+  // Drawing by hand: from where the pen goes down to where it is lifted, one line.
+  const at = (e: React.PointerEvent<HTMLDivElement>): [number, number] => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const part = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 1e4) / 1e4;
+    return [part((e.clientX - box.left) / box.width), part((e.clientY - box.top) / box.height)];
+  };
+  const penDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    drawing.current = at(e);
+    setLine(drawing.current);
+  };
+  const penMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const points = drawing.current;
+    if (!points || points.length >= 2 * MAX_POINTS) return;
+    const [x, y] = at(e);
+    const box = e.currentTarget.getBoundingClientRect();
+    // Not a point for every tremble of the hand.
+    if (Math.hypot((x - points[points.length - 2]) * box.width, (y - points[points.length - 1]) * box.height) < 1.5) return;
+    points.push(x, y);
+    setLine([...points]);
+  };
+  const penUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const points = drawing.current;
+    drawing.current = null;
+    if (!points || e.type === "pointercancel") return setLine(null);
+    // A tap leaves a dot.
+    if (points.length === 2) points.push(points[0] + 0.0005, points[1] + 0.0005);
+    // The line stays as drawn until it comes back saved (or, if that fails, for a moment).
+    const kept = [...points];
+    setLine(kept);
+    window.setTimeout(() => setLine((l) => (l === kept ? null : l)), 2500);
+    onStroke(n, points);
+  };
+  const drawn = marks.reduce((count, a) => count + a.strokes.length, 0);
+  useEffect(() => {
+    if (!drawing.current) setLine(null);
+  }, [drawn]);
 
   const style = {
     width: size.w * scale,
@@ -270,35 +393,75 @@ const PdfPage = memo(function PdfPage({
     "--user-unit": 1,
     "--total-scale-factor": scale,
   } as CSSProperties;
+  const drawings = marks.filter((a) => a.kind === "drawing");
+  const stroke = { fill: "none", strokeWidth: PEN_WIDTH * scale, strokeLinecap: "round", strokeLinejoin: "round", vectorEffect: "non-scaling-stroke" } as const;
 
   return (
     <div data-page={n} onClick={onClick} style={style} className="relative mx-auto bg-white shadow-card ring-1 ring-black/5">
       <canvas ref={canvas} className="absolute inset-0 h-full w-full" />
       <div className="pointer-events-none absolute inset-0">
         {marks.flatMap((a) => {
+          if (a.kind !== "highlight") return [];
           const lit = flash === a.id && "animate-pulse ring-2 ring-black/40";
-          // A frame goes around the passage with a little room; the other two follow its lines.
-          if (a.style === "box") {
-            return frames(a.rects).map(([x, y, w, h], i) => (
-              <div
-                key={`${a.id}-${i}`}
-                data-mark="box"
-                className={cx("absolute rounded-[3px] border-2", lit)}
-                style={{ left: `calc(${x * 100}% - 4px)`, top: `calc(${y * 100}% - 3px)`, width: `calc(${w * 100}% + 8px)`, height: `calc(${h * 100}% + 6px)`, borderColor: inkCss(a.color) }}
-              />
-            ));
+          const ink = inkCss(a.color);
+          // A frame, a circle and an arrow go with the passage as a block; the others follow its lines.
+          if (a.style === "box" || a.style === "circle") {
+            return frames(a.rects).map(([x, y, w, h], i) => {
+              // Round like an ellipse around something blocky, like a pill around a line or two of text.
+              const long = h * size.h < 30 && w * size.w > 3 * h * size.h;
+              const round = a.style === "circle";
+              const [dx, dy] = !round ? [4, 3] : long ? [7, 5] : [w * size.w * scale * 0.16 + 4, h * size.h * scale * 0.16 + 4];
+              return (
+                <div
+                  key={`${a.id}-${i}`}
+                  data-mark={a.style}
+                  className={cx("absolute border-2", !round && "rounded-[3px]", lit)}
+                  style={{ left: `calc(${x * 100}% - ${dx}px)`, top: `calc(${y * 100}% - ${dy}px)`, width: `calc(${w * 100}% + ${2 * dx}px)`, height: `calc(${h * 100}% + ${2 * dy}px)`, borderColor: ink, borderRadius: round ? (long ? 9999 : "50%") : undefined }}
+                />
+              );
+            });
+          }
+          if (a.style === "arrow") {
+            const [[x, , w]] = frames(a.rects);
+            // It points at the first line (or at the middle of a figure), from the margin; from
+            // the other side when the passage starts at the edge of the page.
+            const [, y, , h] = a.rects[0];
+            const left = x * size.w > 34;
+            const length = 26 * scale;
+            return [
+              <svg
+                key={a.id}
+                data-mark="arrow"
+                viewBox="0 0 26 12"
+                className={cx("absolute", lit)}
+                style={{ left: left ? `calc(${x * 100}% - ${length + 5}px)` : `calc(${(x + w) * 100}% + 5px)`, top: `calc(${(y + h / 2) * 100}% - ${6 * scale}px)`, width: length, height: 12 * scale, transform: left ? undefined : "scaleX(-1)" }}
+              >
+                <path d="M1 6 H19 M14 1.5 L24.5 6 L14 10.5 Z" fill={ink} stroke={ink} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+              </svg>,
+            ];
           }
           return a.rects.map(([x, y, w, h], i) => {
             const at = { left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` };
-            return a.style === "underline" ? (
-              <div key={`${a.id}-${i}`} data-mark="underline" className={cx("absolute border-b-2", lit)} style={{ ...at, borderColor: inkCss(a.color) }} />
-            ) : (
-              <div key={`${a.id}-${i}`} data-mark="fill" className={cx("absolute rounded-[2px] mix-blend-multiply", lit)} style={{ ...at, background: colorCss(a.color), opacity: 0.45 }} />
-            );
+            if (a.style === "underline") return <div key={`${a.id}-${i}`} data-mark="underline" className={cx("absolute border-b-2", lit)} style={{ ...at, borderColor: ink }} />;
+            if (a.style === "strike") return <div key={`${a.id}-${i}`} data-mark="strike" className={cx("absolute border-b-2", lit)} style={{ ...at, height: `${h * 55}%`, borderColor: ink }} />;
+            return <div key={`${a.id}-${i}`} data-mark="fill" className={cx("absolute rounded-[2px] mix-blend-multiply", lit)} style={{ ...at, background: colorCss(a.color), opacity: 0.45 }} />;
           });
         })}
       </div>
       <div ref={text} className="textLayer" />
+      {(drawings.length > 0 || line) && (
+        <svg viewBox="0 0 1 1" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 z-[2] h-full w-full overflow-visible">
+          {drawings.map((a) => (
+            <g key={a.id} data-drawing={a.id} stroke={inkCss(a.color)} className={cx(flash === a.id && "animate-pulse")}>
+              {a.strokes.map((s, i) => (
+                <path key={i} d={strokePath(s)} {...stroke} />
+              ))}
+            </g>
+          ))}
+          {line && pen && <path d={strokePath(line.length === 2 ? [...line, ...line] : line)} stroke={inkCss(pen)} {...stroke} />}
+        </svg>
+      )}
+      {pen && <div data-pen className="absolute inset-0 z-[3] cursor-crosshair touch-none" onPointerDown={penDown} onPointerMove={penMove} onPointerUp={penUp} onPointerCancel={penUp} />}
       {pointer && (
         <div className="pointer-events-none absolute inset-0 z-10">
           {frames(pointer.rects).map(([x, y, w, h], i) => (

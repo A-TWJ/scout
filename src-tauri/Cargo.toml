@@ -6,7 +6,7 @@ authors = ["A-TwJ <a.o.altowaijri@gmail.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/A-TWJ/scout"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.94"
 
 [lib]
 name = "scout_lib"
@@ -57,6 +57,9 @@ urlencoding = "2"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+ocrs = { version = "0.14", default-features = false, features = ["onnx"] }
+rten = { version = "0.28", default-features = false }
+rten-imageproc = "0.28"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_System_Console"] }
@@ -67,3 +70,35 @@ lto = true
 opt-level = "s"
 panic = "unwind"
 strip = true
+
+# Reading scanned pages is arithmetic all the way down: these are built for speed, also where
+# the rest is built for size or for debugging.
+[profile.release.package.ocrs]
+opt-level = 3
+[profile.release.package.rten]
+opt-level = 3
+[profile.release.package.rten-gemm]
+opt-level = 3
+[profile.release.package.rten-imageproc]
+opt-level = 3
+[profile.release.package.rten-simd]
+opt-level = 3
+[profile.release.package.rten-tensor]
+opt-level = 3
+[profile.release.package.rten-vecmath]
+opt-level = 3
+
+[profile.dev.package.ocrs]
+opt-level = 3
+[profile.dev.package.rten]
+opt-level = 3
+[profile.dev.package.rten-gemm]
+opt-level = 3
+[profile.dev.package.rten-imageproc]
+opt-level = 3
+[profile.dev.package.rten-simd]
+opt-level = 3
+[profile.dev.package.rten-tensor]
+opt-level = 3
+[profile.dev.package.rten-vecmath]
+opt-level = 3

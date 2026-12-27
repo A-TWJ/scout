@@ -1,4 +1,4 @@
-//! Highlights and notes the reader makes on an item's document.
+//! Highlights, notes and drawings on an item's document: the reader's, and the assistant's.
 
 use std::collections::HashMap;
 
@@ -8,17 +8,22 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use crate::models::{Annotation, ItemId};
 
 const COLS: &str = "id, item_id, kind, color, page, quote, prefix, suffix, rects_json, comment, chat_id, created_at, \
-                    updated_at, style, author";
+                    updated_at, style, author, strokes_json";
 
 /// Longest quote and comment kept, in characters. A selection across many pages is cut.
 pub const MAX_QUOTE_CHARS: usize = 8_000;
 pub const MAX_COMMENT_CHARS: usize = 20_000;
 /// Rectangles kept for one highlight (one per line of text, roughly).
 const MAX_RECTS: usize = 400;
+/// Lines kept of one drawing, and numbers of one line (two for each point).
+const MAX_STROKES: usize = 300;
+const MAX_STROKE_NUMBERS: usize = 4000;
 
 fn from_row(r: &Row) -> rusqlite::Result<Annotation> {
     let rects: String = r.get(8)?;
+    let strokes: String = r.get(15)?;
     Ok(Annotation {
+        strokes: serde_json::from_str(&strokes).unwrap_or_default(),
         id: r.get(0)?,
         item_id: r.get(1)?,
         kind: r.get(2)?,
@@ -49,13 +54,13 @@ fn clip(s: &str, max: usize) -> String {
 /// What may be stored: a known kind and colour, a positive page, rectangles inside the page.
 fn clean(mut a: Annotation) -> Result<Annotation> {
     a.kind = match a.kind.as_str() {
-        "highlight" | "note" => a.kind,
+        "highlight" | "note" | "drawing" => a.kind,
         _ => return Err(anyhow!("Unknown kind of annotation.")),
     };
     if !matches!(a.color.as_str(), "yellow" | "green" | "blue" | "pink" | "purple") {
         a.color = "yellow".into();
     }
-    if !matches!(a.style.as_str(), "fill" | "underline" | "box") {
+    if !matches!(a.style.as_str(), "fill" | "underline" | "strike" | "box" | "circle" | "arrow") {
         a.style = "fill".into();
     }
     if a.author != "assistant" {
@@ -68,6 +73,23 @@ fn clean(mut a: Annotation) -> Result<Annotation> {
     a.comment = clip(&a.comment, MAX_COMMENT_CHARS);
     a.rects.retain(|r| r.iter().all(|v| v.is_finite() && (-0.01..=1.01).contains(v)) && r[2] > 0.0 && r[3] > 0.0);
     a.rects.truncate(MAX_RECTS);
+    if a.kind == "drawing" {
+        let on_page = |s: &Vec<f64>| s.iter().all(|v| v.is_finite() && (-0.01..=1.01).contains(v));
+        a.strokes.retain(|s| s.len() >= 4 && s.len() % 2 == 0 && s.len() <= MAX_STROKE_NUMBERS && on_page(s));
+        a.strokes.truncate(MAX_STROKES);
+        if a.page.is_none() || a.strokes.is_empty() {
+            return Err(anyhow!("A drawing needs its lines on a page."));
+        }
+        // Its place is the box around its lines, whatever was sent.
+        let points = || a.strokes.iter().flat_map(|s| s.chunks(2));
+        let low = |i: usize| points().map(|p| p[i]).fold(f64::INFINITY, f64::min).max(0.0);
+        let high = |i: usize| points().map(|p| p[i]).fold(f64::NEG_INFINITY, f64::max).min(1.0);
+        let (x, y) = (low(0), low(1));
+        a.rects = vec![[x, y, (high(0) - x).max(0.004), (high(1) - y).max(0.004)]];
+        a.style = "fill".into();
+    } else {
+        a.strokes.clear();
+    }
     if a.kind == "highlight" && (a.page.is_none() || a.rects.is_empty()) {
         return Err(anyhow!("A highlight needs its place on a page."));
     }
@@ -109,15 +131,27 @@ pub fn get(c: &Connection, id: i64) -> Result<Option<Annotation>> {
 }
 
 /// Adds an annotation (id 0), or changes the colour, the way it is drawn and the comment of one
-/// that exists: where a highlight is, what it quotes and who made it never change.
+/// that exists: where a highlight is, what it quotes and who made it never change. A drawing
+/// that exists can also get more lines, or lose some.
 pub fn save(c: &Connection, a: Annotation, now: i64) -> Result<Annotation> {
     if a.id != 0 {
         let old = get(c, a.id)?.ok_or_else(|| anyhow!("That highlight or note is gone."))?;
-        let a = clean(Annotation { color: a.color, style: a.style, comment: a.comment, ..old })?;
+        let strokes = if old.kind == "drawing" { a.strokes } else { vec![] };
+        let a = clean(Annotation { color: a.color, style: a.style, comment: a.comment, strokes, ..old })?;
         c.execute(
-            "UPDATE annotations SET color = ?2, comment = ?3, search_text = ?4, updated_at = ?5, style = ?6
+            "UPDATE annotations SET color = ?2, comment = ?3, search_text = ?4, updated_at = ?5, style = ?6,
+                                    strokes_json = ?7, rects_json = ?8
              WHERE id = ?1",
-            params![a.id, a.color, a.comment, search_text(&a), now, a.style],
+            params![
+                a.id,
+                a.color,
+                a.comment,
+                search_text(&a),
+                now,
+                a.style,
+                serde_json::to_string(&a.strokes)?,
+                serde_json::to_string(&a.rects)?
+            ],
         )?;
         return Ok(Annotation { updated_at: now, ..a });
     }
@@ -131,8 +165,8 @@ pub fn save(c: &Connection, a: Annotation, now: i64) -> Result<Annotation> {
     }
     c.execute(
         "INSERT INTO annotations (item_id, kind, color, page, quote, prefix, suffix, rects_json, comment, chat_id,
-                                  created_at, updated_at, search_text, style, author)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14)",
+                                  created_at, updated_at, search_text, style, author, strokes_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?15)",
         params![
             a.item_id,
             a.kind,
@@ -147,7 +181,8 @@ pub fn save(c: &Connection, a: Annotation, now: i64) -> Result<Annotation> {
             now,
             search_text(&a),
             a.style,
-            a.author
+            a.author,
+            serde_json::to_string(&a.strokes)?
         ],
     )?;
     Ok(Annotation { id: c.last_insert_rowid(), created_at: now, updated_at: now, ..a })
@@ -262,7 +297,12 @@ mod tests {
             try_save(Annotation { item_id: item, kind: "note".into(), ..Default::default() }).is_err(),
             "an empty note"
         );
-        assert!(try_save(Annotation { item_id: item, kind: "drawing".into(), ..Default::default() }).is_err());
+        assert!(try_save(Annotation { item_id: item, kind: "sticker".into(), ..Default::default() }).is_err());
+        assert!(
+            try_save(Annotation { item_id: item, kind: "drawing".into(), page: Some(1), ..Default::default() })
+                .is_err(),
+            "a drawing of nothing"
+        );
         let odd = Annotation {
             color: "#ff0000".into(),
             style: "scribble".into(),
@@ -273,6 +313,54 @@ mod tests {
         let saved = try_save(odd).unwrap();
         assert_eq!((saved.color.as_str(), saved.rects.len()), ("yellow", 1));
         assert_eq!((saved.style.as_str(), saved.author.as_str()), ("fill", "reader"));
+    }
+
+    #[test]
+    fn a_drawing_keeps_its_lines_and_knows_its_place() {
+        let (db, item) = setup();
+        let save = |a: Annotation| db.with(|c| save(c, a, 100)).unwrap();
+        let drawing = |strokes: Vec<Vec<f64>>| Annotation {
+            item_id: item,
+            kind: "drawing".into(),
+            color: "pink".into(),
+            page: Some(2),
+            strokes,
+            ..Default::default()
+        };
+        // A line off the page, half a point and a line with nothing to it are dropped.
+        let made = save(drawing(vec![
+            vec![0.2, 0.3, 0.4, 0.5, 0.6, 0.35],
+            vec![0.1, 0.1, 7.0, 0.1],
+            vec![0.1, 0.1, 0.2],
+            vec![0.5, 0.5],
+        ]));
+        assert_eq!(made.strokes, [vec![0.2, 0.3, 0.4, 0.5, 0.6, 0.35]]);
+        let [x, y, w, h] = made.rects[0];
+        assert!((x - 0.2).abs() < 1e-9 && (y - 0.3).abs() < 1e-9 && (w - 0.4).abs() < 1e-9 && (h - 0.2).abs() < 1e-9);
+
+        // Another line is added to it: its box grows, its page and colour stay.
+        let more = save(Annotation {
+            id: made.id,
+            color: "pink".into(),
+            page: Some(9),
+            strokes: vec![made.strokes[0].clone(), vec![0.1, 0.8, 0.15, 0.9]],
+            ..Default::default()
+        });
+        assert_eq!((more.strokes.len(), more.page, more.kind.as_str()), (2, Some(2), "drawing"));
+        let kept = db.with(|c| get(c, made.id)).unwrap().unwrap();
+        assert_eq!(kept.strokes.len(), 2);
+        assert!((kept.rects[0][0] - 0.1).abs() < 1e-9 && (kept.rects[0][3] - 0.6).abs() < 1e-9);
+
+        // A highlight has no lines, whatever is sent with it, and can be drawn in the newer ways.
+        let mark = save(Annotation {
+            strokes: vec![vec![0.1, 0.1, 0.2, 0.2]],
+            style: "circle".into(),
+            ..highlight(item, 1, 0.1, "q")
+        });
+        assert!(mark.strokes.is_empty());
+        assert_eq!(mark.style, "circle");
+        let changed = save(Annotation { id: mark.id, style: "strike".into(), ..mark.clone() });
+        assert_eq!(changed.style, "strike");
     }
 
     #[test]

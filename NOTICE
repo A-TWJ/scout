@@ -7,3 +7,8 @@ The document reader includes PDF.js (https://mozilla.github.io/pdf.js/), Copyrig
 Foundation and contributors, licensed under the Apache License, Version 2.0, together with
 the standard fonts, character maps, colour profile and image decoders it is distributed
 with. Their licence files ship in the application's "pdfjs" resource folder.
+
+Reading the text of scanned documents uses ocrs and RTen (https://github.com/robertknight/ocrs),
+Copyright Robert Knight, licensed under the MIT License or the Apache License, Version 2.0.
+The models it runs are not part of Scout: Scout downloads them from that project when the
+reader first asks for a scan to be read. They are licensed under CC BY-SA 4.0.
