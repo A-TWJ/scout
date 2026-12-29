@@ -562,6 +562,66 @@ export async function locate(pdf: PdfDoc, page: number | null, quote: string, un
   return null;
 }
 
+// ---- finding words in the document (the reader's own search)
+
+/** A place where the words of a search are. */
+export interface Found {
+  page: number;
+  rects: Rect[];
+}
+
+/** Text as a search compares it: lower case and without accents, whatever is neither a letter
+ *  nor a digit as one space, and a word hyphenated across two lines in one piece. `back`: where
+ *  in the text each of its characters comes from. */
+function loosen(raw: string): { text: string; back: number[] } {
+  const out: string[] = [];
+  const back: number[] = [];
+  let gap = true;
+  for (let i = 0; i < raw.length; ) {
+    const ch = String.fromCodePoint(raw.codePointAt(i) ?? 0);
+    if (!gap && (ch === "-" || ch === "\u00ad" || ch === "\u2010") && raw[i + 1] === "\n" && /\p{Ll}/u.test(raw[i + 2] ?? "")) {
+      i += 2;
+      continue;
+    }
+    const kept = bare(ch);
+    if (kept) {
+      out.push(kept);
+      for (let k = 0; k < kept.length; k++) back.push(i);
+      gap = false;
+    } else if (!gap) {
+      out.push(" ");
+      back.push(i);
+      gap = true;
+    }
+    i += ch.length;
+  }
+  return { text: out.join(""), back };
+}
+
+const looseTexts = new WeakMap<PageText, ReturnType<typeof loosen>>();
+/** Fewer letters than this are not looked for: they are everywhere. */
+export const FIND_FROM = 2;
+
+/** Every place the words are in the document, in reading order: as written, whatever the case,
+ *  the accents, the punctuation between them and the line they break on. A scanned page is
+ *  searched in what Scout read of it. `live`: asked between pages, to stop a search nobody waits for. */
+export async function findAll(pdf: PdfDoc, words: string, live: () => boolean, most = 2000): Promise<Found[]> {
+  const q = loosen(words).text.trim();
+  const out: Found[] = [];
+  if (q.length < FIND_FROM) return out;
+  for (let n = 1; n <= pdf.numPages && out.length < most && live(); n++) {
+    const text = await pageText(pdf, n);
+    let loose = looseTexts.get(text);
+    if (!loose) looseTexts.set(text, (loose = loosen(text.raw)));
+    for (let at = loose.text.indexOf(q); at >= 0 && out.length < most; at = loose.text.indexOf(q, at + q.length)) {
+      const last = loose.back[at + q.length - 1];
+      const rects = rectsOf(text, loose.back[at], last + ((text.raw.codePointAt(last) ?? 0) > 0xffff ? 2 : 1));
+      if (rects.length > 0) out.push({ page: n, rects });
+    }
+  }
+  return out;
+}
+
 /** `css`: the colour laid over the text. `ink`: the same colour for a line, strong enough on white. */
 export const HIGHLIGHT_COLORS: { color: Annotation["color"]; label: string; css: string; ink: string }[] = [
   { color: "yellow", label: "Yellow", css: "#facc15", ink: "#d99a06" },

@@ -1,12 +1,12 @@
 import * as RDialog from "@radix-ui/react-dialog";
-import { CheckCheck, Contrast, Copy, FileSearch, FileUp, HardDriveDownload, Inbox, Keyboard, LibraryBig, Network, Pause, Pencil, Play, Plus, RefreshCw, RotateCw, Search, Settings, SquareTerminal, Upload } from "lucide-react";
+import { CheckCheck, Contrast, Copy, FileSearch, FileUp, HardDriveDownload, Highlighter, Inbox, Keyboard, LibraryBig, Network, Pause, Pencil, Play, Plus, RefreshCw, RotateCw, Search, Settings, SquareTerminal, StickyNote, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MOD } from "../../hooks/useHotkeys";
 import { focusSearch, useUi } from "../../hooks/useUi";
 import { api } from "../../lib/api";
 import { isPaperRef } from "../../lib/paperRef";
 import { useApp } from "../../lib/store";
-import type { Item } from "../../lib/types";
+import type { Annotation, Item, NoteHit } from "../../lib/types";
 import { canLeaveEditor, duplicateTopic, exploreCitations, markAllRead, pickPdf, runUnfinished, scanNow, sendStarredToZotero, setScansPaused, toggleTheme } from "../inbox/actions";
 import { failedIn, unscoredIn } from "../inbox/UnfinishedNotice";
 import { isFollowable } from "../inbox/reader/FollowMenu";
@@ -17,6 +17,8 @@ interface Command {
   group: string;
   label: string;
   hint?: string;
+  /** What it belongs to, in plain letters by the label. */
+  detail?: string;
   icon: ReactNode;
   keywords?: string;
   run: () => void;
@@ -30,6 +32,22 @@ function matches(cmd: Command, q: string): boolean {
     .split(/\s+/)
     .filter(Boolean)
     .every((w) => hay.includes(w));
+}
+
+/** Groups whose rows are answers to what was typed, not commands to pick among by it. */
+const NOTES = "Your notes";
+const ANSWERS = ["Search", NOTES];
+/** Notes shown for a search. */
+const MAX_NOTES = 8;
+
+/** The part of a note or highlight that has the first of the words looked for. */
+function snippet(a: Annotation, query: string): string {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const has = (s: string) => words.some((w) => s.toLowerCase().includes(w));
+  const text = (has(a.comment) || !a.quote ? a.comment : a.quote).replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim();
+  const at = Math.min(...words.map((w) => text.toLowerCase().indexOf(w)).filter((i) => i >= 0), text.length);
+  const from = at > 36 ? at - 24 : 0;
+  return `${from > 0 ? "…" : ""}${text.slice(from, from + 110)}`;
 }
 
 export function CommandPalette() {
@@ -47,7 +65,7 @@ export function CommandPalette() {
   }, [open]);
 
   const commands = useCommands(q, open);
-  const shown = useMemo(() => commands.filter((c) => c.group === "Search" || matches(c, q)), [commands, q]);
+  const shown = useMemo(() => commands.filter((c) => ANSWERS.includes(c.group) || matches(c, q)), [commands, q]);
 
   useEffect(() => setActive(0), [q]);
   useEffect(() => {
@@ -88,7 +106,7 @@ export function CommandPalette() {
               autoFocus
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Type a command, a topic, or words to search items…"
+              placeholder="Type a command, a topic, or words to search your items and notes…"
               className="h-full flex-1 bg-transparent text-[14px] text-fg placeholder:text-faint focus:outline-none"
             />
           </div>
@@ -111,6 +129,7 @@ export function CommandPalette() {
                   >
                     <span className={cx("flex w-4 justify-center", i === active ? "text-fg" : "text-faint")}>{c.icon}</span>
                     <span className="min-w-0 flex-1 truncate">{c.label}</span>
+                    {c.detail && <span className="max-w-[42%] shrink-0 truncate text-[11.5px] text-faint">{c.detail}</span>}
                     {c.hint && <span className="font-mono text-[11px] text-faint">{c.hint}</span>}
                   </button>
                 </div>
@@ -135,6 +154,7 @@ function useCommands(q: string, open: boolean): Command[] {
   const zoteroReady = useApp((s) => (s.settings?.zotero.userId ?? 0) > 0);
   const paused = useApp((s) => !!s.scan?.paused);
   const selectedItem = useSelectedPaper(open);
+  const notes = useNoteHits(q, open);
   // Counted for the place the command acts on (`here`), like the notice above its list.
   const unfinished = useApp((s) => failedIn(s.stats, s.selectedTopicId) + unscoredIn(s.stats, s.selectedTopicId));
 
@@ -165,6 +185,18 @@ function useCommands(q: string, open: boolean): Command[] {
       ];
       // A DOI, arXiv id or link names one paper: looking it up comes first.
       list.push(...(isPaperRef(query) ? search.reverse() : search));
+      // What the reader highlighted or noted with these words, on any document: opened there.
+      for (const { annotation: a, title } of notes.slice(0, MAX_NOTES)) {
+        list.push({
+          id: `note-${a.id}`,
+          group: NOTES,
+          label: snippet(a, query),
+          detail: title,
+          hint: a.page != null ? `p. ${a.page}` : undefined,
+          icon: a.kind === "note" ? <StickyNote size={14} /> : <Highlighter size={14} />,
+          run: () => app().navigate({ name: "reader", itemId: a.itemId, page: a.page ?? undefined, note: a.id }),
+        });
+      }
     }
     // My papers is never scanned: with it selected, scanning means every topic. Everything
     // else that is about "here" counts it as a place like any topic.
@@ -377,7 +409,23 @@ function useCommands(q: string, open: boolean): Command[] {
       });
     }
     return list;
-  }, [q, topics, library, selectedTopicId, zoteroReady, selectedItem, unfinished, paused]);
+  }, [q, topics, library, selectedTopicId, zoteroReady, selectedItem, unfinished, paused, notes]);
+}
+
+/** The reader's highlights and notes that have the words typed, a moment after the last key. */
+function useNoteHits(q: string, open: boolean): NoteHit[] {
+  const [hits, setHits] = useState<NoteHit[]>([]);
+  useEffect(() => {
+    const query = q.trim();
+    if (!open || query.length < 2) return setHits([]);
+    let live = true;
+    const wait = window.setTimeout(() => void api.searchNotes(query).then((list) => live && setHits(list), () => {}), 150);
+    return () => {
+      live = false;
+      window.clearTimeout(wait);
+    };
+  }, [q, open]);
+  return hits;
 }
 
 /** The item selected in the inbox while the palette is open, when it is a paper. */

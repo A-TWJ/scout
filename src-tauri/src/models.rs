@@ -594,6 +594,16 @@ pub struct Analysis {
     pub usage: Usage,
 }
 
+/// A highlight or note found by its words, with the item whose document it is on.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NoteHit {
+    pub annotation: Annotation,
+    /// The item's title and where it is.
+    pub title: String,
+    pub topic_id: TopicId,
+}
+
 /// What opening an item's document in Scout comes to.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]

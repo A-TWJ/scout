@@ -167,6 +167,13 @@ export interface Annotation {
   updatedAt: number;
 }
 
+/** A highlight or note found by its words, with the item whose document it is on. */
+export interface NoteHit {
+  annotation: Annotation;
+  title: string;
+  topicId: TopicId;
+}
+
 /** The passage of the document a question is about: what the reader had selected. */
 export interface AskContext {
   page: number | null;

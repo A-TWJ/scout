@@ -180,6 +180,7 @@ pub fn run(minimized: bool) {
             commands::reader_document,
             commands::read_document,
             commands::list_annotations,
+            commands::search_notes,
             commands::save_annotation,
             commands::delete_annotation,
             commands::fetch_document_in_window,

@@ -55,7 +55,7 @@ export default function App() {
                 </div>
               }
             >
-              <DocumentView key={route.itemId} itemId={route.itemId} page={route.page} />
+              <DocumentView key={route.itemId} itemId={route.itemId} page={route.page} note={route.note} />
             </Suspense>
           )}
           {route.name === "graph" && (

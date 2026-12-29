@@ -349,7 +349,7 @@ pub fn get_many(c: &Connection, ids: &[ItemId]) -> Result<Vec<Item>> {
     Ok(out)
 }
 
-fn escape_like(s: &str) -> String {
+pub(super) fn escape_like(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('%');
     for ch in s.chars() {

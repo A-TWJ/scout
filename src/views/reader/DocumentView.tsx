@@ -7,21 +7,25 @@
 //
 // The reader can also draw on a page by hand. And a document that is a scan, with no text of
 // its own, can be read by Scout on this computer: its pages then have text like any other.
+//
+// Words can be looked for in the document (Ctrl+F): every place they are at is marked, and the
+// reader steps from one to the next.
 
-import { ArrowRight, Copy, ExternalLink, Highlighter, MapPin, MessageSquare, MessageSquarePlus, Minus, PanelRightClose, PanelRightOpen, Pencil, Plus, ScanText, StickyNote, Undo2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowRight, ChevronDown, ChevronUp, Copy, ExternalLink, Highlighter, MapPin, MessageSquare, MessageSquarePlus, Minus, PanelRightClose, PanelRightOpen, Pencil, Plus, ScanText, Search, StickyNote, Undo2, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { toast } from "sonner";
 import { BackToInbox } from "../../components/forms/layout";
 import { AskPanel } from "../../components/inbox/reader/AskPanel";
 import { Button, Spinner, Tip, cx } from "../../components/ui";
 import { useDeepCostHint } from "../../hooks/useDeepCostHint";
+import { MOD, isMac } from "../../hooks/useHotkeys";
 import { usePersistedNumber } from "../../hooks/usePersistedNumber";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../lib/store";
 import type { Annotation, AskContext, ChatMessage, DocAction, HighlightColor, Item, ItemId, MarkStyle } from "../../lib/types";
 import { NotesPanel } from "./NotesPanel";
 import { PdfPane, type PdfPaneHandle, type Pointer } from "./PdfPane";
-import { HIGHLIGHT_COLORS, colorCss, inkCss, locate, openPdf, pageImage, readLines, scannedPages, selectedPassages, selectionEnd, setRead, type Passage, type PdfDoc, type Rect } from "./pdf";
+import { FIND_FROM, HIGHLIGHT_COLORS, colorCss, findAll, inkCss, locate, openPdf, pageImage, readLines, scannedPages, selectedPassages, selectionEnd, setRead, type Found, type Passage, type PdfDoc, type Rect } from "./pdf";
 
 const ZOOMS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 /** The page image Scout reads a scan from: large enough for small print, and no larger than
@@ -49,7 +53,11 @@ function lastPage(id: ItemId): number {
   }
 }
 
-export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId; page?: number }) {
+/** No place of a search. */
+const NOWHERE: Found[] = [];
+
+/** `note`: one of the item's notes or highlights to open the document on. */
+export default function DocumentView({ itemId, page: wanted, note }: { itemId: ItemId; page?: number; note?: number }) {
   const navigate = useApp((s) => s.navigate);
   const selectItem = useApp((s) => s.selectItem);
   const [item, setItem] = useState<Item | null>(null);
@@ -87,6 +95,12 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
   const [context, setContext] = useState<AskContext | null>(null);
   // A note being written: kept once it has text.
   const [draft, setDraft] = useState<{ page: number | null } | null>(null);
+  // The words looked for in the document (null: not looking), where they are (null: still
+  // looking) and which of those places the reader is at.
+  const [find, setFind] = useState<string | null>(null);
+  const [found, setFound] = useState<Found[] | null>(null);
+  const [foundAt, setFoundAt] = useState(0);
+  const findBox = useRef<HTMLInputElement>(null);
   const pane = useRef<PdfPaneHandle>(null);
   const costHint = useDeepCostHint(true);
   const scale = zoom > 0 ? zoom : fit;
@@ -198,6 +212,83 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
     setFlash(a.id);
     window.setTimeout(() => setFlash((f) => (f === a.id ? null : f)), 1600);
   };
+
+  // Opened on one of its notes (found by a search of all notes): the note is shown, in the
+  // document and in the list, once both are there.
+  const shownNote = useRef<number | null>(null);
+  useEffect(() => {
+    const a = note != null && pdf && shownNote.current !== note ? annotations.find((x) => x.id === note) : null;
+    if (!a) return;
+    shownNote.current = a.id;
+    setSideOpen(true);
+    setTab("notes");
+    setFocus(a.id);
+    // After the pages have their place.
+    window.setTimeout(() => goTo(a), 350);
+  }, [note, pdf, annotations]);
+
+  // Looking for words: a moment after the last key, through the whole document. The reader
+  // is taken to the first place from the page being read on.
+  useEffect(() => {
+    if (!pdf || find == null) return;
+    if (find.trim().length < FIND_FROM) return setFound(NOWHERE);
+    let live = true;
+    setFound(null);
+    const wait = window.setTimeout(() => {
+      void findAll(pdf, find, () => live).then(
+        (places) => {
+          if (!live) return;
+          const first = Math.max(0, places.findIndex((f) => f.page >= page));
+          setFound(places);
+          setFoundAt(first);
+          if (places.length > 0) pane.current?.goToPlace(places[first].page, places[first].rects);
+        },
+        () => live && setFound(NOWHERE),
+      );
+    }, 180);
+    return () => {
+      live = false;
+      window.clearTimeout(wait);
+    };
+    // The page is where the reader is when the words change, not a reason to look again.
+  }, [pdf, find]);
+  const openFind = () => {
+    // What is selected is what is looked for, when it is a few words.
+    const selected = window.getSelection()?.toString().replace(/\s+/g, " ").trim() ?? "";
+    setFind((f) => (selected.length >= FIND_FROM && selected.length <= 80 ? selected : (f ?? "")));
+    requestAnimationFrame(() => {
+      findBox.current?.focus();
+      findBox.current?.select();
+    });
+  };
+  const closeFind = () => {
+    setFind(null);
+    setFound(null);
+  };
+  const stepFind = (dir: 1 | -1) => {
+    if (!found?.length) return;
+    const next = (foundAt + dir + found.length) % found.length;
+    setFoundAt(next);
+    pane.current?.goToPlace(found[next].page, found[next].rects);
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const dialog = e.target instanceof Element && e.target.closest("[role=dialog]");
+      if ((isMac ? e.metaKey : e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "f" && !dialog) {
+        // The web view's own search would look through the whole window.
+        e.preventDefault();
+        if (pdf) openFind();
+      } else if (e.key === "F3" && find != null) {
+        e.preventDefault();
+        stepFind(e.shiftKey ? -1 : 1);
+      } else if (e.key === "Escape" && find != null && !dialog && !(e.target instanceof HTMLTextAreaElement)) {
+        e.preventDefault();
+        closeFind();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  });
 
   // The menu by a selection: shown once the mouse or the keyboard has finished selecting.
   useEffect(() => {
@@ -469,6 +560,11 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
                 <Pencil size={14} />
               </button>
             </Tip>
+            <Tip label={`Find in the document (${MOD}+F)`}>
+              <button aria-label="Find in the document" aria-pressed={find != null} className={cx(iconBtn, find != null && "bg-hover text-fg")} onClick={() => (find == null ? openFind() : closeFind())}>
+                <Search size={14} />
+              </button>
+            </Tip>
             <PageBox page={page} pages={pages} onGo={goToPage} />
             <div className="flex items-center">
               <Tip label="Zoom out">
@@ -526,7 +622,8 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
                   }}
                 />
               )}
-              <div className="min-h-0 flex-1">
+              <div className="relative min-h-0 flex-1">
+                {find != null && <FindBar box={findBox} words={find} found={found} at={foundAt} unread={scan?.unread.length ?? 0} onWords={setFind} onStep={stepFind} onClose={closeFind} />}
                 <PdfPane
                   ref={pane}
                   pdf={pdf}
@@ -534,6 +631,8 @@ export default function DocumentView({ itemId, page: wanted }: { itemId: ItemId;
                   annotations={annotations}
                   flash={flash}
                   pointer={pointer}
+                  found={find != null && found ? found : NOWHERE}
+                  foundAt={foundAt}
                   pen={pen}
                   read={read}
                   onPage={onPage}
@@ -646,6 +745,65 @@ const SWATCH: Partial<Record<DocAction["kind"], string>> = {
   box: "h-2.5 w-3 rounded-[2px] border-[1.5px]",
   circle: "h-2.5 w-3 rounded-full border-[1.5px]",
 };
+
+/** The words looked for in the document, how many places they are at, and the way from one
+ *  to the next. `unread`: scanned pages Scout has not read, which cannot be searched. */
+function FindBar({
+  box,
+  words,
+  found,
+  at,
+  unread,
+  onWords,
+  onStep,
+  onClose,
+}: {
+  box: RefObject<HTMLInputElement | null>;
+  words: string;
+  found: Found[] | null;
+  at: number;
+  unread: number;
+  onWords: (words: string) => void;
+  onStep: (dir: 1 | -1) => void;
+  onClose: () => void;
+}) {
+  const asked = words.trim().length >= FIND_FROM;
+  const none = asked && found?.length === 0;
+  const step = "flex h-6 w-6 items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-40 disabled:hover:bg-transparent";
+  return (
+    <div data-find-bar className="absolute right-6 top-3 z-20 rounded-lg border border-border bg-elevated shadow-pop animate-scale-in">
+      <div className="flex items-center gap-0.5 p-1 pl-2.5">
+        <Search size={13} className="shrink-0 text-faint" />
+        <input
+          ref={box}
+          aria-label="Find in the document"
+          value={words}
+          onChange={(e) => onWords(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter") return;
+            e.preventDefault();
+            onStep(e.shiftKey ? -1 : 1);
+          }}
+          placeholder="Find in the document"
+          className="mx-1.5 h-6 w-44 bg-transparent text-[12.5px] text-fg placeholder:text-faint focus:outline-none"
+        />
+        <span data-find-count className={cx("min-w-16 whitespace-nowrap pr-1 text-right font-mono text-[11px] tabular-nums", none ? "text-warn" : "text-muted")}>
+          {!asked ? "" : !found ? "…" : none ? "Not found" : `${at + 1} / ${found.length}`}
+        </span>
+        <button aria-label="Previous place" title="Previous (Shift+Enter)" className={step} disabled={!found?.length} onClick={() => onStep(-1)}>
+          <ChevronUp size={14} />
+        </button>
+        <button aria-label="Next place" title="Next (Enter)" className={step} disabled={!found?.length} onClick={() => onStep(1)}>
+          <ChevronDown size={14} />
+        </button>
+        <button aria-label="Stop looking" title="Close (Esc)" className={step} onClick={onClose}>
+          <X size={14} />
+        </button>
+      </div>
+      {none && unread > 0 && <div className="max-w-[330px] border-t border-border px-2.5 py-1.5 text-[11.5px] leading-snug text-muted">{unread === 1 ? "1 page is a scan" : `${unread} pages are scans`} Scout has not read: there is no text to look through on {unread === 1 ? "it" : "them"} yet.</div>}
+    </div>
+  );
+}
 
 /** Says that a document is a scan, and has Scout read it when the reader wants that. */
 function ScanBar({ scan, pages, onRead, onStop }: { scan: Scan; pages: number; onRead: () => void; onStop: () => void }) {

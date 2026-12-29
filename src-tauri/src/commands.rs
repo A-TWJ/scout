@@ -397,6 +397,12 @@ pub async fn list_annotations(core: St<'_>, item_id: ItemId) -> Res<Vec<Annotati
     core.db.call(move |c| annotations::list(c, item_id)).await.map_err(err)
 }
 
+/// The highlights and notes, on any item's document, that have the words of a search.
+#[tauri::command]
+pub async fn search_notes(core: St<'_>, query: String) -> Res<Vec<NoteHit>> {
+    core.db.call(move |c| annotations::search(c, &query, 30)).await.map_err(err)
+}
+
 /// Adds a highlight or note (id 0), or changes the colour and comment of one.
 #[tauri::command]
 pub async fn save_annotation(core: St<'_>, annotation: Annotation) -> Res<Annotation> {

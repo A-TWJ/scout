@@ -1,12 +1,12 @@
 import * as CM from "@radix-ui/react-context-menu";
-import { Archive, ArchiveRestore, ChevronRight, Circle, CircleDot, ExternalLink, FileText, FolderInput, Gauge, LibraryBig, Network, Paperclip, Sparkles, Star, StarOff, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronRight, Circle, CircleDot, ExternalLink, FileDown, FileText, FolderInput, Gauge, LibraryBig, Network, Paperclip, Sparkles, Star, StarOff, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useApp, usePlaces } from "../../lib/store";
 import { useSourceKinds } from "../../views/topic/sources/useSourceKinds";
 import type { ItemRow } from "../../lib/types";
 import { menuContent, menuItem, menuItemDanger, menuSeparator, menuShortcut } from "../layout/menu";
 import { cx } from "../ui";
-import { EXPORT_FORMATS, analyzeItems, attachPdf, deleteItems, exploreCitations, exportItems, openDocument, openDocumentOutside, moveItems, openLink, sendToZotero, setFeedback, setStarred, setStatus, triageItems } from "./actions";
+import { EXPORT_FORMATS, analyzeItems, attachPdf, deleteItems, exploreCitations, exportItems, getDocuments, openDocument, openDocumentOutside, moveItems, openLink, sendToZotero, setFeedback, setStarred, setStatus, triageItems } from "./actions";
 
 /**
  * Right-click menu for the item list. `targets` are the rows the menu acts on
@@ -84,6 +84,11 @@ export function ItemContextMenu({
           <CM.Item className={menuItem} onSelect={() => void triageItems(ids)}>
             <Gauge size={14} /> Triage{suffix}
           </CM.Item>
+          {n > 1 && (
+            <CM.Item className={menuItem} onSelect={() => void getDocuments(ids)}>
+              <FileDown size={14} /> Get the documents{suffix}
+            </CM.Item>
+          )}
           <CM.Separator className={menuSeparator} />
           <CM.Item className={menuItem} onSelect={() => void setStatus(ids, anyNew ? "read" : "new")}>
             {anyNew ? <Circle size={14} /> : <CircleDot size={14} />} {anyNew ? "Mark read" : "Mark unread"}

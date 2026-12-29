@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use anyhow::{anyhow, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-use crate::models::{Annotation, ItemId};
+use crate::models::{Annotation, ItemId, NoteHit};
 
 const COLS: &str = "id, item_id, kind, color, page, quote, prefix, suffix, rects_json, comment, chat_id, created_at, \
                     updated_at, style, author, strokes_json";
@@ -124,6 +124,29 @@ pub fn for_items(c: &Connection, ids: &[ItemId]) -> Result<HashMap<ItemId, Vec<A
         }
     }
     Ok(out)
+}
+
+/// The highlights and notes, on any item, that have every word of `query` in what they quote
+/// or say: those changed last first.
+pub fn search(c: &Connection, query: &str, limit: usize) -> Result<Vec<NoteHit>> {
+    let mut args: Vec<rusqlite::types::Value> =
+        query.split_whitespace().map(|w| super::items::escape_like(&w.to_lowercase()).into()).collect();
+    if args.is_empty() {
+        return Ok(vec![]);
+    }
+    let cols = COLS.split(", ").map(|col| format!("a.{}", col.trim())).collect::<Vec<_>>().join(", ");
+    let words =
+        (1..=args.len()).map(|n| format!("a.search_text LIKE ?{n} ESCAPE '\\'")).collect::<Vec<_>>().join(" AND ");
+    args.push((limit as i64).into());
+    let mut st = c.prepare(&format!(
+        "SELECT {cols}, i.title, i.topic_id FROM annotations a JOIN items i ON i.id = a.item_id \
+         WHERE {words} ORDER BY a.updated_at DESC, a.id DESC LIMIT ?{}",
+        args.len()
+    ))?;
+    let rows = st.query_map(rusqlite::params_from_iter(args), |r| {
+        Ok(NoteHit { annotation: from_row(r)?, title: r.get(16)?, topic_id: r.get(17)? })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 pub fn get(c: &Connection, id: i64) -> Result<Option<Annotation>> {
@@ -313,6 +336,36 @@ mod tests {
         let saved = try_save(odd).unwrap();
         assert_eq!((saved.color.as_str(), saved.rects.len()), ("yellow", 1));
         assert_eq!((saved.style.as_str(), saved.author.as_str()), ("fill", "reader"));
+    }
+
+    #[test]
+    fn notes_are_found_by_their_words_wherever_they_are() {
+        let (db, item) = setup();
+        let note = |comment: &str, at: i64| {
+            let a = Annotation { item_id: item, kind: "note".into(), comment: comment.into(), ..Default::default() };
+            db.with(|c| save(c, a, at)).unwrap()
+        };
+        note("Compare with the Élan baseline", 100);
+        db.with(|c| save(c, highlight(item, 3, 0.2, "the anode degrades at 100% load"), 200)).unwrap();
+        note("Their baseline is weak", 300);
+        let find = |q: &str| db.with(|c| search(c, q, 10)).unwrap();
+
+        // Every word, in the comment or the quote, whatever the case; the latest first.
+        assert_eq!(find("élan BASELINE").len(), 1);
+        let both = find("baseline");
+        assert_eq!(
+            both.iter().map(|h| h.annotation.comment.as_str()).collect::<Vec<_>>(),
+            ["Their baseline is weak", "Compare with the Élan baseline"]
+        );
+        let quoted = find("anode load");
+        assert_eq!(
+            (quoted.len(), quoted[0].annotation.page, quoted[0].title.as_str()),
+            (1, Some(3), "A paper to read closely")
+        );
+        assert_eq!(find("baseline anode").len(), 0);
+        // What means something to LIKE is looked for as written.
+        assert_eq!((find("100%").len(), find("10_%").len(), find("   ").len()), (1, 0, 0));
+        assert_eq!(db.with(|c| search(c, "baseline", 1)).unwrap().len(), 1);
     }
 
     #[test]

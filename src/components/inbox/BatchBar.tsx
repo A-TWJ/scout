@@ -1,11 +1,11 @@
 import * as DM from "@radix-ui/react-dropdown-menu";
-import { Archive, ChevronRight, Circle, CircleDot, Download, FolderInput, Gauge, MoreHorizontal, Sparkles, Star, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";
+import { Archive, ChevronRight, Circle, CircleDot, Download, FileDown, FolderInput, Gauge, MoreHorizontal, Sparkles, Star, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { usePlaces } from "../../lib/store";
 import type { ItemRow } from "../../lib/types";
 import { menuContent, menuItem, menuItemDanger, menuSeparator, menuShortcut } from "../layout/menu";
 import { Tip, cx } from "../ui";
-import { EXPORT_FORMATS, analyzeItems, deleteItems, exportItems, moveItems, setFeedback, setStarred, setStatus, triageItems } from "./actions";
+import { EXPORT_FORMATS, analyzeItems, deleteItems, exportItems, getDocuments, moveItems, setFeedback, setStarred, setStatus, triageItems } from "./actions";
 
 /** Floating action bar shown while several items are selected: the everyday actions as
  *  buttons, the rest under "More", so it fits the narrowest list. */
@@ -35,7 +35,7 @@ export function BatchBar({ targets, onClear }: { targets: ItemRow[]; onClear: ()
           <Archive size={14} />
         </BarButton>
         <DM.Root>
-          <Tip label="More: triage, useful, move, export, delete" side="top">
+          <Tip label="More: triage, documents, useful, move, export, delete" side="top">
             <DM.Trigger
               aria-label="More actions"
               className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg data-[state=open]:bg-hover data-[state=open]:text-fg"
@@ -47,6 +47,9 @@ export function BatchBar({ targets, onClear }: { targets: ItemRow[]; onClear: ()
             <DM.Content side="top" align="end" sideOffset={6} className={menuContent}>
               <DM.Item className={menuItem} onSelect={() => void triageItems(ids)}>
                 <Gauge size={14} /> Triage
+              </DM.Item>
+              <DM.Item className={menuItem} onSelect={() => void getDocuments(ids)}>
+                <FileDown size={14} /> Get the documents
               </DM.Item>
               <DM.Item className={menuItem} onSelect={() => void setStatus(ids, "new")}>
                 <CircleDot size={14} /> Mark unread

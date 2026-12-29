@@ -5,7 +5,7 @@ import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, use
 import type { Annotation, HighlightColor, PageWord } from "../../lib/types";
 import { cx } from "../../components/ui";
 import { ArrowBigRight } from "lucide-react";
-import { colorCss, frames, inkCss, isScanned, pdfjs, readLines, type PdfDoc, type Rect } from "./pdf";
+import { colorCss, frames, inkCss, isScanned, pdfjs, readLines, type Found, type PdfDoc, type Rect } from "./pdf";
 
 export interface PdfPaneHandle {
   /** Brings a page to the top of the view. */
@@ -38,6 +38,8 @@ const GAP = 16;
 const PEN_WIDTH = 1.6;
 /** Points kept of one line drawn by hand. */
 const MAX_POINTS = 1500;
+/** A page where a search found nothing. */
+const NOTHING: { rects: Rect[]; current: boolean }[] = [];
 
 export function PdfPane({
   pdf,
@@ -45,6 +47,8 @@ export function PdfPane({
   annotations,
   flash,
   pointer,
+  found,
+  foundAt,
   pen,
   read,
   onPage,
@@ -62,6 +66,9 @@ export function PdfPane({
   flash: number | null;
   /** A place being pointed at. */
   pointer: Pointer | null;
+  /** Where the words the reader searches for are, and which of the places they are at now. */
+  found: Found[];
+  foundAt: number;
   /** Set while the reader draws by hand: the colour of the pen. */
   pen: HighlightColor | null;
   /** Changes whenever Scout has read another scanned page, so its text can be laid over it. */
@@ -172,6 +179,12 @@ export function PdfPane({
   const onSize = useCallback((n: number, size: Size) => {
     setSizes((old) => (old[n]?.w === size.w && old[n]?.h === size.h ? old : { ...old, [n]: size }));
   }, []);
+  const foundOn = new Map<number, { rects: Rect[]; current: boolean }[]>();
+  found.forEach((f, i) => {
+    const list = foundOn.get(f.page) ?? [];
+    list.push({ rects: f.rects, current: i === foundAt });
+    foundOn.set(f.page, list);
+  });
 
   return (
     <div ref={scroller} onScroll={onScroll} className="h-full overflow-auto bg-subtle px-6 py-4" data-pdf-pane>
@@ -187,6 +200,7 @@ export function PdfPane({
             marks={annotations.filter((a) => a.page === n && a.kind !== "note")}
             flash={flash}
             pointer={pointer?.page === n ? pointer : null}
+            found={foundOn.get(n) ?? NOTHING}
             pen={pen}
             read={read}
             onSize={onSize}
@@ -246,6 +260,7 @@ const PdfPage = memo(function PdfPage({
   marks,
   flash,
   pointer,
+  found,
   pen,
   read,
   onSize,
@@ -260,6 +275,7 @@ const PdfPage = memo(function PdfPage({
   marks: Annotation[];
   flash: number | null;
   pointer: Pointer | null;
+  found: { rects: Rect[]; current: boolean }[];
   pen: HighlightColor | null;
   read: number;
   onSize: (n: number, size: Size) => void;
@@ -447,6 +463,16 @@ const PdfPage = memo(function PdfPage({
             return <div key={`${a.id}-${i}`} data-mark="fill" className={cx("absolute rounded-[2px] mix-blend-multiply", lit)} style={{ ...at, background: colorCss(a.color), opacity: 0.45 }} />;
           });
         })}
+        {found.flatMap((f, k) =>
+          f.rects.map(([x, y, w, h], i) => (
+            <div
+              key={`found-${k}-${i}`}
+              data-found={f.current ? "current" : "other"}
+              className={cx("absolute rounded-[2px] mix-blend-multiply", f.current ? "bg-orange-400/70 ring-2 ring-orange-500" : "bg-amber-300/60")}
+              style={{ left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` }}
+            />
+          )),
+        )}
       </div>
       <div ref={text} className="textLayer" />
       {(drawings.length > 0 || line) && (

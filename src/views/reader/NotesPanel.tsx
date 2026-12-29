@@ -1,13 +1,15 @@
 // The highlights, notes and drawings on the open document, in reading order: the reader's own,
 // and those the assistant made for them, which say so.
 
-import { Circle, Highlighter, MessageSquarePlus, MoveRight, Pencil, Sparkles, Square, StickyNote, Strikethrough, Trash2, Underline } from "lucide-react";
+import { Circle, Highlighter, MessageSquarePlus, MoveRight, Pencil, Search, Sparkles, Square, StickyNote, Strikethrough, Trash2, Underline } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button, Textarea, Tip, cx } from "../../components/ui";
 import type { Annotation, HighlightColor, MarkStyle } from "../../lib/types";
 import { HIGHLIGHT_COLORS, colorCss } from "./pdf";
 
 type Patch = { color?: HighlightColor; style?: MarkStyle; comment?: string };
+/** From this many highlights and notes on, the list can be narrowed by words. */
+const FILTER_FROM = 5;
 const STYLES: { style: MarkStyle; label: string; icon: typeof Square }[] = [
   { style: "fill", label: "Highlight", icon: Highlighter },
   { style: "underline", label: "Underline", icon: Underline },
@@ -44,6 +46,15 @@ export function NotesPanel({
   onDraftDone: (text: string) => void;
   onAsk: (a: Annotation) => void;
 }) {
+  // With many of them, the ones that have certain words.
+  const [filter, setFilter] = useState("");
+  const many = annotations.length >= FILTER_FROM;
+  const words = many ? filter.toLowerCase().split(/\s+/).filter(Boolean) : [];
+  const shown = words.length === 0 ? annotations : annotations.filter((a) => words.every((w) => `${a.quote}\n${a.comment}`.toLowerCase().includes(w)));
+  // One that is asked for is shown, whatever the filter says.
+  useEffect(() => {
+    if (focus != null) setFilter("");
+  }, [focus]);
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-1.5 border-b border-border px-3 py-2">
@@ -54,6 +65,24 @@ export function NotesPanel({
           Note on the paper
         </Button>
       </div>
+      {many && (
+        <label className="flex shrink-0 items-center gap-2 border-b border-border px-3.5 py-1.5 text-faint">
+          <Search size={12} />
+          <input
+            data-notes-filter
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && filter && (e.stopPropagation(), setFilter(""))}
+            placeholder="Find in these notes"
+            className="h-6 min-w-0 flex-1 bg-transparent text-[12.5px] text-fg placeholder:text-faint focus:outline-none"
+          />
+          {words.length > 0 && (
+            <span className="font-mono text-[11px] tabular-nums">
+              {shown.length} / {annotations.length}
+            </span>
+          )}
+        </label>
+      )}
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
         {draft && <Draft key={String(draft.page)} page={draft.page} onDone={onDraftDone} />}
         {annotations.length === 0 && !draft && (
@@ -61,7 +90,8 @@ export function NotesPanel({
             Select text in the document to highlight it, write a note on it or ask about it, or draw on a page with the pencil. What you mark is kept with the item; highlights and notes go into its Markdown export.
           </p>
         )}
-        {annotations.map((a) => (
+        {words.length > 0 && shown.length === 0 && <p className="px-1 py-6 text-center text-[12.5px] text-muted">No highlight or note here has these words.</p>}
+        {shown.map((a) => (
           <Card key={a.id} a={a} focused={focus === a.id} onGo={onGo} onChange={onChange} onDelete={onDelete} onAsk={onAsk} />
         ))}
       </div>

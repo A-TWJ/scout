@@ -14,6 +14,7 @@ import type {
   GraphBasis,
   LibrarySettings,
   MoveResult,
+  NoteHit,
   UnfinishedRun,
   ExportFormat,
   Feedback,
@@ -169,6 +170,8 @@ export const api = {
   readDocument: (id: ItemId) => invoke<ArrayBuffer>("read_document", { id }),
   /** The reader's highlights and notes on an item, in reading order. */
   listAnnotations: (itemId: ItemId) => invoke<Annotation[]>("list_annotations", { itemId }),
+  /** The highlights and notes, on any item's document, that have every word of `query`. */
+  searchNotes: (query: string) => invoke<NoteHit[]>("search_notes", { query }),
   /** Adds a highlight or note (id 0), or changes the colour and comment of one. */
   saveAnnotation: (annotation: Annotation) => invoke<Annotation>("save_annotation", { annotation }),
   deleteAnnotation: (id: number) => invoke<void>("delete_annotation", { id }),

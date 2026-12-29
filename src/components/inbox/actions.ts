@@ -9,7 +9,7 @@ import { useUi } from "../../hooks/useUi";
 import { api, errMsg } from "../../lib/api";
 import { confirmDestructive } from "../forms/confirm";
 import { placeOf, useApp, type GraphBack } from "../../lib/store";
-import type { ExportFormat, Feedback, FollowKind, GraphBasis, ItemId, ItemRow, ItemStatus, Paper, PaperRef, Topic, TopicId, ZoteroSendResult } from "../../lib/types";
+import type { ExportFormat, Feedback, FollowKind, GraphBasis, Item, ItemId, ItemRow, ItemStatus, Paper, PaperRef, Topic, TopicId, ZoteroSendResult } from "../../lib/types";
 
 async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
   try {
@@ -196,6 +196,14 @@ export async function deleteItems(ids: ItemId[]) {
   toast(`Deleted ${plural(ids.length, "item")}`);
 }
 
+/** What is said while a window of Scout's gets a PDF from a site that answers only a browser. */
+const THROUGH_A_WINDOW =
+  "This site gives its PDF only to a web browser. Scout is getting it through a window: if the site asks you something there, do it in that window. " +
+  "If the PDF shows there and the window stays open, press the download button of that view.";
+
+/** Whether an item's analysis was made without its document, which is there now. */
+const fromAbstract = (item: Pick<Item, "analysis"> | null | undefined) => item?.analysis?.basedOn === "abstract";
+
 /** Opens an item's document: a PDF in Scout's own reader (at `page`, if given), anything else
  *  the way the system opens it; without a document, the item's page. A PDF its site gives only
  *  to a web browser is fetched through a window that is one. */
@@ -204,13 +212,28 @@ export async function openDocument(id: ItemId, page?: number) {
   try {
     let doc = await api.readerDocument(id);
     if (doc.kind === "link" && doc.needsBrowser) {
-      toast.loading("This site gives its PDF only to a web browser. Scout is getting it through a window: if the site asks you something there, do it in that window.", { id: t });
+      toast.loading(THROUGH_A_WINDOW, { id: t });
       try {
         doc = await api.fetchDocumentInWindow(id);
       } catch (e) {
-        toast.error(`${errMsg(e)} Opening the item's page instead.`, { id: t });
+        // The reader's own browser may get what Scout's window did not: the file can then be attached.
+        toast.error(`${errMsg(e)} Opening the item's page instead.`, {
+          id: t,
+          duration: 20000,
+          description: "If you download the PDF in your browser, Scout can take it from there.",
+          action: { label: "Choose the PDF…", onClick: () => void attachPdf(id) },
+        });
         await api.openDocument(id);
         return;
+      }
+      // Scans analyze such an item from its abstract: the document was out of their reach.
+      const item = await api.getItem(id).catch(() => null);
+      if (fromAbstract(item)) {
+        toast("The whole document is here now", {
+          description: "This item was analyzed from its abstract alone.",
+          duration: 12000,
+          action: { label: "Analyze again", onClick: () => void analyzeItems([id]) },
+        });
       }
     }
     if (doc.kind === "pdf") useApp.getState().navigate({ name: "reader", itemId: id, page });
@@ -220,6 +243,61 @@ export async function openDocument(id: ItemId, page?: number) {
   } catch (e) {
     toast.error(errMsg(e), { id: t });
   }
+}
+
+/** Gets the documents of several items, one after another: a plain download where the site
+ *  allows it, else through a window that is a browser (a check its site runs on visitors is
+ *  passed once, in the first of them). Nothing is opened. Closing the window, or Stop, ends it. */
+export async function getDocuments(ids: ItemId[]) {
+  if (!ids.length) return;
+  const run = { stop: false };
+  const t = toast.loading("Getting documents…");
+  const got: ItemId[] = [];
+  const stale: ItemId[] = [];
+  let had = 0;
+  let none = 0;
+  let failed = 0;
+  let done = 0;
+  for (const id of ids) {
+    if (run.stop) break;
+    const progress = `Getting documents: ${done + 1} of ${ids.length}`;
+    const stop = { label: "Stop", onClick: () => void (run.stop = true) };
+    toast.loading(progress, { id: t, action: stop });
+    try {
+      const before = await api.getItem(id);
+      let doc = await api.readerDocument(id);
+      if (doc.kind === "link" && doc.needsBrowser) {
+        toast.loading(progress, { id: t, description: THROUGH_A_WINDOW, action: stop });
+        doc = await api.fetchDocumentInWindow(id);
+      }
+      if (doc.kind === "link") none++;
+      else if (before.docPath) had++;
+      else {
+        got.push(id);
+        if (fromAbstract(before)) stale.push(id);
+      }
+    } catch (e) {
+      // Closing the window is the reader's way of saying: enough.
+      if (/window was closed/i.test(errMsg(e))) run.stop = true;
+      else failed++;
+    }
+    done++;
+  }
+  refreshItems();
+  const left = ids.length - done;
+  const notes = [
+    had > 0 ? `${plural(had, "item")} had ${had === 1 ? "its" : "theirs"} already.` : "",
+    none > 0 ? `${plural(none, "item")} ${none === 1 ? "has" : "have"} no PDF that Scout can get.` : "",
+    failed > 0 ? `${plural(failed, "document")} did not arrive: the activity log says why.` : "",
+    left > 0 || (run.stop && done < ids.length) ? `Stopped with ${plural(Math.max(left, 1), "item")} to go.` : "",
+    stale.length > 0 ? `${plural(stale.length, "item")} ${stale.length === 1 ? "was" : "were"} analyzed from the abstract alone.` : "",
+  ].filter(Boolean);
+  toast(got.length > 0 ? `Got ${plural(got.length, "document")}` : "No new documents", {
+    id: t,
+    description: notes.join(" ") || undefined,
+    duration: 12000,
+    action: stale.length > 0 ? { label: stale.length === 1 ? "Analyze it again" : `Analyze ${stale.length} again`, onClick: () => void analyzeItems(stale) } : undefined,
+  });
 }
 
 /** Opens an item's document with the system's own viewer, whatever it is. */
