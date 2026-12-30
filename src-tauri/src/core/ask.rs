@@ -15,9 +15,12 @@ use super::app::{now, Core};
 use super::db::{chat, items, page_text, topics};
 use super::{docs, papers, providers};
 use crate::ai::{self, AskExtra};
-use crate::models::{AskContext, AskOptions, ChatMessage, Item, ItemId, LookupSource, Paper, ReaderView};
+use crate::models::{AskContext, AskOptions, ChatMessage, DocAction, Item, ItemId, LookupSource, Paper, ReaderView};
 
 const ASK_TIMEOUT: Duration = Duration::from_secs(420);
+const LOOK_TIMEOUT: Duration = Duration::from_secs(150);
+/// The largest picture of a diagram that is sent to the model.
+const MAX_PICTURE_BYTES: usize = 6 * 1024 * 1024;
 pub const MAX_QUESTION_CHARS: usize = 4000;
 /// Searches of OpenAlex one question may run.
 pub const MAX_LOOKUPS: usize = 3;
@@ -221,6 +224,62 @@ pub async fn ask(core: &Arc<Core>, id: ItemId, question: &str, options: AskOptio
             chat::list(c, id)
         })
         .await
+}
+
+/// Shows the model a diagram of one of its answers as Scout drew it on the page (`png`: a
+/// picture of that part of the page), once, and keeps what it made of it with the answer:
+/// confirmed, or described again and drawn again. Returns the action as it is now; its
+/// `drawing.looked` says which. Does nothing when the reader turned this off.
+pub async fn look_at_diagram(
+    core: &Arc<Core>,
+    id: ItemId,
+    chat_id: i64,
+    index: usize,
+    png: Vec<u8>,
+) -> Result<DocAction> {
+    let history = history(core, id).await?;
+    let mut actions = history.into_iter().find(|m| m.id == chat_id).map(|m| m.actions).unwrap_or_default();
+    let action =
+        actions.get(index).filter(|a| a.drawing.is_some()).cloned().ok_or_else(|| anyhow!("That diagram is gone."))?;
+    let seen = action.drawing.as_ref().is_some_and(|d| !d.looked.is_empty());
+    if seen || !core.settings().assistant_diagram_look {
+        return Ok(action);
+    }
+    if !png.starts_with(b"\x89PNG") || png.len() > MAX_PICTURE_BYTES {
+        bail!("That is no picture of the diagram.");
+    }
+    let client = providers::active_client(core).await?;
+    let item = core.db.call(move |c| items::require(c, id)).await?;
+    let _permit = core.ai_limit.acquire().await;
+    let looked = match tokio::time::timeout(LOOK_TIMEOUT, ai::review_diagram(&client, &action, &png)).await {
+        Ok(Ok((looked, usage))) => {
+            providers::record_usage(core, Some(item.topic_id), &client.config, "ask", &usage).await;
+            looked
+        }
+        // A model that takes no pictures, or no answer: the diagram stands as Scout checked it.
+        Ok(Err(e)) => {
+            core.info(Some(item.topic_id), format!("The model did not look at the diagram it drew: {e:#}"));
+            ai::Looked::Unclear
+        }
+        Err(_) => ai::Looked::Unclear,
+    };
+    let (mut now, said) = match looked {
+        ai::Looked::Confirmed => (action, "confirmed"),
+        ai::Looked::Corrected(better) => (*better, "corrected"),
+        ai::Looked::Unclear => (action, "unclear"),
+    };
+    if let Some(d) = now.drawing.as_mut() {
+        d.looked = said.into();
+    }
+    if said == "corrected" {
+        core.info(
+            Some(item.topic_id),
+            format!("The model looked at its diagram for \"{}\" and described it again.", item.title),
+        );
+    }
+    actions[index] = now.clone();
+    core.db.call(move |c| chat::set_actions(c, chat_id, &actions)).await?;
+    Ok(now)
 }
 
 #[cfg(test)]

@@ -50,6 +50,12 @@ function layoutOf(pdf: PdfDoc, n: number, text: PageText): Promise<Layout> {
   return layout;
 }
 
+/** Where something is drawn on a page, its text included: a byte for every PDF point, row after row. */
+export async function pageInk(pdf: PdfDoc, n: number): Promise<{ ink: Uint8Array; w: number; h: number }> {
+  const L = await layoutOf(pdf, n, await pageText(pdf, n));
+  return { ink: L.ink, w: L.w, h: L.h };
+}
+
 const mid = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 
 async function readLayout(pdf: PdfDoc, n: number, text: PageText): Promise<Layout> {

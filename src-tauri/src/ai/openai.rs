@@ -1,5 +1,6 @@
 //! OpenAI-compatible Chat Completions (OpenAI, OpenRouter, Ollama, LM Studio, Groq...).
 
+use base64::Engine as _;
 use std::time::Duration;
 
 use reqwest::Method;
@@ -191,7 +192,9 @@ pub fn parse_response(resp: &Value, requested_model: &str) -> Result<ToolOutput,
 /// (OpenAI and others) then reuse it for follow-up questions.
 fn chat_body(call: &ChatCall<'_>, tokens: TokenParam) -> Value {
     let mut messages = vec![json!({ "role": "system", "content": call.system })];
-    for (i, turn) in call.turns().into_iter().enumerate() {
+    let turns = call.turns();
+    let last = turns.len() - 1;
+    for (i, turn) in turns.into_iter().enumerate() {
         let text = if i == 0 {
             format!(
                 "{}
@@ -202,7 +205,15 @@ fn chat_body(call: &ChatCall<'_>, tokens: TokenParam) -> Value {
         } else {
             turn.text
         };
-        messages.push(json!({ "role": if turn.assistant { "assistant" } else { "user" }, "content": text }));
+        // The picture that goes with the question, as the servers that take pictures take them.
+        let content = match call.image.filter(|_| i == last) {
+            Some(png) => {
+                let url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png));
+                json!([{ "type": "text", "text": text }, { "type": "image_url", "image_url": { "url": url } }])
+            }
+            None => json!(text),
+        };
+        messages.push(json!({ "role": if turn.assistant { "assistant" } else { "user" }, "content": content }));
     }
     let mut body = json!({ "model": call.model, "messages": messages });
     body[tokens.key()] = json!(call.max_tokens);
@@ -419,6 +430,7 @@ mod tests {
             system: "sys",
             context: "<item>x</item>".into(),
             pdf: None,
+            image: None,
             history: vec![Turn { assistant: false, text: "q1".into() }, Turn { assistant: true, text: "a1".into() }],
             question: "q2".into(),
             max_tokens: 50,

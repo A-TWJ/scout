@@ -1,10 +1,11 @@
 // The pages of a PDF, one under the other. Only the pages near what is on screen are drawn;
 // the others keep their place as blank sheets of the right size.
 
-import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from "react";
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
 import type { Annotation, HighlightColor, PageWord } from "../../lib/types";
 import { cx } from "../../components/ui";
 import { ArrowBigRight } from "lucide-react";
+import { DIAGRAM_FONT, PAPER, PAPER_EDGE, drawn as drawnOf, frame } from "./diagram";
 import { colorCss, frames, inkCss, isScanned, pdfjs, readLines, type Found, type PdfDoc, type Rect } from "./pdf";
 
 export interface PdfPaneHandle {
@@ -55,6 +56,7 @@ export function PdfPane({
   onPick,
   onFit,
   onStroke,
+  onMove,
   startPage,
   ref,
 }: {
@@ -81,6 +83,8 @@ export function PdfPane({
   onFit: (available: number, pageWidth: number) => void;
   /** A line drawn by hand on a page, as [x, y, x, y, …] in fractions of the page. */
   onStroke: (page: number, points: number[]) => void;
+  /** A diagram dragged on its page, by this part of the page each way. */
+  onMove: (a: Annotation, dx: number, dy: number) => void;
   startPage: number;
   ref: Ref<PdfPaneHandle>;
 }) {
@@ -206,6 +210,7 @@ export function PdfPane({
             onSize={onSize}
             onPick={onPick}
             onStroke={onStroke}
+            onMove={onMove}
           />
         ))}
     </div>
@@ -251,6 +256,71 @@ function strokePath(p: number[]): string {
   return `${d} L${p[p.length - 2]} ${p[p.length - 1]}`;
 }
 
+/** A diagram the assistant drew, where it lies on its page: paper under it, then its connectors,
+ *  blocks and words. The page is `size` points. It can be dragged to another place on the page. */
+const Diagram = memo(function Diagram({ a, size, lit, onMove }: { a: Annotation; size: Size; lit: boolean; onMove: (a: Annotation, dx: number, dy: number) => void }) {
+  const parts = useMemo(() => drawnOf(a.shapes, size.w, size.h), [a.shapes, size.w, size.h]);
+  const under = a.rects[0] ? frame(a.rects[0], size.w, size.h) : null;
+  // While it is dragged: how far, in points of the page.
+  const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
+  const from = useRef<{ x: number; y: number; scale: number } | null>(null);
+  const down = (e: React.PointerEvent<SVGRectElement>) => {
+    const box = e.currentTarget.ownerSVGElement?.getBoundingClientRect();
+    if (e.button !== 0 || !box) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    from.current = { x: e.clientX, y: e.clientY, scale: size.w / box.width };
+  };
+  const move = (e: React.PointerEvent<SVGRectElement>) => {
+    const f = from.current;
+    if (!f) return;
+    const [x, y] = [(e.clientX - f.x) * f.scale, (e.clientY - f.y) * f.scale];
+    // A click that trembles is no drag.
+    if (drag || Math.hypot(x, y) > 3) setDrag({ x, y });
+  };
+  const up = (e: React.PointerEvent<SVGRectElement>) => {
+    from.current = null;
+    if (drag && e.type !== "pointercancel") onMove(a, drag.x / size.w, drag.y / size.h);
+    // Where it was dropped is where it is, once it comes back saved.
+    window.setTimeout(() => setDrag(null), drag ? 400 : 0);
+  };
+  useEffect(() => setDrag(null), [a.shapes]);
+  return (
+    <svg data-diagram={a.id} viewBox={`0 0 ${size.w} ${size.h}`} className={cx("pointer-events-none absolute inset-0 z-[2] h-full w-full", lit && "animate-pulse")}>
+      <g transform={drag ? `translate(${drag.x} ${drag.y})` : undefined}>
+      {under && (
+        <rect
+          x={under.x}
+          y={under.y}
+          width={under.w}
+          height={under.h}
+          rx={4}
+          fill={PAPER}
+          stroke={lit || drag ? "rgba(0,0,0,0.4)" : PAPER_EDGE}
+          strokeWidth={0.75}
+          className={cx("pointer-events-auto", drag ? "cursor-grabbing" : "cursor-grab")}
+          onPointerDown={down}
+          onPointerMove={move}
+          onPointerUp={up}
+          onPointerCancel={up}
+        >
+          <title>Drag to move the diagram</title>
+        </rect>
+      )}
+      {parts.map((d) => (
+        <g key={d.key}>
+          {d.path && <path d={d.path} fill={d.fill} stroke={d.stroke} strokeWidth={d.width} strokeDasharray={d.dash} strokeLinecap={d.round ? "round" : "butt"} strokeLinejoin="round" />}
+          {d.text?.lines.map((line, k) => (
+            <text key={k} x={d.text?.x} y={(d.text?.y ?? 0) + k * (d.text?.step ?? 0)} fontSize={d.text?.font} fontFamily={DIAGRAM_FONT} fontWeight={d.text?.bold ? 600 : 400} textAnchor="middle" fill={d.text?.color}>
+              {line}
+            </text>
+          ))}
+        </g>
+      ))}
+      </g>
+    </svg>
+  );
+});
+
 const PdfPage = memo(function PdfPage({
   pdf,
   n,
@@ -266,6 +336,7 @@ const PdfPage = memo(function PdfPage({
   onSize,
   onPick,
   onStroke,
+  onMove,
 }: {
   pdf: PdfDoc;
   n: number;
@@ -281,6 +352,7 @@ const PdfPage = memo(function PdfPage({
   onSize: (n: number, size: Size) => void;
   onPick: (a: Annotation) => void;
   onStroke: (page: number, points: number[]) => void;
+  onMove: (a: Annotation, dx: number, dy: number) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const text = useRef<HTMLDivElement>(null);
@@ -475,6 +547,7 @@ const PdfPage = memo(function PdfPage({
         )}
       </div>
       <div ref={text} className="textLayer" />
+      {marks.map((a) => a.kind === "diagram" && <Diagram key={a.id} a={a} size={size} lit={flash === a.id} onMove={onMove} />)}
       {(drawings.length > 0 || line) && (
         <svg viewBox="0 0 1 1" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 z-[2] h-full w-full overflow-visible">
           {drawings.map((a) => (

@@ -181,6 +181,7 @@ pub fn run(minimized: bool) {
             commands::read_document,
             commands::list_annotations,
             commands::search_notes,
+            commands::look_at_diagram,
             commands::save_annotation,
             commands::delete_annotation,
             commands::fetch_document_in_window,

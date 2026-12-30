@@ -15,6 +15,7 @@ export default function ProvidersTab() {
   const triageId = useApp((s) => s.settings?.triageProvider ?? null);
   const scholarLookup = useApp((s) => !!s.settings?.assistantScholarLookup);
   const webSearch = useApp((s) => !!s.settings?.assistantWebSearch);
+  const diagramLook = useApp((s) => s.settings?.assistantDiagramLook ?? true);
   const updateSettings = useApp((s) => s.updateSettings);
   const loadSettings = useApp((s) => s.loadSettings);
   const [providers, setProviders] = useState<ProviderConfig[] | null>(null);
@@ -138,6 +139,12 @@ export default function ProvidersTab() {
           help="With its switch on in Ask, your AI provider may run up to 3 web searches for an answer. It writes the search terms itself, and they can contain words from the document you are reading. About $0.01 a search on top of the tokens. Only Anthropic's own API can do this from Scout."
         >
           <Switch checked={webSearch} onChange={(v) => void updateSettings({ assistantWebSearch: v }).catch((e) => toast.error(errMsg(e)))} />
+        </Row>
+        <Row
+          label="Let the model look at diagrams it draws"
+          help="When you ask the assistant to draw a diagram on a page, Scout draws it from the model's description and checks it. With this on, the model is then sent a picture of the result where it lies on the page, once, to confirm it or describe it again. One more request for each diagram; a model that takes no pictures is not asked."
+        >
+          <Switch checked={diagramLook} onChange={(v) => void updateSettings({ assistantDiagramLook: v }).catch((e) => toast.error(errMsg(e)))} />
         </Row>
       </Group>
 

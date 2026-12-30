@@ -145,7 +145,7 @@ export interface Annotation {
   itemId: ItemId;
   /** "highlight": a passage on a page. "note": free text, on a page or on the item.
    *  "drawing": lines drawn by hand on a page. */
-  kind: "highlight" | "note" | "drawing";
+  kind: "highlight" | "note" | "drawing" | "diagram";
   color: HighlightColor;
   style: MarkStyle;
   author: "reader" | "assistant";
@@ -159,6 +159,8 @@ export interface Annotation {
   rects: [number, number, number, number][];
   /** A drawing's lines, each [x, y, x, y, …] as fractions of the page. */
   strokes: number[][];
+  /** A diagram's blocks, connectors and words, as fractions of the page. */
+  shapes: Shape[];
   /** Markdown. */
   comment: string;
   /** The answer it was saved from or, for the assistant's, the answer that made it. */
@@ -195,11 +197,47 @@ export interface ReaderView {
   pages: number;
 }
 
+/** One thing drawn of a diagram (models.rs Shape): a block, a connector ("line"), the words on
+ *  one ("label"), a line drawn by hand ("stroke") or the title. In a `Drawing`, in units of the
+ *  height of its letters; on a page, as fractions of the page. */
+export interface Shape {
+  kind: "box" | "round" | "ellipse" | "diamond" | "cylinder" | "note" | "text" | "line" | "label" | "stroke" | "title";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** For "line" and "stroke": [x, y, x, y, …]. */
+  points: number[];
+  /** Lines of text, one under the other. */
+  text: string;
+  dashed: boolean;
+  arrow: "" | "end" | "both";
+  color: HighlightColor | "";
+  /** The height of a letter. */
+  size: number;
+}
+
+/** A diagram as Scout drew it from the assistant's description, with what its check found. */
+export interface Drawing {
+  width: number;
+  height: number;
+  shapes: Shape[];
+  blocks: number;
+  connectors: number;
+  /** How many times connectors cross. */
+  crossings: number;
+  /** What is wrong with it, in words written for the model. */
+  problems: string[];
+  /** Whether the model saw a picture of it on the page, and what it made of it. */
+  looked: "" | "confirmed" | "corrected" | "unclear";
+}
+
 /** Something the assistant does on the open document with an answer (models.rs DocAction).
- *  The reader finds the passage by its words. */
+ *  The reader finds the passage by its words, and room on the page for a diagram. */
 export interface DocAction {
-  /** "show": go there and point at it, marking nothing. The others mark or note the passage. */
-  kind: "show" | "highlight" | "underline" | "strike" | "box" | "circle" | "arrow" | "note";
+  /** "show": go there and point at it, marking nothing. "diagram": draw one on the page. The
+   *  others mark or note the passage. */
+  kind: "show" | "highlight" | "underline" | "strike" | "box" | "circle" | "arrow" | "note" | "diagram";
   page: number | null;
   /** The words of the passage. Empty: the page as a whole. */
   quote: string;
@@ -210,6 +248,10 @@ export interface DocAction {
   /** For marks; "" for the usual yellow. */
   color: HighlightColor | "";
   note: string;
+  /** For "diagram": what the assistant described (its title is all the reader needs of it),
+   *  and what Scout drew from it. */
+  diagram: { title: string } | null;
+  drawing: Drawing | null;
 }
 
 /** A word Scout read on a scanned page, with its box as fractions of the page. */
@@ -508,6 +550,8 @@ export interface Settings {
   assistantScholarLookup: boolean;
   /** The reader may let the AI provider search the web for an answer, question by question. */
   assistantWebSearch: boolean;
+  /** A diagram the assistant drew is shown to the model once, as a picture, to confirm or correct it. */
+  assistantDiagramLook: boolean;
   onboardingDone: boolean;
   zotero: ZoteroSettings;
 }

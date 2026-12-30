@@ -161,15 +161,25 @@ fn pdf_block(pdf: &[u8]) -> Value {
 /// so follow-up questions about the same item read them from the prompt cache.
 fn chat_body(call: &ChatCall<'_>, with_pdf: bool) -> Value {
     let mut messages = Vec::new();
-    for (i, turn) in call.turns().into_iter().enumerate() {
+    let turns = call.turns();
+    let last = turns.len() - 1;
+    for (i, turn) in turns.into_iter().enumerate() {
+        // The picture that goes with the question, before its words.
+        let picture = call.image.filter(|_| i == last).map(|png| {
+            let data = base64::engine::general_purpose::STANDARD.encode(png);
+            json!({ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": data } })
+        });
         let content = if i == 0 {
             let mut blocks = Vec::new();
             if let (true, Some(pdf)) = (with_pdf, call.pdf) {
                 blocks.push(pdf_block(pdf));
             }
             blocks.push(json!({ "type": "text", "text": call.context, "cache_control": { "type": "ephemeral" } }));
+            blocks.extend(picture);
             blocks.push(json!({ "type": "text", "text": turn.text }));
             json!(blocks)
+        } else if let Some(picture) = picture {
+            json!([picture, { "type": "text", "text": turn.text }])
         } else {
             json!(turn.text)
         };
@@ -468,6 +478,7 @@ mod tests {
             system: "sys",
             context: "<item>x</item>".into(),
             pdf,
+            image: None,
             history,
             question: "Is the dataset public?".into(),
             max_tokens: 100,

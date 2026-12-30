@@ -10,6 +10,7 @@ import type {
   Channel,
   ChannelInfo,
   ChatMessage,
+  DocAction,
   CitationGraph,
   GraphBasis,
   LibrarySettings,
@@ -184,6 +185,10 @@ export const api = {
   /** Reads the text of one page from its image (a byte of grey per pixel) and keeps it. */
   recognizePage: (itemId: ItemId, page: number, width: number, height: number, grey: Uint8Array) =>
     invoke<PageText>("recognize_page", grey, { headers: { "x-item": String(itemId), "x-page": String(page), "x-width": String(width), "x-height": String(height) } }),
+  /** Shows the model a picture (a PNG) of a diagram one of its answers drew, to confirm or
+   *  correct it. `index`: which of the answer's actions. Returns the action as it is now. */
+  lookAtDiagram: (itemId: ItemId, chatId: number, index: number, png: Uint8Array) =>
+    invoke<DocAction>("look_at_diagram", png, { headers: { "x-item": String(itemId), "x-chat": String(chatId), "x-index": String(index) } }),
   clearItemChat: (itemId: ItemId) => invoke<void>("clear_item_chat", { itemId }),
   /** The latest digest briefing of a topic, unless dismissed. */
   topicBriefing: (topicId: TopicId) => invoke<TopicBriefing | null>("topic_briefing", { topicId }),

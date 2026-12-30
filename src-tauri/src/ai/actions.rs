@@ -4,6 +4,7 @@
 
 use serde_json::{json, Value};
 
+use super::diagram;
 use crate::models::DocAction;
 
 const OPEN: &str = "<document_actions>";
@@ -53,6 +54,9 @@ pub fn block(actions: &[DocAction]) -> String {
                 o[key] = json!(v);
             }
         }
+        if let Some(d) = &a.diagram {
+            diagram::spec_json(d, &mut o);
+        }
         s.push('\n');
         s.push_str(&o.to_string());
     }
@@ -81,16 +85,23 @@ fn without_fence_start(s: &str) -> &str {
     t.strip_prefix("```").unwrap_or(s)
 }
 
-/// The actions of a block: an object on each line, or one array of them.
+/// The actions of a block: an object on each line, or one array of them. An object may also
+/// run over several lines (a diagram is long); what follows one that is cut off or miswritten
+/// is still read line by line.
 fn parse(body: &str) -> Vec<DocAction> {
     if let Ok(Value::Array(list)) = serde_json::from_str::<Value>(body.trim()) {
         return list.iter().filter_map(action).collect();
     }
-    body.lines()
-        .map(|l| l.trim().trim_end_matches(','))
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter_map(|v| action(&v))
-        .collect()
+    let mut values = vec![];
+    let mut stream = serde_json::Deserializer::from_str(body).into_iter::<Value>();
+    let mut read = 0;
+    while let Some(Ok(v)) = stream.next() {
+        values.push(v);
+        read = stream.byte_offset();
+    }
+    let rest = body[read..].lines().map(|l| l.trim().trim_end_matches(','));
+    values.extend(rest.filter_map(|l| serde_json::from_str::<Value>(l).ok()));
+    values.iter().filter_map(action).collect()
 }
 
 fn one_line(v: Option<&Value>, max: usize) -> String {
@@ -110,8 +121,12 @@ fn action(v: &Value) -> Option<DocAction> {
         "circle" | "ellipse" | "encircle" => "circle",
         "arrow" => "arrow",
         "note" | "comment" => "note",
+        "diagram" | "draw" | "sketch" | "drawing" | "chart" => "diagram",
         _ => return None,
     };
+    // A diagram is drawn at once, so that what is wrong with it is known with the answer.
+    let described = if kind == "diagram" { diagram::spec(v) } else { None };
+    let drawing = described.as_ref().map(diagram::lay_out);
     let target = match one_line(v.get("target"), 20).to_ascii_lowercase().as_str() {
         "figure" | "fig" | "image" | "chart" | "plot" | "diagram" => "figure",
         "table" => "table",
@@ -136,10 +151,13 @@ fn action(v: &Value) -> Option<DocAction> {
             String::new()
         },
         note: v.get("note").and_then(Value::as_str).unwrap_or_default().trim().chars().take(MAX_NOTE_CHARS).collect(),
+        diagram: described,
+        drawing,
     };
     let ok = match kind {
         "show" => a.page.is_some() || !a.quote.is_empty(),
         "note" => !a.note.is_empty(),
+        "diagram" => a.diagram.is_some(),
         _ => !a.quote.is_empty(),
     };
     ok.then_some(a)
@@ -224,6 +242,35 @@ mod tests {
         assert_eq!(words, [act("strike", 5, "an old claim")]);
         assert!(block(&fig).contains(r#""target":"figure""#));
         assert_eq!(split(&format!("Done.\n{}", block(&eq))).1, eq);
+    }
+
+    #[test]
+    fn a_diagram_is_described_in_the_block_and_drawn_at_once() {
+        // Written over several lines, as a model may, between two actions on one line each.
+        let (text, actions) = split(
+            "Here is how the parts connect.\n<document_actions>\n{\"do\":\"show\",\"page\":3}\n{\"do\": \"diagram\", \"page\": 3,\n \"title\": \"The parts\",\n \"nodes\": [{\"id\": \"a\", \"text\": \"Encoder\"},\n  {\"id\": \"b\", \"text\": \"Decoder\", \"shape\": \"round\"}],\n \"edges\": [{\"from\": \"a\", \"to\": \"b\", \"label\": \"memory\"}]}\n{\"do\":\"note\",\"page\":3,\"note\":\"See the diagram.\"}\n</document_actions>",
+        );
+        assert_eq!(text, "Here is how the parts connect.");
+        assert_eq!(actions.iter().map(|a| a.kind.as_str()).collect::<Vec<_>>(), ["show", "diagram", "note"]);
+        let d = &actions[1];
+        let (described, drawn) = (d.diagram.as_ref().unwrap(), d.drawing.as_ref().unwrap());
+        assert_eq!(
+            (d.page, described.title.as_str(), described.nodes.len(), described.edges.len()),
+            (Some(3), "The parts", 2, 1)
+        );
+        assert_eq!((drawn.blocks, drawn.connectors, drawn.problems.len()), (2, 1, 0));
+        assert!(drawn.shapes.iter().any(|s| s.kind == "round" && s.text == "Decoder"));
+        // The model sees its own description again, not Scout's drawing of it.
+        let written = block(&actions);
+        assert!(
+            written.contains("\"nodes\":[{") && written.contains("\"do\":\"diagram\"") && !written.contains("shapes")
+        );
+        assert_eq!(split(&format!("x\n{written}")).1, actions);
+        // A diagram of nothing is no action; one that names missing blocks is drawn and says so.
+        let line = |v: &str| split(&format!("x\n<document_actions>\n{v}\n</document_actions>")).1;
+        assert!(line(r#"{"do":"diagram","page":1,"title":"Nothing"}"#).is_empty());
+        let odd = line(r#"{"do":"draw","nodes":[{"id":"a","text":"Alone"}],"edges":[{"from":"a","to":"b"}]}"#);
+        assert_eq!(odd[0].drawing.as_ref().unwrap().problems.len(), 1);
     }
 
     #[test]

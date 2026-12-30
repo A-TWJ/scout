@@ -66,6 +66,12 @@ pub fn add_exchange(c: &mut Connection, item_id: ItemId, x: &Exchange, now: i64,
     Ok(())
 }
 
+/// Replaces what an answer does on the document (a diagram of it was drawn again).
+pub fn set_actions(c: &Connection, id: i64, actions: &[DocAction]) -> Result<()> {
+    c.execute("UPDATE item_chat SET actions_json = ?2 WHERE id = ?1", params![id, serde_json::to_string(actions)?])?;
+    Ok(())
+}
+
 pub fn clear(c: &Connection, item_id: ItemId) -> Result<()> {
     c.execute("DELETE FROM item_chat WHERE item_id = ?1", [item_id])?;
     Ok(())

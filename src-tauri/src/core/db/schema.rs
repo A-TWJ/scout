@@ -247,6 +247,10 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (item_id, page)
     );
     "#,
+    // 13: diagrams the assistant draws on a page (kind 'diagram')
+    r#"
+    ALTER TABLE annotations ADD COLUMN shapes_json TEXT NOT NULL DEFAULT '[]';  -- [{kind, x, y, w, h, points, text, ...}, ...]
+    "#,
 ];
 
 /// The `PRAGMA user_version` of a database this build has brought up to date.

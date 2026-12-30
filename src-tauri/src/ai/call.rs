@@ -109,6 +109,8 @@ pub struct ChatCall<'a> {
     pub context: String,
     /// Raw PDF bytes, sent as a document block by providers that support it.
     pub pdf: Option<&'a [u8]>,
+    /// A PNG picture that goes with the question (the last message).
+    pub image: Option<&'a [u8]>,
     /// Earlier turns, oldest first: alternating, starting with the user and ending with the assistant.
     pub history: Vec<Turn>,
     pub question: String,

@@ -20,6 +20,7 @@ mod actions;
 mod anthropic;
 mod briefing;
 mod call;
+pub mod diagram;
 mod error;
 mod http;
 mod openai;
@@ -42,10 +43,10 @@ pub use prompts::digest_text;
 pub use topic_gen::default_source;
 
 use crate::models::{
-    Analysis, AskContext, ChatMessage, FeedbackExample, Item, ItemAnswer, LookupSource, Paper, ProviderConfig,
-    ProviderKind, ReaderView, SourceInfo, Topic, TopicSuggestion, Triage, Usage,
+    Analysis, AskContext, ChatMessage, DocAction, Drawing, FeedbackExample, Item, ItemAnswer, LookupSource, Paper,
+    ProviderConfig, ProviderKind, ReaderView, SourceInfo, Topic, TopicSuggestion, Triage, Usage,
 };
-use call::{call_chat, call_tool, is_local, provider_name, ChatCall, ChatOutput, Effort, ToolCall};
+use call::{call_chat, call_tool, is_local, provider_name, ChatCall, ChatOutput, Effort, ToolCall, Turn};
 use pdf::Document;
 use prompts::DocBody;
 
@@ -277,6 +278,7 @@ pub async fn ask(
         system: &system,
         context,
         pdf: None,
+        image: None,
         history: history.clone(),
         question: prompts::ask_question(question, extra.context, extra.lookups, extra.view),
         max_tokens: if local { 2000 } else { 4000 },
@@ -290,7 +292,7 @@ pub async fn ask(
         let call =
             ChatCall { pdf: Some(bytes), ..base_call(prompts::ask_context(item, &DocBody::NativePdf, analysis)) };
         match call_chat(c, &call).await {
-            Ok(out) => return Ok(answer(c, out, "full-document", extra.view.is_some())),
+            Ok(out) => return Ok(mended(c, &call, out, "full-document", extra.view.is_some()).await),
             Err(AiError::BadRequest(_) | AiError::TooLarge(_)) => {}
             Err(e) => return Err(e.into()),
         }
@@ -305,8 +307,106 @@ pub async fn ask(
         }
         None => (prompts::ask_context(item, &DocBody::AbstractOnly, analysis), "abstract"),
     };
-    let out = call_chat(c, &base_call(context)).await?;
-    Ok(answer(c, out, based_on, extra.view.is_some()))
+    let call = base_call(context);
+    let out = call_chat(c, &call).await?;
+    Ok(mended(c, &call, out, based_on, extra.view.is_some()).await)
+}
+
+/// What the faults of an answer's diagrams come to: any fault of the description outweighs
+/// connectors that cross.
+fn faults(a: &ItemAnswer) -> u32 {
+    a.actions.iter().filter_map(|x| x.drawing.as_ref()).map(|d| d.problems.len() as u32 * 10 + d.crossings).sum()
+}
+
+/// The answer to a question. When it draws a diagram that does not pass Scout's check
+/// (`diagram::report`), the model is told what the check found and answers once more; of the
+/// two answers the one with the sounder diagram is kept. Both requests are counted.
+async fn mended(c: &AiClient, call: &ChatCall<'_>, out: ChatOutput, based_on: &str, acts: bool) -> ItemAnswer {
+    let said = out.text.clone();
+    let first = answer(c, out, based_on, acts);
+    let drawn: Vec<&Drawing> = first.actions.iter().filter_map(|a| a.drawing.as_ref()).collect();
+    let Some(found) = diagram::report(&drawn) else { return first };
+    let mut history = call.history.clone();
+    history.push(Turn { assistant: false, text: call.question.clone() });
+    history.push(Turn { assistant: true, text: said });
+    let again = ChatCall {
+        model: call.model,
+        system: call.system,
+        context: call.context.clone(),
+        pdf: call.pdf,
+        image: None,
+        history,
+        question: found,
+        max_tokens: call.max_tokens,
+        effort: call.effort,
+        timeout: call.timeout,
+        web_search: 0,
+    };
+    let Ok(out) = call_chat(c, &again).await else { return first };
+    let second = answer(c, out, based_on, acts);
+    let usage = Usage {
+        input_tokens: first.usage.input_tokens + second.usage.input_tokens,
+        output_tokens: first.usage.output_tokens + second.usage.output_tokens,
+        cache_read_tokens: first.usage.cache_read_tokens + second.usage.cache_read_tokens,
+        cache_write_tokens: first.usage.cache_write_tokens + second.usage.cache_write_tokens,
+        ..first.usage.clone()
+    };
+    let better = second.actions.iter().any(|a| a.drawing.is_some()) && faults(&second) <= faults(&first);
+    let kept = if better { ItemAnswer { web_sources: first.web_sources, ..second } } else { first };
+    ItemAnswer { usage, ..kept }
+}
+
+/// What the model made of a picture of its diagram.
+pub enum Looked {
+    /// It is as it should be.
+    Confirmed,
+    /// It should be drawn from this description instead.
+    Corrected(Box<DocAction>),
+    /// It said neither.
+    Unclear,
+}
+
+/// Shows the model a diagram it described as Scout drew it on the page (`png`), for it to
+/// confirm or to describe again. One request, with the picture.
+pub async fn review_diagram(c: &AiClient, action: &DocAction, png: &[u8]) -> Result<(Looked, Usage)> {
+    let (Some(described), Some(drawn)) = (&action.diagram, &action.drawing) else {
+        anyhow::bail!("That is no diagram.");
+    };
+    let mut written = serde_json::json!({ "do": "diagram" });
+    diagram::spec_json(described, &mut written);
+    let system = prompts::diagram_review_system();
+    let call = ChatCall {
+        model: c.deep_model()?,
+        system: &system,
+        context: prompts::diagram_review_context(&written.to_string(), drawn),
+        pdf: None,
+        image: Some(png),
+        history: vec![],
+        question: prompts::DIAGRAM_REVIEW_QUESTION.to_string(),
+        max_tokens: if is_local(c) { 1500 } else { 3000 },
+        effort: Effort::Low,
+        timeout: c.timeout(120),
+        web_search: 0,
+    };
+    let out = call_chat(c, &call).await?;
+    let usage = out.usage(c);
+    let said = out.text.trim();
+    // A corrected description is a JSON object somewhere in the answer; "OK" alone confirms.
+    let corrected = said.find('{').zip(said.rfind('}')).filter(|(a, b)| a < b).and_then(|(a, b)| {
+        let v: serde_json::Value = serde_json::from_str(&said[a..=b]).ok()?;
+        let described = diagram::spec(&v)?;
+        let drawing = diagram::lay_out(&described);
+        Some(DocAction { diagram: Some(described), drawing: Some(drawing), ..action.clone() })
+    });
+    let looked = match corrected {
+        Some(a) if a.diagram != action.diagram => Looked::Corrected(Box::new(a)),
+        Some(_) => Looked::Confirmed,
+        None if said.len() <= 40 && said.to_ascii_lowercase().trim_start_matches(['"', '*', '`']).starts_with("ok") => {
+            Looked::Confirmed
+        }
+        None => Looked::Unclear,
+    };
+    Ok((looked, usage))
 }
 
 /// `acts`: the document is open beside the conversation, so the answer may act on it. A block
@@ -434,6 +534,7 @@ pub async fn briefing(c: &AiClient, topic: &Topic, items: &[Item]) -> Result<(St
         system: &system,
         context: prompts::briefing_context(items),
         pdf: None,
+        image: None,
         history: vec![],
         question: prompts::briefing_request(items.len()),
         max_tokens: 2000,

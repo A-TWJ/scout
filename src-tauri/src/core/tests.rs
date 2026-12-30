@@ -1089,6 +1089,80 @@ async fn a_question_about_a_scan_is_answered_from_what_scout_read_of_it() {
     assert!(requests[1].contains(r#"<page n=\"2\">\nThe effect holds in all three conditions tested here\nThe"#));
 }
 
+#[tokio::test]
+async fn a_diagram_is_checked_described_again_and_looked_at() {
+    let (core, _sink) = core();
+    let reply = |text: &str| -> &'static str {
+        let body = serde_json::json!({
+            "model": "big",
+            "choices": [{ "finish_reason": "stop", "message": { "content": text } }],
+            "usage": { "prompt_tokens": 1000, "completion_tokens": 100 },
+        });
+        Box::leak(body.to_string().into_boxed_str())
+    };
+    // A connector to a block that is not there; then the description put right; then, shown the
+    // picture, a third block added.
+    let first = r#"Here is the pipeline.
+<document_actions>
+{"do":"diagram","page":2,"nodes":[{"id":"a","text":"Read"},{"id":"b","text":"Check"}],"edges":[{"from":"a","to":"b"},{"from":"b","to":"store"}]}
+</document_actions>"#;
+    let second = r#"Here is the pipeline, drawn on page 2.
+<document_actions>
+{"do":"diagram","page":2,"nodes":[{"id":"a","text":"Read"},{"id":"b","text":"Check"}],"edges":[{"from":"a","to":"b"}]}
+</document_actions>"#;
+    let third = r#"{"do":"diagram","nodes":[{"id":"a","text":"Read"},{"id":"b","text":"Check"},{"id":"c","text":"Store","shape":"cylinder"}],"edges":[{"from":"a","to":"b"},{"from":"b","to":"c"}]}"#;
+    let (url, seen) = serve_replies(vec![reply(first), reply(second), reply(third)]).await;
+    let p = ProviderConfig {
+        name: "Local".into(),
+        kind: ProviderKind::OpenaiCompatible,
+        base_url: url,
+        triage_model: "small".into(),
+        deep_model: "big".into(),
+        key_optional: true,
+        ..Default::default()
+    };
+    let p = providers::save(&core, p, None).await.unwrap();
+    providers::set_active(&core, &p.id).await.unwrap();
+    let t = topic_ops::save(&core, Topic { name: "T".into(), ..Default::default() }).await.unwrap().id;
+    let found = vec![new_item("doi:10.1/d", "A paper with a pipeline")];
+    let id = core.db.call(move |c| items::insert_new(c, t, &found, 1)).await.unwrap().new[0];
+
+    let beside = AskOptions { view: Some(ReaderView { page: 2, pages: 9 }), ..Default::default() };
+    let chat = super::ask::ask(&core, id, "Draw the pipeline as a diagram.", beside).await.unwrap();
+    // The answer kept is the second one: its diagram passes the check.
+    assert_eq!(chat[1].content, "Here is the pipeline, drawn on page 2.");
+    let drawn = chat[1].actions[0].drawing.clone().unwrap();
+    assert_eq!((chat[1].actions[0].page, drawn.blocks, drawn.connectors, drawn.problems.len()), (Some(2), 2, 1, 0));
+    {
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1].contains(r#"names a block \"store\" that is not among the blocks"#), "{}", requests[1]);
+        assert!(
+            requests[1].contains("Here is the pipeline.") && requests[1].contains("Draw the pipeline as a diagram.")
+        );
+    }
+    // Both requests are counted, as one question.
+    let used = super::item_ops::usage_summary(&core, 1).await.unwrap();
+    assert_eq!((used.total.calls, used.total.input_tokens), (1, 2000));
+
+    // The model is shown the picture, once, and describes the diagram again: that one is kept.
+    let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[0u8; 64]].concat();
+    assert!(super::ask::look_at_diagram(&core, id, chat[1].id, 0, b"not a picture".to_vec()).await.is_err());
+    let now = super::ask::look_at_diagram(&core, id, chat[1].id, 0, png.clone()).await.unwrap();
+    let redrawn = now.drawing.clone().unwrap();
+    assert_eq!((now.page, redrawn.blocks, redrawn.connectors, redrawn.looked.as_str()), (Some(2), 3, 2, "corrected"));
+    assert_eq!(super::ask::history(&core, id).await.unwrap()[1].actions[0], now);
+    {
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[2].contains("data:image/png;base64,iVBORw0KGgo") && requests[2].contains("Is it right?"));
+        assert!(requests[2].contains("2 blocks, 1 connectors, 0 place(s)"), "{}", requests[2]);
+    }
+    // Looked at once is looked at: no further request.
+    let again = super::ask::look_at_diagram(&core, id, chat[1].id, 0, png).await.unwrap();
+    assert_eq!((again, seen.lock().unwrap().len()), (now, 3));
+}
+
 /// A provider on a local port that answers like Anthropic, made the active one, and an item to
 /// ask about with web search allowed.
 async fn searching_provider(core: &Arc<Core>, url: &str) -> ItemId {

@@ -648,6 +648,8 @@ pub struct Annotation {
     pub rects: Vec<[f64; 4]>,
     /// A drawing's lines, each `[x, y, x, y, …]` as fractions of the page.
     pub strokes: Vec<Vec<f64>>,
+    /// A diagram's blocks, connectors and words, as fractions of the page.
+    pub shapes: Vec<Shape>,
     /// Markdown.
     pub comment: String,
     /// The answer it was saved from or, for the assistant's, the answer that made it.
@@ -688,13 +690,107 @@ pub struct ReaderView {
     pub pages: u32,
 }
 
-/// Something the assistant does on the open document with an answer: point at a place, or mark
-/// a passage because the reader asked for it. Scout's reader finds the passage by its words.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+/// A block of a diagram the assistant describes.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DiagramNode {
+    /// The name connectors know it by.
+    pub id: String,
+    pub text: String,
+    /// "box" | "round" | "ellipse" | "diamond" | "cylinder" | "note" | "text"
+    pub shape: String,
+    /// "" | "yellow" | "green" | "blue" | "pink" | "purple"
+    pub color: String,
+    /// Its cell in the diagram's grid, when the model placed it itself.
+    pub col: Option<i32>,
+    pub row: Option<i32>,
+}
+
+/// A connector between two blocks of a diagram.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DiagramEdge {
+    pub from: String,
+    pub to: String,
+    pub label: String,
+    pub dashed: bool,
+    /// "end" | "both" | "none"
+    pub arrow: String,
+    pub color: String,
+}
+
+/// A line of a diagram drawn by hand: [x, y, x, y, …] in cells of the diagram's grid.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DiagramStroke {
+    pub points: Vec<f64>,
+    pub color: String,
+}
+
+/// A diagram as the assistant describes it. Scout places and draws it (`ai::diagram`).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DiagramSpec {
+    pub title: String,
+    /// "down" | "right": the way blocks follow one another when Scout places them.
+    pub flow: String,
+    pub nodes: Vec<DiagramNode>,
+    pub edges: Vec<DiagramEdge>,
+    pub strokes: Vec<DiagramStroke>,
+}
+
+/// One thing drawn of a diagram. In a `Drawing`: in units of the height of its letters. On a
+/// page (an annotation): as fractions of the page, `size` of its height.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Shape {
+    /// A block ("box" | "round" | "ellipse" | "diamond" | "cylinder" | "note" | "text"), a
+    /// connector ("line"), the words on one ("label"), a line drawn by hand ("stroke"), or the
+    /// diagram's title ("title").
+    pub kind: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// For "line" and "stroke": [x, y, x, y, …].
+    pub points: Vec<f64>,
+    /// Lines of text, one under the other.
+    pub text: String,
+    pub dashed: bool,
+    /// For "line": "" | "end" | "both"
+    pub arrow: String,
+    pub color: String,
+    /// The height of a letter.
+    pub size: f64,
+}
+
+/// A diagram as Scout drew it from its description, with what its check found.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Drawing {
+    pub width: f64,
+    pub height: f64,
+    pub shapes: Vec<Shape>,
+    pub blocks: u32,
+    pub connectors: u32,
+    /// How many times connectors cross.
+    pub crossings: u32,
+    /// What is wrong with the description or the drawing, in words for the model.
+    pub problems: Vec<String>,
+    /// Whether the model saw a picture of it on the page: "" (not yet, or not at all) |
+    /// "confirmed" | "corrected" (this is the corrected one) | "unclear" (it said neither yes
+    /// nor how to correct it) | "unseen" (the provider could not take the picture)
+    pub looked: String,
+}
+
+/// Something the assistant does on the open document with an answer: point at a place, mark
+/// a passage or draw a diagram because the reader asked for it. Scout's reader finds a passage
+/// by its words, and free space on the page for a diagram.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DocAction {
     /// "show" (go there and point at it; marks nothing) | "highlight" | "underline" | "strike" |
-    /// "box" | "circle" | "arrow" | "note"
+    /// "box" | "circle" | "arrow" | "note" | "diagram"
     pub kind: String,
     /// 1-based.
     pub page: Option<u32>,
@@ -709,6 +805,9 @@ pub struct DocAction {
     pub color: String,
     /// A note kept with the mark.
     pub note: String,
+    /// For "diagram": what the model described, and what Scout drew from it.
+    pub diagram: Option<DiagramSpec>,
+    pub drawing: Option<Drawing>,
 }
 
 /// What goes with a question beyond its text. Everything here is the reader's choice for this
@@ -727,7 +826,7 @@ pub struct AskOptions {
 }
 
 /// One message of the conversation about an item ("Ask about this").
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ChatMessage {
     pub id: i64,
@@ -1225,6 +1324,9 @@ pub struct Settings {
     pub assistant_scholar_lookup: bool,
     /// The reader may let the AI provider search the web for an answer, question by question.
     pub assistant_web_search: bool,
+    /// A diagram the assistant drew is shown to the model once, as a picture of the page it
+    /// is on, to confirm or correct it (one more request for every diagram).
+    pub assistant_diagram_look: bool,
     pub onboarding_done: bool,
     pub zotero: ZoteroSettings,
 }
@@ -1251,6 +1353,7 @@ impl Default for Settings {
             open_access_lookup: true,
             assistant_scholar_lookup: false,
             assistant_web_search: false,
+            assistant_diagram_look: true,
             onboarding_done: false,
             zotero: ZoteroSettings::default(),
         }

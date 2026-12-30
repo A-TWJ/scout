@@ -448,6 +448,23 @@ pub async fn recognize_page(core: St<'_>, request: tauri::ipc::Request<'_>) -> R
     ocr::recognize(&core, item, page, width, height, grey.clone()).await.map_err(err)
 }
 
+/// Shows the model a diagram it drew, as a picture of where it lies on the page (the body, a
+/// PNG), to confirm or correct it. The headers say which diagram: the item, the answer and
+/// the place of the diagram among what that answer does. Returns the action as it is now.
+#[tauri::command]
+pub async fn look_at_diagram(core: St<'_>, request: tauri::ipc::Request<'_>) -> Res<DocAction> {
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else {
+        return Err("The picture is missing.".into());
+    };
+    let number = |name: &str| {
+        let value = request.headers().get(name).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<i64>().ok());
+        value.ok_or_else(|| "The picture is missing what it is of.".to_string())
+    };
+    let (item, chat, index) =
+        (number("x-item")?, number("x-chat")?, usize::try_from(number("x-index")?).unwrap_or(usize::MAX));
+    ask::look_at_diagram(&core, item, chat, index, png.clone()).await.map_err(err)
+}
+
 /// The conversation about an item, oldest first.
 #[tauri::command]
 pub async fn item_chat(core: St<'_>, item_id: ItemId) -> Res<Vec<ChatMessage>> {

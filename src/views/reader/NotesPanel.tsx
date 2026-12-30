@@ -1,7 +1,7 @@
 // The highlights, notes and drawings on the open document, in reading order: the reader's own,
 // and those the assistant made for them, which say so.
 
-import { Circle, Highlighter, MessageSquarePlus, MoveRight, Pencil, Search, Sparkles, Square, StickyNote, Strikethrough, Trash2, Underline } from "lucide-react";
+import { Circle, Highlighter, MessageSquarePlus, MoveRight, Pencil, Search, Sparkles, Square, StickyNote, Strikethrough, Trash2, Underline, Workflow } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button, Textarea, Tip, cx } from "../../components/ui";
 import type { Annotation, HighlightColor, MarkStyle } from "../../lib/types";
@@ -163,6 +163,11 @@ function Card({
             <Pencil size={11} /> Drawing
           </span>
         )}
+        {a.kind === "diagram" && (
+          <span className="flex items-center gap-1">
+            <Workflow size={11} /> Diagram
+          </span>
+        )}
         {(highlight || drawing) && (
           <span className="ml-1 flex items-center gap-1">
             {HIGHLIGHT_COLORS.map((c) => (
@@ -220,7 +225,7 @@ function Card({
         ref={input}
         rows={draft ? Math.min(8, draft.split("\n").length + 1) : 1}
         value={draft}
-        placeholder={highlight || drawing ? "Add a comment…" : "Write a note…"}
+        placeholder={highlight || drawing || a.kind === "diagram" ? "Add a comment…" : "Write a note…"}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={save}
         style={{ minHeight: 0 }}

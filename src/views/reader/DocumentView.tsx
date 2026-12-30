@@ -10,8 +10,12 @@
 //
 // Words can be looked for in the document (Ctrl+F): every place they are at is marked, and the
 // reader steps from one to the next.
+//
+// Asked to, the assistant draws a diagram on a page: Scout draws it from the model's description
+// where the page has room, and the model is shown a picture of the result once, to confirm it
+// or describe it again.
 
-import { ArrowRight, ChevronDown, ChevronUp, Copy, ExternalLink, Highlighter, MapPin, MessageSquare, MessageSquarePlus, Minus, PanelRightClose, PanelRightOpen, Pencil, Plus, ScanText, Search, StickyNote, Undo2, X } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronUp, Copy, ExternalLink, Highlighter, MapPin, MessageSquare, MessageSquarePlus, Minus, PanelRightClose, PanelRightOpen, Pencil, Plus, ScanText, Search, StickyNote, Undo2, Workflow, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { toast } from "sonner";
 import { BackToInbox } from "../../components/forms/layout";
@@ -23,6 +27,7 @@ import { usePersistedNumber } from "../../hooks/usePersistedNumber";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../lib/store";
 import type { Annotation, AskContext, ChatMessage, DocAction, HighlightColor, Item, ItemId, MarkStyle } from "../../lib/types";
+import { findSpot, moved, picture, place } from "./diagram";
 import { NotesPanel } from "./NotesPanel";
 import { PdfPane, type PdfPaneHandle, type Pointer } from "./PdfPane";
 import { FIND_FROM, HIGHLIGHT_COLORS, colorCss, findAll, inkCss, locate, openPdf, pageImage, readLines, scannedPages, selectedPassages, selectionEnd, setRead, type Found, type Passage, type PdfDoc, type Rect } from "./pdf";
@@ -81,6 +86,11 @@ export default function DocumentView({ itemId, page: wanted, note }: { itemId: I
   const pointing = useRef(0);
   // While an answer's marks are being made.
   const [acting, setActing] = useState(false);
+  // Diagrams: whether the model is shown what it drew, the answer whose diagram it is looking
+  // at now, and what answers do on the document since the model described a diagram again.
+  const lookOn = useApp((s) => s.settings?.assistantDiagramLook ?? true);
+  const [looking, setLooking] = useState<number | null>(null);
+  const [redone, setRedone] = useState<Record<number, DocAction[]>>({});
   const [menu, setMenu] = useState<{ x: number; y: number; passages: Passage[] } | null>(null);
   // Set while the reader draws by hand: the colour of the pen.
   const [pen, setPen] = useState<HighlightColor | null>(null);
@@ -325,6 +335,7 @@ export default function DocumentView({ itemId, page: wanted, note }: { itemId: I
     suffix: "",
     rects: [],
     strokes: [],
+    shapes: [],
     comment: "",
     chatId: null,
     createdAt: 0,
@@ -448,7 +459,7 @@ export default function DocumentView({ itemId, page: wanted, note }: { itemId: I
     try {
       await api.deleteAnnotation(a.id);
       if (drawing.current?.id === a.id) drawing.current = null;
-      toast(a.kind === "highlight" ? "Highlight removed" : a.kind === "drawing" ? "Drawing removed" : "Note deleted", {
+      toast(a.kind === "highlight" ? "Highlight removed" : a.kind === "drawing" ? "Drawing removed" : a.kind === "diagram" ? "Diagram removed" : "Note deleted", {
         action: { label: "Undo", onClick: () => void add({ ...a, id: 0 }) },
       });
     } catch (e) {
@@ -474,8 +485,61 @@ export default function DocumentView({ itemId, page: wanted, note }: { itemId: I
     await reload();
   };
 
+  /** A diagram dragged to another place on its page. */
+  const moveDiagram = useCallback((a: Annotation, dx: number, dy: number) => {
+    if (!a.rects[0]) return;
+    const there = { ...a, shapes: moved(a.shapes, a.rects[0], dx, dy) };
+    api.saveAnnotation(there).then(
+      (saved) => setAnnotations((list) => list.map((x) => (x.id === saved.id ? saved : x))),
+      (e) => toast.error(`Couldn't move the diagram: ${errMsg(e)}`),
+    );
+  }, []);
+
+  /** Draws a diagram on its page (the one being read, when it names none) where the page has
+   *  room for it, as the assistant's. `others`: what is on the document already. */
+  const drawDiagram = async (a: DocAction, chatId: number, others: Annotation[]): Promise<{ mark: Annotation; free: boolean } | null> => {
+    if (!pdf || !a.drawing) return null;
+    const onPage = Math.min(pdf.numPages, Math.max(1, a.page ?? page));
+    const size = (await pdf.getPage(onPage)).getViewport({ scale: 1 });
+    const taken = others.filter((x) => x.page === onPage && (x.kind === "drawing" || x.kind === "diagram")).flatMap((x) => x.rects);
+    const spot = await findSpot(pdf, onPage, a.drawing, taken);
+    const shapes = place(a.drawing, spot, size.width, size.height);
+    const mark = await api.saveAnnotation({ ...blank({ kind: "diagram", page: onPage, shapes, comment: a.diagram?.title || a.note }), author: "assistant", chatId });
+    return { mark, free: spot.free };
+  };
+
+  /** Shows the model each diagram an answer drew, as a picture of where it lies on the page,
+   *  once. A diagram it describes again is drawn again in place of the first. */
+  const lookAt = async (chatId: number, actions: DocAction[], placed: { index: number; mark: Annotation }[]) => {
+    if (!pdf) return;
+    setLooking(chatId);
+    let now = actions;
+    try {
+      for (const { index, mark } of placed) {
+        if (actions[index].drawing?.looked || mark.page == null) continue;
+        const seen = await api.lookAtDiagram(itemId, chatId, index, await picture(pdf, mark.page, mark.shapes, mark.rects[0]));
+        now = now.map((a, i) => (i === index ? seen : a));
+        const kept = now;
+        setRedone((r) => ({ ...r, [chatId]: kept }));
+        if (seen.drawing?.looked !== "corrected") continue;
+        // Unless the reader removed the diagram meanwhile.
+        const others = await api.listAnnotations(itemId);
+        if (!others.some((x) => x.id === mark.id)) continue;
+        await api.deleteAnnotation(mark.id);
+        await drawDiagram({ ...seen, page: mark.page }, chatId, others.filter((x) => x.id !== mark.id));
+        toast("The model looked at its diagram and drew it again.");
+      }
+    } catch {
+      // The diagram stands as Scout checked it.
+    } finally {
+      setLooking(null);
+      await reload();
+    }
+  };
+
   /** Does on the document what an answer asks for: goes to the place it shows, and makes the
-   *  marks the reader asked the assistant for. `again`: the marks only, after they were undone. */
+   *  marks and diagrams the reader asked the assistant for. `again`: the marks only, after
+   *  they were undone. */
   const act = async (m: ChatMessage, again = false) => {
     if (!pdf || acting) return;
     setActing(true);
@@ -483,8 +547,22 @@ export default function DocumentView({ itemId, page: wanted, note }: { itemId: I
     let marked: { page: number; rects: Rect[] } | null = null;
     let lost = 0;
     let made = 0;
+    let crowded = 0;
+    const actions = redone[m.id] ?? m.actions ?? [];
+    const placed: { index: number; mark: Annotation }[] = [];
+    const others = [...annotations];
     try {
-      for (const a of m.actions ?? []) {
+      for (const [index, a] of actions.entries()) {
+        if (a.kind === "diagram") {
+          const put = await drawDiagram(a, m.id, others);
+          if (!put) continue;
+          others.push(put.mark);
+          placed.push({ index, mark: put.mark });
+          if (!put.free) crowded++;
+          made++;
+          marked ??= { page: put.mark.page ?? 1, rects: put.mark.rects };
+          continue;
+        }
         const place = a.quote ? await locate(pdf, a.page, a.quote, a.until, a.target) : null;
         if (a.quote && !place) lost++;
         if (a.kind === "show") {
@@ -510,11 +588,20 @@ export default function DocumentView({ itemId, page: wanted, note }: { itemId: I
     if (to) pointAt(to.page, to.rects);
     if (made > 0) toast(made === 1 ? "The assistant made 1 mark on the document" : `The assistant made ${made} marks on the document`, { action: { label: "Undo", onClick: () => void undoMarks(m.id) } });
     if (lost > 0) toast.warning(lost === 1 ? "A passage the answer names was not found in the document." : `${lost} passages the answer names were not found in the document.`);
+    if (crowded > 0) toast.warning("The page has no free space for the diagram: it lies over part of the page. Drag it to where it is least in the way, or delete it in the Notes tab.", { duration: 9000 });
+    if (!again && lookOn && placed.length > 0) void lookAt(m.id, actions, placed);
   };
 
   /** Goes to what one of an answer's actions is about. */
-  const showAction = async (a: DocAction) => {
+  const showAction = async (a: DocAction, chatId: number, actions: DocAction[]) => {
     if (!pdf) return;
+    if (a.kind === "diagram") {
+      // The diagrams of an answer are on the document in the order it describes them.
+      const mark = annotations.filter((x) => x.chatId === chatId && x.kind === "diagram")[actions.filter((x) => x.kind === "diagram").indexOf(a)];
+      if (mark) goTo(mark);
+      else toast("That diagram is not on the document any more.");
+      return;
+    }
     if (!a.quote && !a.page) return setTab("notes");
     const place = a.quote ? await locate(pdf, a.page, a.quote, a.until, a.target) : null;
     if (place) return pointAt(place.page, place.rects);
@@ -638,6 +725,7 @@ export default function DocumentView({ itemId, page: wanted, note }: { itemId: I
                   onPage={onPage}
                   onFit={onFit}
                   onStroke={onStroke}
+                  onMove={moveDiagram}
                   startPage={page}
                   onPick={(a) => (setSideOpen(true), setTab("notes"), setFocus(a.id))}
                 />
@@ -688,10 +776,12 @@ export default function DocumentView({ itemId, page: wanted, note }: { itemId: I
                     <AnswerActions
                       pdf={pdf}
                       read={read}
-                      actions={m.actions ?? []}
+                      actions={redone[m.id] ?? m.actions ?? []}
                       made={annotations.filter((a) => a.chatId === m.id && a.author === "assistant").length}
+                      diagrams={annotations.filter((a) => a.chatId === m.id && a.kind === "diagram")}
+                      looking={looking === m.id}
                       busy={acting}
-                      onShow={(a) => void showAction(a)}
+                      onShow={(a) => void showAction(a, m.id, redone[m.id] ?? m.actions ?? [])}
                       onUndo={() => void undoMarks(m.id)}
                       onAgain={() => void act(m, true)}
                     />
@@ -736,7 +826,19 @@ function TabButton({ active, onClick, icon, children }: { active: boolean; onCli
   );
 }
 
-const DID: Record<DocAction["kind"], string> = { show: "Shown", highlight: "Highlighted", underline: "Underlined", strike: "Struck through", box: "Boxed", circle: "Circled", arrow: "Arrow", note: "Note" };
+const DID: Record<DocAction["kind"], string> = { show: "Shown", highlight: "Highlighted", underline: "Underlined", strike: "Struck through", box: "Boxed", circle: "Circled", arrow: "Arrow", note: "Note", diagram: "Diagram" };
+
+/** What there is to say of a diagram under the answer that drew it: what it is made of, what
+ *  Scout's check found, and what the model made of the picture. */
+function diagramLine(a: DocAction, looking: boolean): string {
+  const d = a.drawing;
+  if (!d) return "";
+  const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  const crossed = d.crossings > 0 ? `, connectors cross ${d.crossings === 1 ? "once" : `${d.crossings} times`}` : "";
+  const checked = d.problems.length === 0 ? `Scout's check found nothing wrong${crossed}.` : `Scout's check found ${count(d.problems.length, "fault")}${crossed}.`;
+  const looked = d.looked === "confirmed" ? " The model looked at it and confirmed it." : d.looked === "corrected" ? " The model looked at it and described it again: this is its second drawing." : d.looked === "unclear" ? " The model was shown it and gave no clear verdict." : looking ? " The model is looking at it…" : "";
+  return `${count(d.blocks, "block")}, ${count(d.connectors, "connector")}. ${checked}${looked}`;
+}
 const WHOLE: Record<DocAction["target"], string> = { "": "", figure: "the figure", table: "the table", equation: "the equation" };
 const SWATCH: Partial<Record<DocAction["kind"], string>> = {
   highlight: "h-2.5 w-3 rounded-[2px]",
@@ -840,6 +942,8 @@ function AnswerActions({
   read,
   actions,
   made,
+  diagrams,
+  looking,
   busy,
   onShow,
   onUndo,
@@ -851,6 +955,10 @@ function AnswerActions({
   actions: DocAction[];
   /** How many of its marks are on the document now. */
   made: number;
+  /** The diagrams of it that are on the document, in the order it drew them. */
+  diagrams: Annotation[];
+  /** The model is being shown a diagram of it. */
+  looking: boolean;
   busy: boolean;
   onShow: (a: DocAction) => void;
   onUndo: () => void;
@@ -868,7 +976,8 @@ function AnswerActions({
     };
   }, [pdf, actions, read]);
   if (actions.length === 0) return null;
-  const pageOf = (a: DocAction, i: number) => places?.[i]?.page ?? a.page;
+  const diagramOf = (a: DocAction) => diagrams[actions.filter((x) => x.kind === "diagram").indexOf(a)];
+  const pageOf = (a: DocAction, i: number) => (a.kind === "diagram" ? (diagramOf(a)?.page ?? a.page) : (places?.[i]?.page ?? a.page));
   const missing = (a: DocAction, i: number) => !!a.quote && places != null && !places[i];
   const marks = actions.some((a) => a.kind !== "show");
   const link = "underline decoration-border-strong underline-offset-2 hover:text-fg disabled:opacity-50";
@@ -881,6 +990,8 @@ function AnswerActions({
               <MapPin size={12} />
             ) : a.kind === "note" ? (
               <StickyNote size={12} />
+            ) : a.kind === "diagram" ? (
+              <Workflow size={12} />
             ) : a.kind === "arrow" ? (
               <ArrowRight size={12} strokeWidth={2.5} style={{ color: inkCss(a.color || "yellow") }} />
             ) : (
@@ -897,6 +1008,17 @@ function AnswerActions({
               <span className="line-clamp-2">
                 “{a.quote}
                 {a.until ? ` … ${a.until}` : ""}”
+              </span>
+            )}
+            {a.kind === "diagram" && (
+              <span data-diagram-line className="block">
+                {a.diagram?.title ? `${a.diagram.title}. ` : ""}
+                {diagramLine(a, looking)}
+              </span>
+            )}
+            {a.kind === "diagram" && (a.drawing?.problems.length ?? 0) > 0 && (
+              <span className="line-clamp-3 text-warn" title={a.drawing?.problems.join("\n")}>
+                {a.drawing?.problems[0]}
               </span>
             )}
             {a.note && <span className="line-clamp-2 text-fg/80">{a.note}</span>}

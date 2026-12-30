@@ -8,7 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use crate::models::{Annotation, ItemId, NoteHit};
 
 const COLS: &str = "id, item_id, kind, color, page, quote, prefix, suffix, rects_json, comment, chat_id, created_at, \
-                    updated_at, style, author, strokes_json";
+                    updated_at, style, author, strokes_json, shapes_json";
 
 /// Longest quote and comment kept, in characters. A selection across many pages is cut.
 pub const MAX_QUOTE_CHARS: usize = 8_000;
@@ -18,12 +18,20 @@ const MAX_RECTS: usize = 400;
 /// Lines kept of one drawing, and numbers of one line (two for each point).
 const MAX_STROKES: usize = 300;
 const MAX_STROKE_NUMBERS: usize = 4000;
+/// What one diagram may be made of.
+const MAX_SHAPES: usize = 200;
+const MAX_SHAPE_NUMBERS: usize = 800;
+const MAX_SHAPE_CHARS: usize = 200;
+const SHAPES: [&str; 11] =
+    ["box", "round", "ellipse", "diamond", "cylinder", "note", "text", "line", "label", "stroke", "title"];
 
 fn from_row(r: &Row) -> rusqlite::Result<Annotation> {
     let rects: String = r.get(8)?;
     let strokes: String = r.get(15)?;
+    let shapes: String = r.get(16)?;
     Ok(Annotation {
         strokes: serde_json::from_str(&strokes).unwrap_or_default(),
+        shapes: serde_json::from_str(&shapes).unwrap_or_default(),
         id: r.get(0)?,
         item_id: r.get(1)?,
         kind: r.get(2)?,
@@ -54,7 +62,7 @@ fn clip(s: &str, max: usize) -> String {
 /// What may be stored: a known kind and colour, a positive page, rectangles inside the page.
 fn clean(mut a: Annotation) -> Result<Annotation> {
     a.kind = match a.kind.as_str() {
-        "highlight" | "note" | "drawing" => a.kind,
+        "highlight" | "note" | "drawing" | "diagram" => a.kind,
         _ => return Err(anyhow!("Unknown kind of annotation.")),
     };
     if !matches!(a.color.as_str(), "yellow" | "green" | "blue" | "pink" | "purple") {
@@ -89,6 +97,43 @@ fn clean(mut a: Annotation) -> Result<Annotation> {
         a.style = "fill".into();
     } else {
         a.strokes.clear();
+    }
+    if a.kind == "diagram" {
+        let on_page = |v: &f64| v.is_finite() && (-0.01..=1.01).contains(v);
+        a.shapes.retain(|s| {
+            SHAPES.contains(&s.kind.as_str())
+                && [s.x, s.y, s.w, s.h, s.size].iter().all(on_page)
+                && s.points.len() <= MAX_SHAPE_NUMBERS
+                && s.points.len() % 2 == 0
+                && s.points.iter().all(on_page)
+        });
+        a.shapes.truncate(MAX_SHAPES);
+        for s in &mut a.shapes {
+            s.text = s.text.chars().take(MAX_SHAPE_CHARS).collect();
+            if !matches!(s.color.as_str(), "yellow" | "green" | "blue" | "pink" | "purple") {
+                s.color.clear();
+            }
+        }
+        if a.page.is_none() || a.shapes.is_empty() {
+            return Err(anyhow!("A diagram needs its blocks on a page."));
+        }
+        // Its place is the box around everything it is made of, whatever was sent.
+        // A connector and a line by hand are where their points are; anything else is a box.
+        let ends = |s: &crate::models::Shape, at: f64, long: f64, skip: usize| -> Vec<f64> {
+            if s.points.is_empty() {
+                vec![at, at + long]
+            } else {
+                s.points.iter().copied().skip(skip).step_by(2).collect()
+            }
+        };
+        let xs = || a.shapes.iter().flat_map(|s| ends(s, s.x, s.w, 0));
+        let ys = || a.shapes.iter().flat_map(|s| ends(s, s.y, s.h, 1));
+        let (x, y) = (xs().fold(f64::INFINITY, f64::min).max(0.0), ys().fold(f64::INFINITY, f64::min).max(0.0));
+        let (right, bottom) = (xs().fold(0.0, f64::max).min(1.0), ys().fold(0.0, f64::max).min(1.0));
+        a.rects = vec![[x, y, (right - x).max(0.004), (bottom - y).max(0.004)]];
+        a.style = "fill".into();
+    } else {
+        a.shapes.clear();
     }
     if a.kind == "highlight" && (a.page.is_none() || a.rects.is_empty()) {
         return Err(anyhow!("A highlight needs its place on a page."));
@@ -144,7 +189,7 @@ pub fn search(c: &Connection, query: &str, limit: usize) -> Result<Vec<NoteHit>>
         args.len()
     ))?;
     let rows = st.query_map(rusqlite::params_from_iter(args), |r| {
-        Ok(NoteHit { annotation: from_row(r)?, title: r.get(16)?, topic_id: r.get(17)? })
+        Ok(NoteHit { annotation: from_row(r)?, title: r.get(17)?, topic_id: r.get(18)? })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
@@ -155,15 +200,18 @@ pub fn get(c: &Connection, id: i64) -> Result<Option<Annotation>> {
 
 /// Adds an annotation (id 0), or changes the colour, the way it is drawn and the comment of one
 /// that exists: where a highlight is, what it quotes and who made it never change. A drawing
-/// that exists can also get more lines, or lose some.
+/// that exists can also get more lines, or lose some, and a diagram can be moved on its page.
 pub fn save(c: &Connection, a: Annotation, now: i64) -> Result<Annotation> {
     if a.id != 0 {
         let old = get(c, a.id)?.ok_or_else(|| anyhow!("That highlight or note is gone."))?;
         let strokes = if old.kind == "drawing" { a.strokes } else { vec![] };
-        let a = clean(Annotation { color: a.color, style: a.style, comment: a.comment, strokes, ..old })?;
+        // A diagram keeps what it is made of unless it comes back whole, somewhere else on the page.
+        let moved = old.kind == "diagram" && a.shapes.len() == old.shapes.len();
+        let shapes = if moved { a.shapes } else { old.shapes.clone() };
+        let a = clean(Annotation { color: a.color, style: a.style, comment: a.comment, strokes, shapes, ..old })?;
         c.execute(
             "UPDATE annotations SET color = ?2, comment = ?3, search_text = ?4, updated_at = ?5, style = ?6,
-                                    strokes_json = ?7, rects_json = ?8
+                                    strokes_json = ?7, rects_json = ?8, shapes_json = ?9
              WHERE id = ?1",
             params![
                 a.id,
@@ -173,7 +221,8 @@ pub fn save(c: &Connection, a: Annotation, now: i64) -> Result<Annotation> {
                 now,
                 a.style,
                 serde_json::to_string(&a.strokes)?,
-                serde_json::to_string(&a.rects)?
+                serde_json::to_string(&a.rects)?,
+                serde_json::to_string(&a.shapes)?
             ],
         )?;
         return Ok(Annotation { updated_at: now, ..a });
@@ -188,8 +237,8 @@ pub fn save(c: &Connection, a: Annotation, now: i64) -> Result<Annotation> {
     }
     c.execute(
         "INSERT INTO annotations (item_id, kind, color, page, quote, prefix, suffix, rects_json, comment, chat_id,
-                                  created_at, updated_at, search_text, style, author, strokes_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?15)",
+                                  created_at, updated_at, search_text, style, author, strokes_json, shapes_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             a.item_id,
             a.kind,
@@ -205,7 +254,8 @@ pub fn save(c: &Connection, a: Annotation, now: i64) -> Result<Annotation> {
             search_text(&a),
             a.style,
             a.author,
-            serde_json::to_string(&a.strokes)?
+            serde_json::to_string(&a.strokes)?,
+            serde_json::to_string(&a.shapes)?
         ],
     )?;
     Ok(Annotation { id: c.last_insert_rowid(), created_at: now, updated_at: now, ..a })
@@ -366,6 +416,81 @@ mod tests {
         // What means something to LIKE is looked for as written.
         assert_eq!((find("100%").len(), find("10_%").len(), find("   ").len()), (1, 0, 0));
         assert_eq!(db.with(|c| search(c, "baseline", 1)).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_diagram_keeps_what_it_is_made_of() {
+        use crate::models::Shape;
+        let (db, item) = setup();
+        let shape = |kind: &str, x: f64, y: f64| Shape {
+            kind: kind.into(),
+            x,
+            y,
+            w: 0.1,
+            h: 0.05,
+            size: 0.012,
+            ..Default::default()
+        };
+        let diagram = |shapes: Vec<Shape>| Annotation {
+            item_id: item,
+            kind: "diagram".into(),
+            page: Some(2),
+            shapes,
+            author: "assistant".into(),
+            ..Default::default()
+        };
+        let made = db
+            .with(|c| {
+                let shapes = vec![
+                    Shape { text: "Encoder".into(), color: "teal".into(), ..shape("box", 0.2, 0.6) },
+                    Shape {
+                        kind: "line".into(),
+                        points: vec![0.25, 0.65, 0.25, 0.8, 0.5, 0.8],
+                        arrow: "end".into(),
+                        ..Default::default()
+                    },
+                    shape("hexagon", 0.3, 0.3),
+                    shape("box", 4.0, 0.3),
+                    Shape { kind: "stroke".into(), points: vec![0.1, 0.1, 0.2], ..Default::default() },
+                ];
+                save(c, diagram(shapes), 100)
+            })
+            .unwrap();
+        // What is no shape, off the page or half a point is dropped; a colour Scout has not is none.
+        assert_eq!(made.shapes.iter().map(|s| s.kind.as_str()).collect::<Vec<_>>(), ["box", "line"]);
+        assert_eq!(
+            (made.shapes[0].text.as_str(), made.shapes[0].color.as_str(), made.author.as_str()),
+            ("Encoder", "", "assistant")
+        );
+        let [x, y, w, h] = made.rects[0];
+        assert!(
+            (x - 0.2).abs() < 1e-9 && (y - 0.6).abs() < 1e-9 && (w - 0.3).abs() < 1e-9 && (h - 0.2).abs() < 1e-9,
+            "{:?}",
+            made.rects
+        );
+        assert_eq!(db.with(|c| list(c, item)).unwrap()[0].shapes, made.shapes);
+        // Moved on its page: the same shapes elsewhere, and its box with them. Anything else
+        // sent for it (a comment alone, fewer shapes) leaves it where it is.
+        let mut there = made.clone();
+        for s in &mut there.shapes {
+            s.x += 0.1;
+            s.points.iter_mut().step_by(2).for_each(|x| *x += 0.1);
+        }
+        let moved = db.with(|c| save(c, Annotation { comment: "Moved".into(), ..there }, 200)).unwrap();
+        assert!(
+            (moved.rects[0][0] - 0.3).abs() < 1e-9
+                && (moved.shapes[0].x - 0.3).abs() < 1e-9
+                && moved.comment == "Moved"
+        );
+        let said =
+            db.with(|c| save(c, Annotation { shapes: vec![], comment: "Said".into(), ..moved.clone() }, 300)).unwrap();
+        assert_eq!((said.shapes, said.comment.as_str()), (moved.shapes.clone(), "Said"));
+        assert_eq!(db.with(|c| list(c, item)).unwrap()[0].shapes, moved.shapes);
+        // One with nothing in it, or on no page, is refused; other kinds keep no shapes.
+        assert!(db.with(|c| save(c, diagram(vec![]), 100)).is_err());
+        assert!(db.with(|c| save(c, Annotation { page: None, ..diagram(vec![shape("box", 0.1, 0.1)]) }, 100)).is_err());
+        let note = Annotation { kind: "note".into(), comment: "x".into(), ..diagram(vec![shape("box", 0.1, 0.1)]) };
+        assert!(db.with(|c| save(c, note, 100)).unwrap().shapes.is_empty());
     }
 
     #[test]
